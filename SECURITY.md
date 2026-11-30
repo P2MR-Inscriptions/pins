@@ -34,7 +34,7 @@ The specifications PINS-1 to PINS-6 have their own version (1.0.0, in the table 
 - Keep two encrypted copies of a keyfile, in two places, and do not store the passphrase with either copy.
 - The keyfile's scrypt parameters are read from the file, so they are checked before use: a cost below the minimum (`n` = 2^14), or a cost far above what `keygen` writes (`n` = 2^17), is refused with a message. The issuer and recovery keys of a new keyfile come from separate random draws. A keyfile at the minimum cost opens unchanged.
 - The funding address from `address` receives one QBT payment. Do not spend it with a wallet that does not understand the commit. Do not reuse it as Reserve, Sale, Change, or Revenue.
-- Qbit Wallet can pay that address. It does not sign a reveal leaf. Qbit Wallet v1.0.9 does not sign `0x83`. Qbit Core's wallet does (`docs/guides/SALE-AND-TRADE.md`). An ordinary wallet may treat a plain P2MR output as asset-free and may consolidate it.
+- Qbit Wallet can pay that address. It does not sign a reveal leaf: v1.0.12 does not use the `allowDataBranches` option of `@qbit-oss/protocol` 0.1.2. It signs `0x83` from v1.0.10 on (`docs/PINNED_VERSIONS.md`). It has no coin control, so it can spend an output that holds a P2MR Inscription as a fee or in a payment. An ordinary wallet may treat a plain P2MR output as asset-free and may consolidate it.
 - A marketplace must not ask a seller for a private key or a seed phrase.
 - RPC credentials belong to your local node. They are not a default of this repository.
 

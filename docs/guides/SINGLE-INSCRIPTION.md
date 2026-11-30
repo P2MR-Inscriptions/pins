@@ -2,7 +2,7 @@
 
 # Single P2MR Inscriptions
 
-This guide inscribes one P2MR Inscription with the reference inscriber. Rehearse on regtest first: [Try it on your own regtest node](REGTEST.md#5-a-single-p2mr-inscription) does exactly this on a private node.
+This guide inscribes one P2MR Inscription with the reference inscriber. Rehearse on regtest first: [Try it on your own regtest node](REGTEST.md#5-a-single-p2mr-inscription) does exactly this on a private node, and [Your first P2MR Inscription](FIRST-INSCRIPTION.md) goes from regtest to mainnet step by step.
 
 A P2MR Inscription does not need a collection. PINS-1 defines one P2MR Inscription as an envelope with a content type and a body in a revealed leaf. A collection (PINS-5) is a layer on top of it: a genesis P2MR Inscription and the items that match its Merkle root.
 

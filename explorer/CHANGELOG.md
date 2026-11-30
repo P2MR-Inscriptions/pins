@@ -2,6 +2,12 @@
 
 # Changelog
 
+## Unreleased
+
+- A failed indexer read is no longer reported as "not found". No answer, a timeout or an HTTP 5xx from the indexer is `503` with `Retry-After: 5`; an unexpected answer is `502`. Only the indexer's own `404` is `404`. Indexer reads without a deadline now give up after `CONTENT_TIMEOUT_MS`. A static file error other than a missing file is `500`, not `404`.
+- A client on this machine is not rate-limited when it connects directly: the socket peer is loopback and no forwarding header is present. Forwarded requests stay limited. `RATE_LIMIT_LOOPBACK=1` turns the exemption off.
+- `TRUST_PROXY=1` also works for a proxy that connects over `::1` or `::ffff:127.0.0.1`.
+
 ## 1.0.1 - 2026-11-16
 
 - Default `RATE_PER_MINUTE` is 2000 and `MAX_CONCURRENCY` is 128, so a gallery page of 104 images does not hit a 429 or a 503. The limits still cap a client that keeps asking far faster.

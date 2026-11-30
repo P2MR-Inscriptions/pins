@@ -334,7 +334,7 @@ It prints each step: where the P2MR Inscription is, the template it built, the b
 curl -s "$INDEXER/inscription/$SINGLE_ID"; echo
 ```
 
-The wallet support is not the same everywhere. Qbit Core's wallet signs `0x83` (`walletprocesspsbt` with the sighash type `SINGLE|ANYONECANPAY`), which is what this example uses on both sides. Qbit Wallet v1.0.9, the browser extension, does not sign `0x83` ([wallet support](SALE-AND-TRADE.md#wallet-support)). The example works on regtest only.
+The wallet support is not the same everywhere. Qbit Core's wallet signs `0x83` (`walletprocesspsbt` with the sighash type `SINGLE|ANYONECANPAY`), which is what this example uses on both sides. Qbit Wallet, the browser extension, signs `0x83` from v1.0.10 on, for a website ([wallet support](SALE-AND-TRADE.md#wallet-support)). The example works on regtest only.
 
 ## 10. Start over
 

@@ -43,11 +43,11 @@ The pieces, all in `packages/sale` and `@qbit-oss/protocol`:
 | Wallet | `0x83` listing (seller) | Buyer completes |
 |---|---|---|
 | Qbit Core wallet (`walletprocesspsbt` with `SINGLE\|ANYONECANPAY`) | works, used by the regtest example (TV6-1) | works |
-| Qbit Wallet browser extension | no: Qbit Wallet v1.0.9 does not sign `0x83` | works for the default hash type |
+| Qbit Wallet browser extension | v1.0.10 and later: signs its own input with `0x83` for a website (`signPsbt`); v1.0.9 and earlier: no | works for the default hash type |
 
-Qbit Wallet v1.0.9 does not sign `0x83`. Qbit Core's wallet does. The rule that decides it is PINS-6 §7: the seller's input is signed `SIGHASH_SINGLE|ANYONECANPAY`, every other input `SIGHASH_DEFAULT`. The library does not need a wallet: it builds PSBTs and checks them, and any signer that can produce `0x83` can complete the seller's step.
+Qbit Wallet signs `0x83` from v1.0.10 on, when a website asks with `signPsbt` and the input spends the account's own output, and v1.0.12 also signs a listing whose price is above the input's value. It returns the PSBT signed and not finalized. Qbit Core's wallet signs `0x83` too. The rule that decides it is PINS-6 §7: the seller's input is signed `SIGHASH_SINGLE|ANYONECANPAY`, every other input `SIGHASH_DEFAULT`. The library does not need a wallet: it builds PSBTs and checks them, and any signer that can produce `0x83` can complete the seller's step.
 
-What the extension does with a trade PSBT, from its source and its documentation:
+What the extension does with a trade PSBT, read from the source and documentation of v1.0.9 (what v1.0.12 can and cannot do is in [Qbit Wallet v1.0.12 and P2MR Inscriptions](../PINNED_VERSIONS.md#qbit-wallet-v1012-and-p2mr-inscriptions)):
 
 - It signs every input the active account can sign and refuses `toSignInputs`. A PSBT that holds the buyer's inputs and the seller's pre-signed input is signed for the buyer's inputs only, and the seller's witness stays unchanged.
 - It flags `SIGHASH_NONE` inputs as a risk and does not flag `SINGLE`, so no warning is expected for `0x83`.
@@ -62,7 +62,7 @@ Two practical rules, both learned on regtest:
 
 ## Qbit Wallet and P2MR Inscriptions
 
-Qbit Wallet has no code for PINS: it does not know which output holds a P2MR Inscription, and it can spend that output as plain value, as change or as a payment. Do not keep a P2MR Inscription in a Qbit Wallet account that you spend from. A wallet screen that shows a balance, a "send" button or an automatic change output is, for a P2MR Inscription, a way to lose it.
+Qbit Wallet has no code for PINS: it does not know which output holds a P2MR Inscription, and it can spend that output as plain value, as change or as a payment. Do not keep a P2MR Inscription in a Qbit Wallet account that you spend from, and do not spend its output as a fee. v1.0.12 has no coin control and cannot sign a reveal: [Qbit Wallet v1.0.12 and P2MR Inscriptions](../PINNED_VERSIONS.md#qbit-wallet-v1012-and-p2mr-inscriptions). A wallet screen that shows a balance, a "send" button or an automatic change output is, for a P2MR Inscription, a way to lose it.
 
 What to do instead:
 

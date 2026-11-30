@@ -4,6 +4,10 @@
 
 This file records the reference tools and the repository layout. Specification edits are in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md).
 
+## Unreleased
+
+- Documents: a guide from a clone to a first P2MR Inscription, on regtest and then on mainnet, seen in the reference explorer (`docs/guides/FIRST-INSCRIPTION.md`). The pinned versions are read again: `@qbit-oss/protocol` 0.1.2, Qbit Wallet v1.0.12, qbit-explorer v1.2.1 and the PINS button on `mempool.qbit.org`, with what Qbit Wallet v1.0.12 can and cannot do with a P2MR Inscription. Qbit Wallet signs `0x83` from v1.0.10 on, which the sale and regtest guides now say.
+
 ## 1.0.1 - 2026-11-16
 
 - Indexer: lists, owner and output queries, and the collection records read from a SQLite index (number, owner, location, issuer, created height). The in-memory map holds only the working set of a reorganisation. Bodies stay in the database and are read on demand. The state hash is still the PINS-2 SHA-256 of the whole preimage at every block; unchanged line bytes are reused so the text is not re-encoded. That full digest is a known per-block cost and cannot be bounded without changing the digest. Answers for the existing routes are unchanged when the optional query keys (`sort=latest`, `txid`, `locTxid`, `createdHeight`, `number`) are omitted.

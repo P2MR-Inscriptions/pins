@@ -9,10 +9,12 @@ A map of everything in `docs/`, and of the files at the top of the repository th
 | I want to… | Read |
 |---|---|
 | See it work in five minutes | [Five minutes on regtest](guides/QUICKSTART.md) |
+| Inscribe my first P2MR Inscription, on regtest then on mainnet | [Your first P2MR Inscription](guides/FIRST-INSCRIPTION.md) |
 | Inscribe a single P2MR Inscription | [Single P2MR Inscriptions](guides/SINGLE-INSCRIPTION.md) |
 | Launch a collection | [Launch a collection](guides/COLLECTION-LAUNCH.md), then [the mainnet checklist](guides/MAINNET-CHECKLIST.md) |
 | Rehearse everything on a private node | [Try it on your own regtest node](guides/REGTEST.md) |
 | Sell or trade a P2MR Inscription | [Sell and trade](guides/SALE-AND-TRADE.md) |
+| Know what Qbit Wallet can do with a P2MR Inscription | [Qbit Wallet v1.0.12 and P2MR Inscriptions](PINNED_VERSIONS.md#qbit-wallet-v1012-and-p2mr-inscriptions) |
 | Connect a tool to my node | [Log in to your node](guides/NODE-LOGIN.md) |
 | Run the tools as services on a machine | [Deploy the node, the indexer, and the explorer](guides/DEPLOY.md) |
 | Read the chain with my own program | [The indexer API](indexer/API.md) |
@@ -49,7 +51,7 @@ A map of everything in `docs/`, and of the files at the top of the repository th
 
 ## Reference
 
-- [Pinned versions](PINNED_VERSIONS.md): the Qbit Core version and the upstream projects the documents depend on, each read from its source.
+- [Pinned versions](PINNED_VERSIONS.md): the Qbit Core version and the upstream projects the documents depend on, each read from its source, and what Qbit Wallet can do with a P2MR Inscription.
 - [The Flatbits example](examples/flatbits.md): a collection on mainnet as public chain data, and how to check it.
 - [Assets](assets/README.md): the logo files and where they come from.
 - [CHANGELOG.md](../CHANGELOG.md): what changed in the tools. The standards have their own.

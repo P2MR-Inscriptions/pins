@@ -47,7 +47,7 @@ The reference inscriber has fourteen commands: `keygen`, `address`, `utxo`, `roo
    the next one is sent, so a public miner cannot place an item before the genesis.
    Running the command again skips a transaction that is already confirmed.
 
-Qbit Wallet can pay the funding address. It cannot sign the reveal leaves.
+Qbit Wallet can pay the funding address. It cannot sign the reveal leaves: v1.0.12 does not use the `allowDataBranches` option of `@qbit-oss/protocol` 0.1.2 ([Pinned versions](../PINNED_VERSIONS.md#qbit-wallet-v1012-and-p2mr-inscriptions)).
 
 > **Warning.** Qbit Wallet has no code for PINS: it does not know which output holds a P2MR Inscription, and it can spend that output as plain value, as change or as a payment. Do not keep a P2MR Inscription in a Qbit Wallet account that you spend from. To move one, use the PINS tools (`npm run inscribe`, and the sale library for a trade) and broadcast the signed transaction with `qbit-cli sendrawtransaction`.
 

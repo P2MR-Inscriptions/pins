@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { mediaKind, normalizeType, PREVIEW_BYTES } from "../public/content-view.js";
 import { config } from "./config.ts";
 import { decodeCbor } from "../../packages/indexer/cbor.ts";
-import { cache, indexerGet, type Inscription } from "./index-cache.ts";
+import { cache, IndexerError, indexerGet, type Inscription } from "./index-cache.ts";
 import { publicError } from "./redact.ts";
 import { rpc, rpcEnabled, rpcProbe, rpcSecrets } from "./rpc.ts";
 import { ADDRESS, HEX64, ID, classifyQuery } from "./search.ts";
@@ -17,18 +17,34 @@ const INERT_CSP = "default-src 'none'; sandbox";
 const HTML_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts";
 const FIELD_CAP = 32_000;
 
+/** Seconds a client is asked to wait before it tries again when the indexer is down or still loading. */
+export const INDEXER_RETRY_AFTER = 5;
+
 class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  retryAfter: number | null;
+  constructor(status: number, message: string, retryAfter: number | null = null) { super(message); this.status = status; this.retryAfter = retryAfter; }
 }
 
-function send(res: ServerResponse, status: number, body: unknown): void {
+/**
+ * How a failed indexer read is answered. The caller turns a 404 for a single record into its own "not found" first.
+ * No answer, a timeout or a 5xx is the indexer being down for now: 503 with Retry-After. Any other answer
+ * (a 4xx the explorer did not expect, a body that is not JSON) is a bad answer from upstream: 502.
+ * It is never a 404, so a P2MR Inscription that exists is not reported missing while the indexer restarts.
+ */
+export function indexerFailure(error: IndexerError): HttpError {
+  if (error.status === 0 || error.status >= 500) return new HttpError(503, "Indexer unavailable. Try again shortly.", INDEXER_RETRY_AFTER);
+  return new HttpError(502, "The indexer gave an unexpected answer");
+}
+
+function send(res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void {
   const text = JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "x-content-type-options": "nosniff",
     "content-security-policy": "default-src 'none'",
     "cache-control": "no-store",
+    ...extra,
   });
   res.end(text);
 }
@@ -255,25 +271,28 @@ async function blockView(param: string) {
 }
 
 
+/** Only the indexer's 404 means the P2MR Inscription does not exist. Any other failure is passed on as an indexer failure. */
 async function liveItem(id: string): Promise<Inscription> {
   const cached = cache.byId.get(id);
   if (cached) return cached;
   try {
     return await indexerGet<Inscription>(`/inscription/${id}`);
-  } catch {
-    throw new HttpError(404, "P2MR Inscription not found");
+  } catch (error) {
+    if (error instanceof IndexerError && error.status === 404) throw new HttpError(404, "P2MR Inscription not found");
+    throw error;
   }
 }
 
+/** The largest number the indexer accepts in `?number=` (15 digits). A larger one cannot exist. */
+const MAX_NUMBER = 999_999_999_999_999;
+
+/** An empty answer means the number does not exist. A failed read is thrown, not taken as "no such number". */
 async function itemByNumber(number: number): Promise<Inscription | undefined> {
   const cached = cache.byNumber.get(number);
   if (cached) return cached;
-  try {
-    const page = await indexerGet<{ inscriptions: Inscription[] }>(`/inscriptions?number=${number}&limit=1`);
-    return page.inscriptions.find((item) => item.number === number);
-  } catch {
-    return undefined;
-  }
+  if (!Number.isSafeInteger(number) || number < 0 || number > MAX_NUMBER) return undefined;
+  const page = await indexerGet<{ inscriptions: Inscription[] }>(`/inscriptions?number=${number}&limit=1`);
+  return page.inscriptions.find((item) => item.number === number);
 }
 
 async function liveDetail(id: string): Promise<ReturnType<typeof detail>> {
@@ -294,8 +313,9 @@ async function liveDetailByNumber(number: number): Promise<ReturnType<typeof det
 async function liveNeighbors(number: number): Promise<ReturnType<typeof inscriptionNeighbors>> {
   // The preview holds existing numbers, including holes in small test sets.
   if (cache.byNumber.has(number)) return inscriptionNeighbors(cache.numberOrder, cache.byNumber, number);
+  // A neighbour link is a convenience: if its read fails, the page is still shown, without that link.
   const pack = async (n: number) => {
-    const item = await itemByNumber(n);
+    const item = await itemByNumber(n).catch(() => undefined);
     return item ? { number: n, id: item.id } : null;
   };
   return { prev: number > 0 ? await pack(number - 1) : null, next: await pack(number + 1) };
@@ -333,10 +353,10 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, url: 
       return;
     }
     if (!cache.previewReady && !cache.ready) {
-      throw new HttpError(503, cache.error ? "Indexer unavailable" : "The first indexer snapshot is still loading");
+      throw new HttpError(503, cache.error ? "Indexer unavailable" : "The first indexer snapshot is still loading", INDEXER_RETRY_AFTER);
     }
     if (!cache.piecesComplete && (path === "/collection/pieces" || path.startsWith("/collection/pieces/") || path === "/collection/sample")) {
-      throw new HttpError(503, "The collection piece check is still loading");
+      throw new HttpError(503, "The collection piece check is still loading", INDEXER_RETRY_AFTER);
     }
     if (path === "/search") {
       const found = classifyQuery(url.searchParams.get("q") ?? "");
@@ -411,8 +431,10 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, url: 
     if (m) { send(res, 200, await blockView(m[1])); return; }
     throw new HttpError(404, "unknown API route");
   } catch (error) {
-    const status = error instanceof HttpError ? error.status : 500;
-    send(res, status, { error: error instanceof HttpError ? error.message : publicError(error, rpcSecrets()) });
+    const known = error instanceof HttpError ? error : error instanceof IndexerError ? indexerFailure(error) : null;
+    if (res.headersSent) { res.end(); return; }
+    send(res, known?.status ?? 500, { error: known ? known.message : publicError(error, rpcSecrets()) },
+      known?.retryAfter ? { "retry-after": String(known.retryAfter) } : {});
   }
 }
 

@@ -89,7 +89,7 @@ TRUSTED_HOSTS=192.0.2.10
 TRUST_PROXY=1
 ```
 
-`TRUSTED_HOSTS` is the name or address clients put in the `Host` header, without a port. `TRUST_PROXY=1` is required behind a reverse proxy on the same machine, so the explorer reads `X-Forwarded-Host` and rate-limits by the last `X-Forwarded-For` address. Leave both empty when you only open the explorer through an SSH tunnel to loopback.
+`TRUSTED_HOSTS` is the name or address clients put in the `Host` header, without a port. `TRUST_PROXY=1` is required behind a reverse proxy on the same machine, so the explorer reads `X-Forwarded-Host` and rate-limits by the last `X-Forwarded-For` address. Leave both empty when you only open the explorer through an SSH tunnel to loopback. A request that reaches the explorer from loopback with no forwarding header is not rate-limited, which includes SSH tunnel users; set `RATE_LIMIT_LOOPBACK=1` if the tunnel is shared. Caddy and nginx (with `proxy_add_x_forwarded_for`) add `X-Forwarded-For`, so the clients they forward stay limited.
 
 ```systemd
 [Unit]

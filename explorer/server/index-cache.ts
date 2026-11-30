@@ -39,10 +39,37 @@ type IndexerStatus = {
 /** Rows per request when the P2MR Inscription list is read. The indexer accepts up to 1000. */
 const INSCRIPTION_PAGE = 1000;
 
+/**
+ * A failed indexer read. `status` is the HTTP status the indexer answered, or 0 when no answer came
+ * (refused, reset, timed out). A 404 is a missing record. Anything else is a fault of the indexer, not of the request.
+ */
+export class IndexerError extends Error {
+  status: number;
+  constructor(status: number, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "IndexerError";
+    this.status = status;
+  }
+}
+
+/** One JSON read from the indexer. Without a signal, the read gives up after CONTENT_TIMEOUT_MS. */
 export async function indexerGet<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`${config.indexerUrl}${path}`, { signal, redirect: "error" });
-  if (!response.ok) throw new Error(`indexer answered HTTP ${response.status}`);
-  return (await response.json()) as T;
+  let response: Response;
+  try {
+    response = await fetch(`${config.indexerUrl}${path}`, { signal: signal ?? AbortSignal.timeout(config.contentTimeoutMs), redirect: "error" });
+  } catch (error) {
+    throw new IndexerError(0, "indexer unreachable", { cause: error });
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new IndexerError(response.status, `indexer answered HTTP ${response.status}`);
+  }
+  try {
+    return (await response.json()) as T;
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new IndexerError(response.status, "indexer answered invalid JSON", { cause: error });
+    throw new IndexerError(0, "indexer answer was cut off", { cause: error });
+  }
 }
 
 async function get<T>(path: string, signal: AbortSignal): Promise<T> {

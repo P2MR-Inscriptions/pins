@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { handleApi } from "./api.ts";
 import { config } from "./config.ts";
 import { cache } from "./index-cache.ts";
-import { forwardedClient, hostAllowed, hostnameOf, isLoopbackHost } from "./net.ts";
+import { forwardedClient, hostAllowed, isLoopbackAddress, rateExempt } from "./net.ts";
 
 const PUBLIC = resolve(fileURLToPath(new URL("../public", import.meta.url)));
 const TYPES: Record<string, string> = {
@@ -28,7 +28,7 @@ let inflight = 0;
 
 function clientAddress(req: IncomingMessage): string {
   const remote = req.socket.remoteAddress ?? "";
-  if (config.trustProxy && isLoopbackHost(hostnameOf(remote)) ) {
+  if (config.trustProxy && isLoopbackAddress(remote)) {
     const forwarded = forwardedClient(req.headers["x-forwarded-for"]);
     if (forwarded) return forwarded;
   }
@@ -51,8 +51,7 @@ export function allowRequest(ip: string, now = Date.now()): boolean {
 }
 
 function requestHost(req: IncomingMessage): string {
-  const remote = hostnameOf(req.socket.remoteAddress ?? "");
-  if (config.trustProxy && isLoopbackHost(remote)) {
+  if (config.trustProxy && isLoopbackAddress(req.socket.remoteAddress ?? "")) {
     const forwarded = req.headers["x-forwarded-host"];
     if (typeof forwarded === "string" && forwarded.trim()) return forwarded.split(",")[0]!.trim();
   }
@@ -70,7 +69,8 @@ export function createExplorer() {
         res.writeHead(421, { "content-type": "text/plain; charset=utf-8" }).end("unexpected Host header");
         return;
       }
-      if (!allowRequest(clientAddress(req))) {
+      // A client on this machine that is not forwarded by a proxy is not limited. See rateExempt in net.ts.
+      if (!rateExempt(req.socket.remoteAddress, req.headers, config.rateLimitLoopback) && !allowRequest(clientAddress(req))) {
         res.writeHead(429, { "content-type": "text/plain; charset=utf-8", "retry-after": "60" }).end("too many requests");
         return;
       }
@@ -94,9 +94,13 @@ export function createExplorer() {
       } finally {
         inflight -= 1;
       }
-    } catch {
-      if (!res.headersSent) res.writeHead(404);
-      res.end("not found");
+    } catch (error) {
+      // A missing file or a path that cannot be decoded is not found. Anything else is a server fault, not a 404.
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      const missing = error instanceof URIError || code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR";
+      if (res.headersSent) { res.end(); return; }
+      res.writeHead(missing ? 404 : 500, { "content-type": "text/plain; charset=utf-8" });
+      res.end(missing ? "not found" : "server error");
     }
   });
 }

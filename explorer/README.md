@@ -88,6 +88,7 @@ All of them are environment variables, read from the process or from `.env` (see
 | `QBIT_CONF` | none | A `qbit.conf` for the user, the password and the port |
 | `MAX_INSCRIPTIONS` | `200000` | The most collection pieces the explorer keeps in memory. A bigger piece list is refused |
 | `TRUSTED_HOSTS`, `TRUST_PROXY` | none | See below |
+| `RATE_LIMIT_LOOPBACK` | none | `1` also rate-limits clients on this machine. See below |
 | `POLL_MS`, `CONTENT_MAX_BYTES`, `CONTENT_TIMEOUT_MS`, `SNAPSHOT_TIMEOUT_MS`, `RATE_PER_MINUTE`, `MAX_CONCURRENCY`, `EXPLORER_URL` | see `.env.example` | Polling, content and rate limits, and an external link |
 
 ## Limits
@@ -98,9 +99,15 @@ Explorer 1.0.1 is a viewer. It reads the indexer of this repository and changes 
 
 The explorer keeps a preview of the latest 1000 P2MR Inscriptions from the indexer, plus the collection and its pieces. Further rows are read from the indexer as a page is requested. The browser asks for one page of images, not the whole collection. One indexer process follows one genesis id.
 
-The explorer answers only a `Host` header that names loopback, plus the names in `TRUSTED_HOSTS` (comma separated). Behind a reverse proxy on the same machine, set `TRUST_PROXY=1`: the explorer then reads `X-Forwarded-Host`, and it rate-limits by the last address in `X-Forwarded-For`, the one the proxy appended. A proxy that does not set that header leaves the limit per proxy connection, not per client. `INDEXER_URL` must stay on loopback, which is also what the indexer's own Host check allows. A worked example of systemd units, a reverse proxy, a LAN firewall, and an SSH tunnel is in [the deploy guide](../docs/guides/DEPLOY.md).
+The explorer answers only a `Host` header that names loopback, plus the names in `TRUSTED_HOSTS` (comma separated). Behind a reverse proxy on the same machine, set `TRUST_PROXY=1`: the explorer then reads `X-Forwarded-Host`, and it rate-limits by the last address in `X-Forwarded-For`, the one the proxy appended. A proxy that does not set that header leaves the limit per proxy connection, not per client.
 
-A collection gallery page asks for 104 images at once (`PAGE_SIZE` in `public/app.js`). Under HTTP/2 the browser can open all of those at the same time. The defaults are `RATE_PER_MINUTE=2000` and `MAX_CONCURRENCY=128` so one page, plus a little headroom, does not get a 429 or a 503, while a client that keeps asking far faster still hits the cap. Failed image and text previews are tried again with backoff, and they honour the `Retry-After` header the explorer sends (60 seconds on a 429, 1 second on a 503). After the tries run out, the frame says Preview unavailable.
+A client on this machine that talks to the explorer directly (a script, a local exporter) is not rate-limited. The check reads the socket peer address of the connection (`127.0.0.0/8`, `::1`, `::ffff:127.0.0.1`), never a header, and a request that carries `X-Forwarded-For`, `X-Forwarded-Host`, `Forwarded` or `X-Real-IP` is never exempt, with or without `TRUST_PROXY`. So a proxy that sets one of those headers keeps every client it forwards under the limit, and a client cannot claim to be local by sending one. A proxy or tunnel that forwards with none of those headers looks local, and so does everyone who comes through an SSH tunnel: set `RATE_LIMIT_LOOPBACK=1` to limit them too. `MAX_CONCURRENCY` applies to every client, local or not. `INDEXER_URL` must stay on loopback, which is also what the indexer's own Host check allows. A worked example of systemd units, a reverse proxy, a LAN firewall, and an SSH tunnel is in [the deploy guide](../docs/guides/DEPLOY.md).
+
+A collection gallery page asks for 104 images at once (`PAGE_SIZE` in `public/app.js`). Under HTTP/2 the browser can open all of those at the same time. The defaults are `RATE_PER_MINUTE=2000` and `MAX_CONCURRENCY=128` so one page, plus a little headroom, does not get a 429 or a 503, while a client that keeps asking far faster still hits the cap. Failed image and text previews are tried again with backoff, and they honour the `Retry-After` header the explorer sends (60 seconds on a 429, 1 second on a busy 503, 5 seconds on a 503 while the indexer is unavailable). After the tries run out, the frame says Preview unavailable.
+
+## Indexer errors
+
+A record the indexer does not have is `404`. A read the indexer cannot answer right now (connection refused or dropped, no answer within `CONTENT_TIMEOUT_MS`, an HTTP 5xx) is `503` with `Retry-After: 5`, and the page says the indexer is unavailable instead of "Not found". An answer the explorer does not expect (another 4xx, a body that is not JSON) is `502`. What the snapshot already holds is still served while the indexer is down.
 
 ## Search
 

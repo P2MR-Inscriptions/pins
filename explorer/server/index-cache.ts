@@ -27,6 +27,8 @@ export type Piece = {
   number: number; inscriptionId: string | null; authentic: boolean; reason: string; status: string;
   location: Location | null; ownerAddress: string; ownerScript: string;
   confirmations: number; final: boolean;
+  /** Pieces of a pins-collection/2 collection only (PINS-5 §3.1): the content type of the piece. */
+  contentType?: string;
   attributes: { trait_type: string; value: string }[];
 };
 

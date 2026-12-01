@@ -1,0 +1,3093 @@
+{
+  "item_set_root": {
+    "name": "TV5-10 item set",
+    "description": "The eight items of the cases below, numbers 1 to 8, one content type each. `leaf` is the leaf of PINS-5 §5.4. The root is their fold in number order (PINS-5 §5.1), and `leaf_list_hex` is the body of the leaf list (PINS-5 §6).",
+    "items": [
+      {
+        "number": 1,
+        "content_type": "image/png",
+        "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082",
+        "metadata_hex": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765",
+        "leaf": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d737"
+      },
+      {
+        "number": 2,
+        "content_type": "image/jpeg",
+        "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9",
+        "metadata_hex": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765",
+        "leaf": "2bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89"
+      },
+      {
+        "number": 3,
+        "content_type": "image/gif",
+        "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b",
+        "metadata_hex": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765",
+        "leaf": "b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6d"
+      },
+      {
+        "number": 4,
+        "content_type": "image/webp",
+        "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400",
+        "metadata_hex": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765",
+        "leaf": "a3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a54"
+      },
+      {
+        "number": 5,
+        "content_type": "image/svg+xml",
+        "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a",
+        "metadata_hex": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765",
+        "leaf": "10ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987d"
+      },
+      {
+        "number": 6,
+        "content_type": "text/plain;charset=utf-8",
+        "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a",
+        "metadata_hex": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874",
+        "leaf": "e299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605"
+      },
+      {
+        "number": 7,
+        "content_type": "application/json",
+        "body_hex": "7b226974656d223a377d0a",
+        "metadata_hex": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e",
+        "leaf": "554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc9"
+      },
+      {
+        "number": 8,
+        "content_type": "text/html;charset=utf-8",
+        "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a",
+        "metadata_hex": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874",
+        "leaf": "0941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+      }
+    ],
+    "leaf_list_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f",
+    "root": "1cf669b45eca0b9c460c46b1da1cb46f2eba37957e6fc14c80070961565da1e2",
+    "genesis_field5_hex": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+  },
+  "description": "Authenticity of items of a pins-collection/2 genesis, PINS-5 §9.1. Each item carries its own content type in field 1, and the leaf commits it. The chain is a genesis, its leaf list and the listed P2MR Inscriptions, in the order given. `expected_pieces` is what the reference indexer reports.",
+  "spec": "PINS-5 §9.1",
+  "cases": [
+    {
+      "name": "TV5-10 eight content types",
+      "description": "Every item is authentic, each with its own content type: PNG, JPEG, GIF, WebP, SVG, plain text, JSON and HTML.",
+      "reader_schema": "pins-collection/2",
+      "genesis_found": true,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 2",
+          "id": "7f5f00f1199c45329d4e101bb8160f5c2d47998e87ec2520f7a8146250375a3di0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": "item 3",
+          "id": "b312f0af7ea65f889710717f15df1c25f4257597eb36c06675821e6b9eea45fai0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f676966"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": "item 4",
+          "id": "608b5cfa8e3731f12fb977aa149152867eb333b3f20ce9194519b03f8b4c772fi0",
+          "order": 5,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": "item 5",
+          "id": "cc7ff3eb6fcf9cba8ca799bedffc224f4aaabdb0aa321c56e2e210ded3e4ad67i0",
+          "order": 6,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f7376672b786d6c"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": "item 6",
+          "id": "dd0ff3e48ec397506385d9aa7a5ed10f562bb4a163ed4964ee7f4b3d882c603di0",
+          "order": 7,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": "item 7",
+          "id": "860b19ff06cdec8ef51ad68d1714bc7029489f6e17be3ef91c1194d2a80db10fi0",
+          "order": 8,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 9,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": "item 1",
+          "content_type": "image/png"
+        },
+        {
+          "number": 2,
+          "item": "item 2",
+          "content_type": "image/jpeg"
+        },
+        {
+          "number": 3,
+          "item": "item 3",
+          "content_type": "image/gif"
+        },
+        {
+          "number": 4,
+          "item": "item 4",
+          "content_type": "image/webp"
+        },
+        {
+          "number": 5,
+          "item": "item 5",
+          "content_type": "image/svg+xml"
+        },
+        {
+          "number": 6,
+          "item": "item 6",
+          "content_type": "text/plain;charset=utf-8"
+        },
+        {
+          "number": 7,
+          "item": "item 7",
+          "content_type": "application/json"
+        },
+        {
+          "number": 8,
+          "item": "item 8",
+          "content_type": "text/html;charset=utf-8"
+        }
+      ]
+    },
+    {
+      "name": "TV5-10 wrong content type",
+      "description": "Item 3 is the GIF bytes with field 1 `image/png`. The leaf commits the content type, so it differs and piece 3 stays empty.",
+      "reader_schema": "pins-collection/2",
+      "genesis_found": true,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 2",
+          "id": "7f5f00f1199c45329d4e101bb8160f5c2d47998e87ec2520f7a8146250375a3di0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": " as image/png",
+          "id": "74b1c45f21149e679fac5c5e71ef5c79061580dceaa016144913e02b31d64665i0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": "item 4",
+          "id": "608b5cfa8e3731f12fb977aa149152867eb333b3f20ce9194519b03f8b4c772fi0",
+          "order": 5,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": "item 5",
+          "id": "cc7ff3eb6fcf9cba8ca799bedffc224f4aaabdb0aa321c56e2e210ded3e4ad67i0",
+          "order": 6,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f7376672b786d6c"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": "item 6",
+          "id": "dd0ff3e48ec397506385d9aa7a5ed10f562bb4a163ed4964ee7f4b3d882c603di0",
+          "order": 7,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": "item 7",
+          "id": "860b19ff06cdec8ef51ad68d1714bc7029489f6e17be3ef91c1194d2a80db10fi0",
+          "order": 8,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 9,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": "item 1",
+          "content_type": "image/png"
+        },
+        {
+          "number": 2,
+          "item": "item 2",
+          "content_type": "image/jpeg"
+        },
+        {
+          "number": 3,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 4,
+          "item": "item 4",
+          "content_type": "image/webp"
+        },
+        {
+          "number": 5,
+          "item": "item 5",
+          "content_type": "image/svg+xml"
+        },
+        {
+          "number": 6,
+          "item": "item 6",
+          "content_type": "text/plain;charset=utf-8"
+        },
+        {
+          "number": 7,
+          "item": "item 7",
+          "content_type": "application/json"
+        },
+        {
+          "number": 8,
+          "item": "item 8",
+          "content_type": "text/html;charset=utf-8"
+        }
+      ]
+    },
+    {
+      "name": "TV5-10 wrong content type, then the right one",
+      "description": "The issuer inscribes item 3 with the wrong content type, then again with `image/gif`. The second one takes the piece.",
+      "reader_schema": "pins-collection/2",
+      "genesis_found": true,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 2",
+          "id": "7f5f00f1199c45329d4e101bb8160f5c2d47998e87ec2520f7a8146250375a3di0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": "item 4",
+          "id": "608b5cfa8e3731f12fb977aa149152867eb333b3f20ce9194519b03f8b4c772fi0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": "item 5",
+          "id": "cc7ff3eb6fcf9cba8ca799bedffc224f4aaabdb0aa321c56e2e210ded3e4ad67i0",
+          "order": 5,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f7376672b786d6c"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": "item 6",
+          "id": "dd0ff3e48ec397506385d9aa7a5ed10f562bb4a163ed4964ee7f4b3d882c603di0",
+          "order": 6,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": "item 7",
+          "id": "860b19ff06cdec8ef51ad68d1714bc7029489f6e17be3ef91c1194d2a80db10fi0",
+          "order": 7,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 8,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        },
+        {
+          "label": " as image/png",
+          "id": "74b1c45f21149e679fac5c5e71ef5c79061580dceaa016144913e02b31d64665i0",
+          "order": 9,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": "item 3",
+          "id": "b312f0af7ea65f889710717f15df1c25f4257597eb36c06675821e6b9eea45fai0",
+          "order": 10,
+          "created_height": 14,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f676966"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": "item 1",
+          "content_type": "image/png"
+        },
+        {
+          "number": 2,
+          "item": "item 2",
+          "content_type": "image/jpeg"
+        },
+        {
+          "number": 3,
+          "item": "item 3",
+          "content_type": "image/gif"
+        },
+        {
+          "number": 4,
+          "item": "item 4",
+          "content_type": "image/webp"
+        },
+        {
+          "number": 5,
+          "item": "item 5",
+          "content_type": "image/svg+xml"
+        },
+        {
+          "number": 6,
+          "item": "item 6",
+          "content_type": "text/plain;charset=utf-8"
+        },
+        {
+          "number": 7,
+          "item": "item 7",
+          "content_type": "application/json"
+        },
+        {
+          "number": 8,
+          "item": "item 8",
+          "content_type": "text/html;charset=utf-8"
+        }
+      ]
+    },
+    {
+      "name": "TV5-10 content_encoding",
+      "description": "Item 6 carries field 9 `br` next to the right content type and body. The leaf does not commit an encoding, so the item is not authentic.",
+      "reader_schema": "pins-collection/2",
+      "genesis_found": true,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 2",
+          "id": "7f5f00f1199c45329d4e101bb8160f5c2d47998e87ec2520f7a8146250375a3di0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": "item 3",
+          "id": "b312f0af7ea65f889710717f15df1c25f4257597eb36c06675821e6b9eea45fai0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f676966"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": "item 4",
+          "id": "608b5cfa8e3731f12fb977aa149152867eb333b3f20ce9194519b03f8b4c772fi0",
+          "order": 5,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": "item 5",
+          "id": "cc7ff3eb6fcf9cba8ca799bedffc224f4aaabdb0aa321c56e2e210ded3e4ad67i0",
+          "order": 6,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f7376672b786d6c"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": " with content_encoding",
+          "id": "8e878f78d4352a7ee2b3772be0951a35faeb71e398cf4e45af9df5324d132e80i0",
+          "order": 7,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 9,
+              "value": "6272"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": "item 7",
+          "id": "860b19ff06cdec8ef51ad68d1714bc7029489f6e17be3ef91c1194d2a80db10fi0",
+          "order": 8,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 9,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": "item 1",
+          "content_type": "image/png"
+        },
+        {
+          "number": 2,
+          "item": "item 2",
+          "content_type": "image/jpeg"
+        },
+        {
+          "number": 3,
+          "item": "item 3",
+          "content_type": "image/gif"
+        },
+        {
+          "number": 4,
+          "item": "item 4",
+          "content_type": "image/webp"
+        },
+        {
+          "number": 5,
+          "item": "item 5",
+          "content_type": "image/svg+xml"
+        },
+        {
+          "number": 6,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 7,
+          "item": "item 7",
+          "content_type": "application/json"
+        },
+        {
+          "number": 8,
+          "item": "item 8",
+          "content_type": "text/html;charset=utf-8"
+        }
+      ]
+    },
+    {
+      "name": "TV5-10 delegate",
+      "description": "Item 2 carries field 11 that names item 1. The leaf does not commit what a delegate shows, so the item is not authentic.",
+      "reader_schema": "pins-collection/2",
+      "genesis_found": true,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": " with delegate",
+          "id": "4934d272e308836fa0cccffe06fe3e33e8cda9614eb606b994e0463e735fcabci0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 11,
+              "value": "de6c288275916648b43327b1fff0e0d70532bdc033dfb336e8566da860daadac"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": "item 3",
+          "id": "b312f0af7ea65f889710717f15df1c25f4257597eb36c06675821e6b9eea45fai0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f676966"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": "item 4",
+          "id": "608b5cfa8e3731f12fb977aa149152867eb333b3f20ce9194519b03f8b4c772fi0",
+          "order": 5,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": "item 5",
+          "id": "cc7ff3eb6fcf9cba8ca799bedffc224f4aaabdb0aa321c56e2e210ded3e4ad67i0",
+          "order": 6,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f7376672b786d6c"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": "item 6",
+          "id": "dd0ff3e48ec397506385d9aa7a5ed10f562bb4a163ed4964ee7f4b3d882c603di0",
+          "order": 7,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": "item 7",
+          "id": "860b19ff06cdec8ef51ad68d1714bc7029489f6e17be3ef91c1194d2a80db10fi0",
+          "order": 8,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 9,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": "item 1",
+          "content_type": "image/png"
+        },
+        {
+          "number": 2,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 3,
+          "item": "item 3",
+          "content_type": "image/gif"
+        },
+        {
+          "number": 4,
+          "item": "item 4",
+          "content_type": "image/webp"
+        },
+        {
+          "number": 5,
+          "item": "item 5",
+          "content_type": "image/svg+xml"
+        },
+        {
+          "number": 6,
+          "item": "item 6",
+          "content_type": "text/plain;charset=utf-8"
+        },
+        {
+          "number": 7,
+          "item": "item 7",
+          "content_type": "application/json"
+        },
+        {
+          "number": 8,
+          "item": "item 8",
+          "content_type": "text/html;charset=utf-8"
+        }
+      ]
+    },
+    {
+      "name": "TV5-10 repeated content type",
+      "description": "Item 4 carries field 1 twice, the right value first, and has the `duplicate_field` flag. It is not authentic.",
+      "reader_schema": "pins-collection/2",
+      "genesis_found": true,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 2",
+          "id": "7f5f00f1199c45329d4e101bb8160f5c2d47998e87ec2520f7a8146250375a3di0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": "item 3",
+          "id": "b312f0af7ea65f889710717f15df1c25f4257597eb36c06675821e6b9eea45fai0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f676966"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": " with field 1 twice",
+          "id": "c9a0a69f85cab9692587c1778d1d69c3ea470843528d362aa11bb627aec93b06i0",
+          "order": 5,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [
+            "duplicate_field"
+          ],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": "item 5",
+          "id": "cc7ff3eb6fcf9cba8ca799bedffc224f4aaabdb0aa321c56e2e210ded3e4ad67i0",
+          "order": 6,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f7376672b786d6c"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": "item 6",
+          "id": "dd0ff3e48ec397506385d9aa7a5ed10f562bb4a163ed4964ee7f4b3d882c603di0",
+          "order": 7,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": "item 7",
+          "id": "860b19ff06cdec8ef51ad68d1714bc7029489f6e17be3ef91c1194d2a80db10fi0",
+          "order": 8,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 9,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": "item 1",
+          "content_type": "image/png"
+        },
+        {
+          "number": 2,
+          "item": "item 2",
+          "content_type": "image/jpeg"
+        },
+        {
+          "number": 3,
+          "item": "item 3",
+          "content_type": "image/gif"
+        },
+        {
+          "number": 4,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 5,
+          "item": "item 5",
+          "content_type": "image/svg+xml"
+        },
+        {
+          "number": 6,
+          "item": "item 6",
+          "content_type": "text/plain;charset=utf-8"
+        },
+        {
+          "number": 7,
+          "item": "item 7",
+          "content_type": "application/json"
+        },
+        {
+          "number": 8,
+          "item": "item 8",
+          "content_type": "text/html;charset=utf-8"
+        }
+      ]
+    },
+    {
+      "name": "TV5-10 no content type",
+      "description": "Item 5 has no field 1. It is not authentic, even though the leaf of an empty content type exists.",
+      "reader_schema": "pins-collection/2",
+      "genesis_found": true,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 2",
+          "id": "7f5f00f1199c45329d4e101bb8160f5c2d47998e87ec2520f7a8146250375a3di0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": "item 3",
+          "id": "b312f0af7ea65f889710717f15df1c25f4257597eb36c06675821e6b9eea45fai0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f676966"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": "item 4",
+          "id": "608b5cfa8e3731f12fb977aa149152867eb333b3f20ce9194519b03f8b4c772fi0",
+          "order": 5,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": " without field 1",
+          "id": "70e60e8c63030ccaa9b65b651ec8f8a9af1e568a715b47ff8ee358b192da64b9i0",
+          "order": 6,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": "item 6",
+          "id": "dd0ff3e48ec397506385d9aa7a5ed10f562bb4a163ed4964ee7f4b3d882c603di0",
+          "order": 7,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": "item 7",
+          "id": "860b19ff06cdec8ef51ad68d1714bc7029489f6e17be3ef91c1194d2a80db10fi0",
+          "order": 8,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 9,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": "item 1",
+          "content_type": "image/png"
+        },
+        {
+          "number": 2,
+          "item": "item 2",
+          "content_type": "image/jpeg"
+        },
+        {
+          "number": 3,
+          "item": "item 3",
+          "content_type": "image/gif"
+        },
+        {
+          "number": 4,
+          "item": "item 4",
+          "content_type": "image/webp"
+        },
+        {
+          "number": 5,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 6,
+          "item": "item 6",
+          "content_type": "text/plain;charset=utf-8"
+        },
+        {
+          "number": 7,
+          "item": "item 7",
+          "content_type": "application/json"
+        },
+        {
+          "number": 8,
+          "item": "item 8",
+          "content_type": "text/html;charset=utf-8"
+        }
+      ]
+    },
+    {
+      "name": "TV5-10 empty content type",
+      "description": "Item 7 has field 1 once, with an empty value. It is not authentic, even though the leaf of an empty content type exists.",
+      "reader_schema": "pins-collection/2",
+      "genesis_found": true,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 2",
+          "id": "7f5f00f1199c45329d4e101bb8160f5c2d47998e87ec2520f7a8146250375a3di0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": "item 3",
+          "id": "b312f0af7ea65f889710717f15df1c25f4257597eb36c06675821e6b9eea45fai0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f676966"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": "item 4",
+          "id": "608b5cfa8e3731f12fb977aa149152867eb333b3f20ce9194519b03f8b4c772fi0",
+          "order": 5,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": "item 5",
+          "id": "cc7ff3eb6fcf9cba8ca799bedffc224f4aaabdb0aa321c56e2e210ded3e4ad67i0",
+          "order": 6,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f7376672b786d6c"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": "item 6",
+          "id": "dd0ff3e48ec397506385d9aa7a5ed10f562bb4a163ed4964ee7f4b3d882c603di0",
+          "order": 7,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": " with empty field 1",
+          "id": "e2a1e348d53fcdff7b6ce460c3af83b7e63462e44406acf42380f8bd6fca5331i0",
+          "order": 8,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": ""
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 9,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": "item 1",
+          "content_type": "image/png"
+        },
+        {
+          "number": 2,
+          "item": "item 2",
+          "content_type": "image/jpeg"
+        },
+        {
+          "number": 3,
+          "item": "item 3",
+          "content_type": "image/gif"
+        },
+        {
+          "number": 4,
+          "item": "item 4",
+          "content_type": "image/webp"
+        },
+        {
+          "number": 5,
+          "item": "item 5",
+          "content_type": "image/svg+xml"
+        },
+        {
+          "number": 6,
+          "item": "item 6",
+          "content_type": "text/plain;charset=utf-8"
+        },
+        {
+          "number": 7,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 8,
+          "item": "item 8",
+          "content_type": "text/html;charset=utf-8"
+        }
+      ]
+    },
+    {
+      "name": "TV5-10 another key",
+      "description": "Another key inscribes a byte-for-byte copy of item 1 first. It is not an item. The issuer's own item 1 still takes the piece.",
+      "reader_schema": "pins-collection/2",
+      "genesis_found": true,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+        },
+        {
+          "label": " by another key",
+          "id": "689a9a276650bf8c3a1237bff932d904f6d7ef4f89a8d3f6b13d84aada1e2ac0i0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 2",
+          "id": "7f5f00f1199c45329d4e101bb8160f5c2d47998e87ec2520f7a8146250375a3di0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": "item 3",
+          "id": "b312f0af7ea65f889710717f15df1c25f4257597eb36c06675821e6b9eea45fai0",
+          "order": 5,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f676966"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": "item 4",
+          "id": "608b5cfa8e3731f12fb977aa149152867eb333b3f20ce9194519b03f8b4c772fi0",
+          "order": 6,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": "item 5",
+          "id": "cc7ff3eb6fcf9cba8ca799bedffc224f4aaabdb0aa321c56e2e210ded3e4ad67i0",
+          "order": 7,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f7376672b786d6c"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": "item 6",
+          "id": "dd0ff3e48ec397506385d9aa7a5ed10f562bb4a163ed4964ee7f4b3d882c603di0",
+          "order": 8,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": "item 7",
+          "id": "860b19ff06cdec8ef51ad68d1714bc7029489f6e17be3ef91c1194d2a80db10fi0",
+          "order": 9,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 10,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": "item 1",
+          "content_type": "image/png"
+        },
+        {
+          "number": 2,
+          "item": "item 2",
+          "content_type": "image/jpeg"
+        },
+        {
+          "number": 3,
+          "item": "item 3",
+          "content_type": "image/gif"
+        },
+        {
+          "number": 4,
+          "item": "item 4",
+          "content_type": "image/webp"
+        },
+        {
+          "number": 5,
+          "item": "item 5",
+          "content_type": "image/svg+xml"
+        },
+        {
+          "number": 6,
+          "item": "item 6",
+          "content_type": "text/plain;charset=utf-8"
+        },
+        {
+          "number": 7,
+          "item": "item 7",
+          "content_type": "application/json"
+        },
+        {
+          "number": 8,
+          "item": "item 8",
+          "content_type": "text/html;charset=utf-8"
+        }
+      ]
+    },
+    {
+      "name": "TV5-10 after closing",
+      "description": "Items 1 to 4 are inscribed, then the closing, then items 5 to 8. Items 5 to 8 are not authentic.",
+      "reader_schema": "pins-collection/2",
+      "genesis_found": true,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 2",
+          "id": "7f5f00f1199c45329d4e101bb8160f5c2d47998e87ec2520f7a8146250375a3di0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": "item 3",
+          "id": "b312f0af7ea65f889710717f15df1c25f4257597eb36c06675821e6b9eea45fai0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f676966"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": "item 4",
+          "id": "608b5cfa8e3731f12fb977aa149152867eb333b3f20ce9194519b03f8b4c772fi0",
+          "order": 5,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": "closing",
+          "id": "6f9a48800d2f3095e8a310a4317e009a5dc222e11c45b34ec8d5544feebb8277i0",
+          "order": 6,
+          "created_height": 13,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e"
+            },
+            {
+              "tag": 5,
+              "value": "a366736368656d616c70696e732d636c6f73652f3164726f6f7458201cf669b45eca0b9c460c46b1da1cb46f2eba37957e6fc14c80070961565da1e265636f756e7408"
+            }
+          ],
+          "flags": [],
+          "body_hex": ""
+        },
+        {
+          "label": "item 5",
+          "id": "cc7ff3eb6fcf9cba8ca799bedffc224f4aaabdb0aa321c56e2e210ded3e4ad67i0",
+          "order": 7,
+          "created_height": 14,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f7376672b786d6c"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": "item 6",
+          "id": "dd0ff3e48ec397506385d9aa7a5ed10f562bb4a163ed4964ee7f4b3d882c603di0",
+          "order": 8,
+          "created_height": 14,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": "item 7",
+          "id": "860b19ff06cdec8ef51ad68d1714bc7029489f6e17be3ef91c1194d2a80db10fi0",
+          "order": 9,
+          "created_height": 14,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 10,
+          "created_height": 14,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": "item 1",
+          "content_type": "image/png"
+        },
+        {
+          "number": 2,
+          "item": "item 2",
+          "content_type": "image/jpeg"
+        },
+        {
+          "number": 3,
+          "item": "item 3",
+          "content_type": "image/gif"
+        },
+        {
+          "number": 4,
+          "item": "item 4",
+          "content_type": "image/webp"
+        },
+        {
+          "number": 5,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 6,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 7,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 8,
+          "item": null,
+          "content_type": null
+        }
+      ]
+    },
+    {
+      "name": "TV5-10 leaf list of pins-collection/1 leaves",
+      "description": "The genesis names the root of the pins-collection/1 leaves of the same items (1bf771f5…) and the leaf list holds those leaves. A pins-collection/2 reader computes the PINS-5 §5.4 leaf, so no item is authentic.",
+      "reader_schema": "pins-collection/2",
+      "genesis_found": true,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403162663737316635656533616232303162613032636264383835356664343762626233346339643364393537343335656361366536633662373062663764383366697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4ff19e01486ac384b6a43617f190515868062836d404cb274b1264830a6d575864098fde21638ce7d4b9876f56f5bc38110c441f82c81f3a4933d7fb2117e2ddfbf6e842914df49aa3da88c2ec15ee30cc81d2fc481b644fe6d64201be16f3563eb1366a59eaf713c590a642c384d89e8257eb1f558a50d908196e46adc510d3b785b5c87d65b1cc461b0bc325c0055d13906c47a2cb186b81a0258e5d2a1e3398744096d734cec6d863f1217c1b0188599c8ffe1858cd063b0a269392138dd5d78b515a48ec1145253c6d18c869c9e8b74a153d5614853471732349b6b751468b91d034964d8721338473146f34f9d4e1b7afe30887df40a217c98a33d3a886"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 2",
+          "id": "7f5f00f1199c45329d4e101bb8160f5c2d47998e87ec2520f7a8146250375a3di0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": "item 3",
+          "id": "b312f0af7ea65f889710717f15df1c25f4257597eb36c06675821e6b9eea45fai0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f676966"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": "item 4",
+          "id": "608b5cfa8e3731f12fb977aa149152867eb333b3f20ce9194519b03f8b4c772fi0",
+          "order": 5,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": "item 5",
+          "id": "cc7ff3eb6fcf9cba8ca799bedffc224f4aaabdb0aa321c56e2e210ded3e4ad67i0",
+          "order": 6,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f7376672b786d6c"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": "item 6",
+          "id": "dd0ff3e48ec397506385d9aa7a5ed10f562bb4a163ed4964ee7f4b3d882c603di0",
+          "order": 7,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": "item 7",
+          "id": "860b19ff06cdec8ef51ad68d1714bc7029489f6e17be3ef91c1194d2a80db10fi0",
+          "order": 8,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 9,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 2,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 3,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 4,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 5,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 6,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 7,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 8,
+          "item": null,
+          "content_type": null
+        }
+      ]
+    },
+    {
+      "name": "TV5-10 read by a pins-collection/1 reader",
+      "description": "The same chain as the first case, read with the pins-collection/1 schema. That reader finds no genesis, so it reports no collection at all.",
+      "reader_schema": "pins-collection/1",
+      "genesis_found": false,
+      "items": [
+        {
+          "label": "genesis",
+          "id": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718ei0",
+          "order": 0,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a766736368656d617170696e732d636f6c6c656374696f6e2f32646e616d65674578616d706c6566737570706c7908656669727374016b6e616d655f707265666978654974656d2364726f6f7478403163663636396234356563613062396334363063343662316461316362343666326562613337393537653666633134633830303730393631353635646131653266697373756572784061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b7d0a"
+        },
+        {
+          "label": "leaf list",
+          "id": "dcfbf3f6ab49676591e95fc221d5684f4d8dc15f9d796b7c03bc24f23948b0eai0",
+          "order": 1,
+          "created_height": 10,
+          "created_index": 1,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6f637465742d73747265616d"
+            }
+          ],
+          "flags": [],
+          "body_hex": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d7372bd41adc4a1e02def2f535c6ea09b6048a3b32c337cd51d8637a70f3175aca89b66c4824ba2b370038d306fac153b750b216c5d7069eaf77c30b537f0a68aa6da3fae6fbdba70f38d5016c05a711c10d6a894c882bf3eb590b10eb9a40ef5a5410ee010715b05e18a30d8d7cdb492b4c87a765e0c810236f9d7ba2a6651a987de299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605554c1819ce9a10c2a6a2295eea7b4f105e9bae1a7164871e446e2469f6c02dc90941a5a47b9384882c8e72218b19de46346597e7cc920690feecc32a6924138f"
+        },
+        {
+          "label": "item 1",
+          "id": "acadda60a86d56e836b3df33c0bd3205d7e0f0ffb12733b44866917582286cdei0",
+          "order": 2,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f706e67"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082"
+        },
+        {
+          "label": "item 2",
+          "id": "7f5f00f1199c45329d4e101bb8160f5c2d47998e87ec2520f7a8146250375a3di0",
+          "order": 3,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f6a706567"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23326a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "ffd8ffe000104a46494600010100000100010000ffdb004300100b0c0e0c0a100e0d0e1211101318281a181616183123251d283a333d3c3933383740485c4e404457453738506d51575f626768673e4d71797064785c656763ffdb0043011112121815182f1a1a2f634238426363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363ffc00011080002000203012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f008e34431a92abd076a28a2b88e99fc4cfffd9"
+        },
+        {
+          "label": "item 3",
+          "id": "b312f0af7ea65f889710717f15df1c25f4257597eb36c06675821e6b9eea45fai0",
+          "order": 4,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f676966"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23336a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b"
+        },
+        {
+          "label": "item 4",
+          "id": "608b5cfa8e3731f12fb977aa149152867eb333b3f20ce9194519b03f8b4c772fi0",
+          "order": 5,
+          "created_height": 11,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f77656270"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23346a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400"
+        },
+        {
+          "label": "item 5",
+          "id": "cc7ff3eb6fcf9cba8ca799bedffc224f4aaabdb0aa321c56e2e210ded3e4ad67i0",
+          "order": 6,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "696d6167652f7376672b786d6c"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23356a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667222076696577426f783d2230203020322032223e3c726563742077696474683d223222206865696768743d2232222066696c6c3d2223646332383238222f3e3c2f7376673e0a"
+        },
+        {
+          "label": "item 6",
+          "id": "dd0ff3e48ec397506385d9aa7a5ed10f562bb4a163ed4964ee7f4b3d882c603di0",
+          "order": 7,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f706c61696e3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a"
+        },
+        {
+          "label": "item 7",
+          "id": "860b19ff06cdec8ef51ad68d1714bc7029489f6e17be3ef91c1194d2a80db10fi0",
+          "order": 8,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "6170706c69636174696f6e2f6a736f6e"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23376a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656b6170706c69636174696f6e"
+            }
+          ],
+          "flags": [],
+          "body_hex": "7b226974656d223a377d0a"
+        },
+        {
+          "label": "item 8",
+          "id": "491363af0b88d6c7aeb937b0a6607fd23ffa674cdfccc24d5b4f12d028e4f7e1i0",
+          "order": 9,
+          "created_height": 12,
+          "created_index": 0,
+          "reveal_key": "abababababababababababababababababababababababababababababababab",
+          "fields": [
+            {
+              "tag": 1,
+              "value": "746578742f68746d6c3b636861727365743d7574662d38"
+            },
+            {
+              "tag": 5,
+              "value": "a1646d657461a2646e616d65664974656d23386a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874"
+            }
+          ],
+          "flags": [],
+          "body_hex": "3c21646f63747970652068746d6c3e3c7469746c653e383c2f7469746c653e3c703e4974656d2065696768743c2f703e0a"
+        }
+      ],
+      "expected_pieces": [
+        {
+          "number": 1,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 2,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 3,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 4,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 5,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 6,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 7,
+          "item": null,
+          "content_type": null
+        },
+        {
+          "number": 8,
+          "item": null,
+          "content_type": null
+        }
+      ]
+    }
+  ]
+}

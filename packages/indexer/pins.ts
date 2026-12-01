@@ -6,7 +6,7 @@
  * independent indexers used for Q11.
  */
 import { createHash } from "node:crypto";
-import { LAUNCH_COLLECTION_SCHEMA, LAUNCH_PRICE_SCHEMA, priceSchemaFor } from "../inscriber/price.ts";
+import { COLLECTION_SCHEMA_V2, LAUNCH_COLLECTION_SCHEMA, LAUNCH_PRICE_SCHEMA, priceSchemaFor } from "../inscriber/price.ts";
 import { MARKER, parseEnvelopes } from "../inscriber/script.ts";
 import { addressOf } from "./address.ts";
 
@@ -187,7 +187,8 @@ export class Indexer {
     this.marker = options.marker ?? MARKER;
     this.collectionSchema = options.schema ?? LAUNCH_COLLECTION_SCHEMA;
     this.priceSchema = priceSchemaFor(this.collectionSchema);
-    if (network === "mainnet" && (Buffer.from(this.marker).toString() !== "pins" || this.collectionSchema !== LAUNCH_COLLECTION_SCHEMA || this.priceSchema !== LAUNCH_PRICE_SCHEMA)) {
+    const launchSchema = this.collectionSchema === LAUNCH_COLLECTION_SCHEMA || this.collectionSchema === COLLECTION_SCHEMA_V2;
+    if (network === "mainnet" && (Buffer.from(this.marker).toString() !== "pins" || !launchSchema || this.priceSchema !== LAUNCH_PRICE_SCHEMA)) {
       throw new Error("mainnet refuses a rehearsal marker or schema");
     }
   }

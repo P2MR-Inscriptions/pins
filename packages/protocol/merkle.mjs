@@ -7,6 +7,10 @@
  *   leaf   = SHA256( u32be(number) || SHA256(body) || SHA256(metadata) )   68-byte preimage
  *   parent = SHA256( left || right )                                        64-byte preimage
  *
+ * A pins-collection/2 genesis (PINS-5 §5.4) commits each item's content type as well:
+ *
+ *   leaf   = SHA256( u32be(number) || SHA256(content_type) || SHA256(body) || SHA256(metadata) )   100-byte preimage
+ *
  * A level with an odd number of nodes duplicates its last node. The root of one leaf is that
  * leaf. Leaves are positional: the caller passes them in ascending item number.
  */
@@ -41,6 +45,37 @@ export function leafFromDigests(number, bodySha256, metadataSha256) {
  */
 export function leafHash(number, body, metadata) {
   return leafFromDigests(number, sha256(body), sha256(metadata));
+}
+
+/**
+ * The leaf of an item of a pins-collection/2 genesis (PINS-5 §5.4), from the SHA-256 digests of its
+ * content type (the raw bytes of field 1), its body and its metadata.
+ * @param {number} number
+ * @param {Uint8Array} contentTypeSha256 32 bytes
+ * @param {Uint8Array} bodySha256 32 bytes
+ * @param {Uint8Array} metadataSha256 32 bytes
+ * @returns {Buffer}
+ */
+export function leafFromDigestsV2(number, contentTypeSha256, bodySha256, metadataSha256) {
+  const preimage = Buffer.alloc(100);
+  preimage.writeUInt32BE(number, 0);
+  Buffer.from(contentTypeSha256).copy(preimage, 4);
+  Buffer.from(bodySha256).copy(preimage, 36);
+  Buffer.from(metadataSha256).copy(preimage, 68);
+  return sha256(preimage);
+}
+
+/**
+ * The leaf of an item of a pins-collection/2 genesis: the exact field 1 bytes, the exact inscribed
+ * body and the exact inscribed field 5 bytes.
+ * @param {number} number
+ * @param {Uint8Array} contentType
+ * @param {Uint8Array} body
+ * @param {Uint8Array} metadata
+ * @returns {Buffer}
+ */
+export function leafHashV2(number, contentType, body, metadata) {
+  return leafFromDigestsV2(number, sha256(contentType), sha256(body), sha256(metadata));
 }
 
 /**

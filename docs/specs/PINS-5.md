@@ -5,7 +5,7 @@
 |---|---|
 | Standard | PINS-5 |
 | Title | Collections and Provenance |
-| Version | 1.0.0. The construction below is the format. A collection's root, supply, and reserve groups are inputs, not constants of this document. |
+| Version | 1.1.0. The construction below is the format. A collection's root, supply, and reserve groups are inputs, not constants of this document. |
 | Type | Protocol, normative |
 | License | CC0-1.0 |
 | Requires | PINS-1, PINS-3, PINS-4 |
@@ -20,6 +20,11 @@ commitments made by one **issuer key**: a genesis P2MR Inscription with a Merkle
 leaf-list P2MR Inscription and a closing P2MR Inscription. An optional committed random sale order (section 8)
 proves that buyers received items in an order fixed before the sale. A collection that has no sale
 declares none, and is as authentic as one that does. Everything is final and immutable.
+
+A genesis has one of two schemas. With `pins-collection/1` (section 3) every item has the content type
+the genesis names in `item_type`. With `pins-collection/2` (section 3.1) each item has its own content
+type, in any format, and the Merkle leaf commits that content type next to the body and the metadata
+(section 5.4). Both are read side by side. Neither changes how the other is read.
 
 ## 2. Keys
 
@@ -80,6 +85,39 @@ separate consensus limit, and it stays far under the 2^30 limit of SLH-DSA bound
   market price for native QBT to freeze at launch. The price is a separate P2MR Inscription (PINS-6 §5.1),
   published when the sale opens. A genesis that includes any of those three keys is not valid.
 
+### 3.1 Genesis with a content type per item (`pins-collection/2`)
+
+- Body: the canonical `collection.json` (PINS-4 §6); `content_type` `application/json`, as in section 3.
+- Field 5: a `pins-collection/2` map, keys in this order:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `schema` | text | `pins-collection/2` |
+| `name` | text | collection name |
+| `supply` | uint | number of items |
+| `first` | uint | number of the first item |
+| `name_prefix` | text | item name prefix (section 4) |
+| `root` | text | 64 lowercase hex characters. The Merkle root over the leaves of section 5.4 |
+| `issuer` | text | 64 lowercase hex characters. The `K_iss` public key |
+| `sale_commitment` | text | OPTIONAL, as in section 3. When present it comes right after `issuer` |
+| `reserve` | map | OPTIONAL, as in section 3. When present it MUST be the last key |
+
+There is no `item_type`. Every other rule of section 3 applies to this map in the same words: the
+reveal leaf, the genesis ID `G`, the checks of each key, the form of `reserve`, the choice between
+several valid maps, and the three price keys that are not allowed. A reader accepts the map only when
+its keys are the seven keys from `schema` to `issuer`, in that order, then `sale_commitment` if the
+genesis declares a sale, then `reserve` if it declares one. A map with an `item_type` key is not a
+`pins-collection/2` genesis.
+
+The schema text decides which section reads a map. A `pins-collection/1` map is read only by section 3
+and a `pins-collection/2` map only by this section, so no map is the genesis of a collection under
+both. A reader of `pins-collection/1` alone does not see a `pins-collection/2` collection, and reads every
+`pins-collection/1` collection exactly as before.
+
+The leaf list (section 6), the closing (section 7), the reserve and the sale (section 8) and the price
+P2MR Inscription (PINS-6 §5.1) work for a `pins-collection/2` genesis as written, with its `root`. The
+price schema stays `pins-price/1`.
+
 ## 4. Items
 
 Item `n` (`first ≤ n < first + supply`) is one P2MR Inscription whose:
@@ -88,6 +126,12 @@ Item `n` (`first ≤ n < first + supply`) is one P2MR Inscription whose:
 - field 5 is a `pins-item/1` map (PINS-4 §3) whose `meta.name` is `name_prefix` followed by the
   decimal number `n` with no leading zeros (for example `Item#1`);
 - reveal leaf starts with `<K_iss> OP_CHECKSIGPQC`.
+
+For a `pins-collection/2` genesis (section 3.1) the first rule is different. The body is any bytes,
+exactly as inscribed, and nothing is canonicalized. `content_type` is any value the issuer writes in
+field 1, written once and not empty. Writers SHOULD write an ASCII MIME type (PINS-1 §5.1.1). The item MUST NOT carry
+`content_encoding` (PINS-1 field 9) or `delegate` (field 11), because the leaf does not commit either.
+Each item fits in one standard reveal with its envelope (PINS-1 §9.5). The two other rules are the same.
 
 Items carry no reference to `G`. The number `n` read from the name is cross-checked by the Merkle
 leaf, which commits to `n`. Items MUST be inscribed after `G` in chain order. The whole supply is
@@ -130,10 +174,30 @@ ID could not be part of the leaf hash. Items contain no collection reference, so
 inscribed metadata and body and there is no circularity.
 Indexers link an item to its collection through the issuer key and the leaf, not through a field.
 
+### 5.4 Leaf of a `pins-collection/2` item
+
+The leaf of item `n` of a `pins-collection/2` genesis also commits its content type:
+
+```
+leaf_n   = SHA256( u32be(n) || SHA256(type_n) || SHA256(body_n) || SHA256(meta_n) )   # 100-byte preimage
+```
+
+- `type_n`: the raw bytes of the first field 1 value, as stored (PINS-1 §5.1.1). This is the value of
+  PINS-2 §4.4 before its two escapes. Nothing is trimmed, lowercased or decoded;
+- `body_n` and `meta_n`: as in section 5.1, except that `body_n` is not a canonical image: it is the body
+  as inscribed;
+- inner nodes, the odd-level rule, the order of the leaves and the root are those of section 5.1.
+
+The three preimage lengths, 100 for this leaf, 68 for the leaf of section 5.1 and 64 for an inner node, keep
+the three apart. The same body and metadata under two content types have two different leaves, so an
+item cannot be shown as another type than the one fixed at launch. Reference: `leafHashV2` in
+`packages/protocol/merkle.mjs`. Test vectors: TV5-8.
+
 ## 6. Leaf-list P2MR Inscription
 
 - Body: `leaf_first || … || leaf_last` (32 × supply bytes; 320,000 bytes for 10,000 items, inside one
-  standard reveal); `content_type` `application/octet-stream`.
+  standard reveal); `content_type` `application/octet-stream`. The leaves are those of section 5.1 for a
+  `pins-collection/1` genesis and those of section 5.4 for a `pins-collection/2` genesis.
 - Field 5: OPTIONAL. When present it is `{ "schema": "pins-leaflist/1", "root": bytes(32) }`, keys in
   that order, where `root` is a CBOR byte string (not the hex text of section 3) equal to the genesis
   `root`. The leaf list on mainnet has no field 5: its envelope carries `content_type`
@@ -250,7 +314,9 @@ Where an indexer gets the groups:
 1. A genesis MAY declare them in its `reserve` key (section 3). When it does, those groups are used.
 2. Otherwise they come from configuration given to the indexer. The reference indexer takes a
    collection profile (`--collection`) and uses it only when its `name`, `supply`, `first`,
-   `name_prefix`, `item_type` and `root` equal those of the genesis.
+   `name_prefix`, `item_type` and `root` equal those of the genesis. A `pins-collection/2` genesis has no
+   `item_type`, so no profile matches it: its groups are declared in the genesis (case 1), or there are
+   none (case 3).
 3. With neither, the reserve set cannot be derived from chain data. The reference indexer then treats
    every item as part of the sale set.
 
@@ -378,11 +444,29 @@ A P2MR Inscription `I` is the authentic item `n` of collection `G` if and only i
 6. `I` is not a `reinscription` and not `opaque`;
 7. `I` is the first P2MR Inscription in chain order satisfying 1–6 for this `n`.
 
+For a `pins-collection/2` genesis, rules 4 and 5 are those of section 9.1.
+
 Copies of the images inscribed by anyone else fail rule 3. Further P2MR Inscriptions of the same item by the
 issuer fail rule 7. The closing P2MR Inscription freezes the set.
 
 The reference indexer checks rule 5 against the leaf list (section 6). A Merkle proof against `root`
 (PINS-5 §5.1) gives the same answer, and no P2MR Inscription carries one.
+
+### 9.1 Items of a `pins-collection/2` genesis
+
+Rules 1 to 3, 6 and 7 above hold as written, with `G` a genesis of section 3.1. Rules 4 and 5 become:
+
+4. `I` has field 1 exactly once, with a value that is not empty: it carries no `duplicate_field` flag
+   (PINS-1 §7.2). `I` has no field 9 (`content_encoding`) and no field 11 (`delegate`). `meta.name` is
+   `name_prefix` + decimal `n` with `first ≤ n < first + supply`;
+5. `leaf_n` computed from `I` by section 5.4 equals leaf `n` of `root` (via the leaf list or a Merkle
+   proof).
+
+No content type is compared with the genesis: the leaf already fixes it. An item inscribed with
+another content type than the one in its leaf fails rule 5, and the piece stays open for the first
+P2MR Inscription that matches (rule 7). The reference indexer reads a `pins-collection/2` genesis when it
+is started with `--schema pins-collection/2`, and then reports the content type of each piece. Test
+vectors: TV5-9 and TV5-10.
 
 ## 10. Security considerations
 
@@ -406,6 +490,9 @@ The reference indexer checks rule 5 against the leaf list (section 6). A Merkle 
 | TV5-5 | Reserve set for the dummy seed in §8.3. Digest `a4c10796…6c193d`. Not the launch secret | `selectReserve` in `packages/protocol/reserve.mjs`, `vectors/reserve.json` |
 | TV5-6 | Leaf of one item from its body and metadata hashes | `vectors/merkle-leaf.json` |
 | TV5-7 | Sale order of ids 1..5 with `sale_secret` 32×`0x11` and block hash 32×`0x22` is `1,3,4,5,2` | `saleOrder` in `packages/protocol/reserve.mjs`, `vectors/reserve.json` |
+| TV5-8 | Leaf of a `pins-collection/2` item from its content type, body and metadata hashes, next to the section 5.1 leaf of the same item | `vectors/merkle-leaf-v2.json` |
+| TV5-9 | `pins-collection/2` genesis maps accepted and refused, and how a `pins-collection/1` reader takes each one | `vectors/genesis-v2.json` |
+| TV5-10 | Eight items of eight content types; a wrong content type; `content_encoding`; `delegate`; field 1 repeated, empty or missing; a leaf list of section 5.1 leaves | `vectors/authenticity-v2.json` |
 
 ## 12. Copyright
 

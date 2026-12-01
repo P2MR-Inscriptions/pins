@@ -6,13 +6,13 @@
  * An online sale key is not read and not required.
  */
 import { createHash } from "node:crypto";
-import { LAUNCH_PRICE_SCHEMA, priceBody } from "../inscriber/price.ts";
+import { COLLECTION_SCHEMA_V2, LAUNCH_PRICE_SCHEMA, priceBody } from "../inscriber/price.ts";
 import { parsePrice, type PriceRecord } from "../inscriber/preflight.ts";
 import { CONFIRMATIONS_FINAL } from "../protocol/index.mjs";
-import { leafFromDigests, leafListRoot } from "../protocol/merkle.mjs";
+import { leafFromDigests, leafFromDigestsV2, leafListRoot } from "../protocol/merkle.mjs";
 import { decodeCbor } from "./cbor.ts";
 import { MAX_PAGE_LIMIT } from "./paging.ts";
-import { hasContentType, type Indexer, type Inscription } from "./pins.ts";
+import { contentTypeBytes, hasContentType, type Indexer, type Inscription } from "./pins.ts";
 
 /** Field 5 schema texts of the records the indexer reads, defined once (PINS-5 §6, §8.5 and §7). The collection and price schemas are settings of the indexer. */
 export const LEAFLIST_SCHEMA = "pins-leaflist/1";
@@ -130,6 +130,8 @@ export type CollectionView = {
   root?: string;
   issuer?: string;
   itemType?: string;
+  /** Set only for a pins-collection/2 genesis (PINS-5 §3.1), which has no `itemType`: each piece has its own `contentType`. */
+  schema?: string;
   leafListId?: string;
   /** The closing P2MR Inscription of PINS-5 §7. Items inscribed after it are not authentic. */
   closingId?: string;
@@ -193,6 +195,8 @@ export type PieceView = {
   ownerScript: string;
   confirmations: number;
   final: boolean;
+  /** Pieces of a pins-collection/2 genesis only: the content type of the authentic P2MR Inscription, as display text. */
+  contentType?: string;
 };
 
 type ReserveDecl = { groups: { trait_type: string; value: string; count: number }[]; extra: number };
@@ -208,6 +212,8 @@ type Genesis = {
   itemType: string;
   saleCommitment: string;
   reserve?: ReserveDecl;
+  /** 2 for a pins-collection/2 genesis (PINS-5 §3.1). Absent for pins-collection/1. */
+  version?: 2;
 };
 
 export type ChainCursor = {
@@ -294,6 +300,73 @@ function genesisOf(indexer: Indexer): Genesis | null {
       itemType,
       saleCommitment,
       reserve,
+    };
+  }
+  return null;
+}
+
+/** The keys of a pins-collection/2 genesis, in order (PINS-5 §3.1): those of pins-collection/1 without `item_type`. */
+const GENESIS_KEYS_V2 = ["schema", "name", "supply", "first", "name_prefix", "root", "issuer"];
+const GENESIS_KEYS_V2_WITH_SALE = [...GENESIS_KEYS_V2, "sale_commitment"];
+
+/**
+ * PINS-5 §3.1. The same reading as `genesisOf`, for the schema `pins-collection/2`: seven base keys in
+ * order, then `sale_commitment` and `reserve`, each optional. There is no `item_type`. A map with one
+ * is not a pins-collection/2 genesis. A pins-collection/1 genesis is never read here.
+ */
+function genesisOfV2(indexer: Indexer): Genesis | null {
+  const found = indexer.select({ hasMetadata: true, contentType: "application/json", order: "created" })
+    .filter((item) => hasContentType(item, "application/json"));
+  for (const item of found) {
+    if (indexer.genesisId && item.id !== indexer.genesisId) continue;
+    if (item.flags.includes("reinscription") || item.flags.includes("opaque") || !item.metadata) continue;
+    let field: Record<string, unknown>;
+    try {
+      const decoded = decodeCbor(item.metadata);
+      if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) continue;
+      field = decoded as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (field.schema !== COLLECTION_SCHEMA_V2 || carriesPrice(field)) continue;
+    const keys = Object.keys(field);
+    const withoutReserve = keys.filter((key) => key !== "reserve").join(",");
+    const declaresSale = withoutReserve === GENESIS_KEYS_V2_WITH_SALE.join(",");
+    if (!declaresSale && withoutReserve !== GENESIS_KEYS_V2.join(",")) continue;
+    if (field.reserve !== undefined && keys[keys.length - 1] !== "reserve") continue;
+    const { name, supply, first, root, issuer } = field;
+    const namePrefix = field.name_prefix;
+    if (typeof name !== "string" || name.length === 0) continue;
+    if (typeof supply !== "number" || !Number.isSafeInteger(supply) || supply < 1 || !Number.isSafeInteger(supply * 32)) continue;
+    if (typeof first !== "number" || !Number.isSafeInteger(first) || first < 0) continue;
+    if (typeof namePrefix !== "string") continue;
+    if (typeof root !== "string" || !HEX32.test(root)) continue;
+    if (typeof issuer !== "string" || !HEX32.test(issuer) || issuer !== item.leafIssuer) continue;
+    let saleCommitment = "";
+    if (declaresSale) {
+      if (typeof field.sale_commitment !== "string" || !HEX32.test(field.sale_commitment)) continue;
+      saleCommitment = field.sale_commitment;
+    }
+    let reserve: ReserveDecl | undefined;
+    if (field.reserve !== undefined) {
+      try {
+        reserve = readReserve(field.reserve);
+      } catch {
+        continue;
+      }
+    }
+    return {
+      inscription: item,
+      name,
+      supply,
+      first,
+      namePrefix,
+      root,
+      issuer,
+      itemType: "",
+      saleCommitment,
+      reserve,
+      version: 2,
     };
   }
   return null;
@@ -425,7 +498,7 @@ function metaOf(item: Inscription): { name?: string; attributes?: { trait_type: 
 
 export async function collectionView(indexer: Indexer, cursor: ChainCursor, profile?: CollectionProfile | null): Promise<CollectionView> {
   const base = { sale: "waiting_for_wallet" as const, saleNote: SALE_NOTE };
-  const genesis = genesisOf(indexer);
+  const genesis = indexer.collectionSchema === COLLECTION_SCHEMA_V2 ? genesisOfV2(indexer) : genesisOf(indexer);
   if (!genesis) return { status: "absent", ...base };
   const leafList = leafListOf(indexer, genesis);
   const seed = saleRevealOf(indexer, genesis);
@@ -444,7 +517,7 @@ export async function collectionView(indexer: Indexer, cursor: ChainCursor, prof
     if (!meta?.name?.startsWith(genesis.namePrefix)) continue;
     const number = Number(meta.name.slice(genesis.namePrefix.length));
     if (!Number.isInteger(number) || claimed.has(number)) continue;
-    if (!authentic(genesis, leafListBytes, item, number)) continue;
+    if (!(genesis.version === 2 ? authenticV2(genesis, leafListBytes, item, number) : authentic(genesis, leafListBytes, item, number))) continue;
     claimed.set(number, item);
   }
   const pieces: PieceView[] = [];
@@ -462,6 +535,7 @@ export async function collectionView(indexer: Indexer, cursor: ChainCursor, prof
       ownerScript: match?.ownerScript ?? "",
       confirmations,
       final: confirmations >= CONFIRMATIONS_FINAL,
+      ...(genesis.version === 2 && match ? { contentType: match.contentType } : {}),
     });
   }
   const reserveMode = genesis.reserve ? "declared" as const : matchesProfile(genesis, profile) ? "configured" as const : "none" as const;
@@ -557,7 +631,7 @@ export async function collectionView(indexer: Indexer, cursor: ChainCursor, prof
     namePrefix: genesis.namePrefix,
     root: genesis.root,
     issuer: genesis.issuer,
-    itemType: genesis.itemType,
+    ...(genesis.version === 2 ? { schema: COLLECTION_SCHEMA_V2 } : { itemType: genesis.itemType }),
     leafListId: leafList?.id,
     closingId: closing?.id,
     seedRevealed: Boolean(seed),
@@ -585,6 +659,33 @@ function authentic(genesis: Genesis, leafList: Uint8Array | undefined, item: Ins
   const leaf = leafFromDigests(number, Buffer.from(item.bodySha256, "hex"), createHash("sha256").update(item.metadata).digest());
   const offset = (number - genesis.first) * 32;
   if (offset < 0 || offset + 32 > leafList.length) return false;
+  return Buffer.from(leafList.subarray(offset, offset + 32)).equals(leaf);
+}
+
+/**
+ * PINS-5 §9 for a pins-collection/2 genesis. Rules 1 to 3 and 5 to 7 are those of `authentic`. Rule 4:
+ * field 1 is present, not empty and not repeated (no `duplicate_field`), and the envelope has no
+ * `content_encoding` (tag 9) and no `delegate` (tag 11), because the leaf does not commit them. The
+ * leaf commits the raw bytes of field 1 (PINS-5 §5.4), so no content type is compared with a setting.
+ */
+function authenticV2(genesis: Genesis, leafList: Uint8Array | undefined, item: Inscription, number: number): boolean {
+  if (item.leafIssuer !== genesis.issuer) return false;
+  if (item.flags.includes("reinscription") || item.flags.includes("opaque") || item.flags.includes("duplicate_field")) return false;
+  if (!item.fields.some((entry) => entry.tag === 1)) return false;
+  if (item.fields.some((entry) => entry.tag === 9 || entry.tag === 11)) return false;
+  const contentType = contentTypeBytes(item);
+  if (contentType.length === 0) return false;
+  const meta = metaOf(item);
+  if (!meta || meta.name !== `${genesis.namePrefix}${number}`) return false;
+  if (!item.metadata || !leafList) return false;
+  const offset = (number - genesis.first) * 32;
+  if (number > 0xffffffff || offset < 0 || offset + 32 > leafList.length) return false;
+  const leaf = leafFromDigestsV2(
+    number,
+    createHash("sha256").update(contentType).digest(),
+    Buffer.from(item.bodySha256, "hex"),
+    createHash("sha256").update(item.metadata).digest(),
+  );
   return Buffer.from(leafList.subarray(offset, offset + 32)).equals(leaf);
 }
 

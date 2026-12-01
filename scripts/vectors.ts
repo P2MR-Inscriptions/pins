@@ -21,6 +21,7 @@ import { encodeGenesisField } from "../packages/inscriber/preflight.ts";
 import { leafHash, leafListRoot, merkleLevels, merkleProof, merkleRoot, verifyMerkleProof } from "../packages/protocol/merkle.mjs";
 import { chainVectorFiles } from "./vectors-chain.ts";
 import { authenticityVectors, pngVectors } from "./vectors-collection.ts";
+import { collectionV2VectorFiles } from "./vectors-collection-v2.ts";
 import { RESERVE_TEST_SEED, reserveRank, saleOrder, saleSeed, selectReserve } from "../packages/protocol/reserve.mjs";
 
 export const VECTOR_DIR = join(dirname(fileURLToPath(import.meta.url)), "../docs/specs/vectors");
@@ -473,6 +474,7 @@ export async function buildVectors(): Promise<Record<string, string>> {
     "authenticity.json": await authenticityVectors(),
     "png.json": pngVectors(),
     ...chainVectorFiles(),
+    ...(await collectionV2VectorFiles()),
   };
   return Object.fromEntries(Object.entries(files).map(([name, value]) => [name, `${JSON.stringify(value, null, 2)}\n`]));
 }

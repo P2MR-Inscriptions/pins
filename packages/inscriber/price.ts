@@ -20,6 +20,12 @@
  */
 export const LAUNCH_COLLECTION_SCHEMA = "pins-collection/1";
 
+/**
+ * Collection schema of PINS-5 §3.1: a genesis whose items each carry their own content type, which
+ * the leaf commits (PINS-5 §5.4). It is read next to the launch schema and never replaces it.
+ */
+export const COLLECTION_SCHEMA_V2 = "pins-collection/2";
+
 /** Body text and field-5 schema of a mainnet price P2MR Inscription. PINS-6 §5.1. */
 export const LAUNCH_PRICE_SCHEMA = "pins-price/1";
 
@@ -29,6 +35,8 @@ export const LAUNCH_PRICE_SCHEMA = "pins-price/1";
  */
 export function priceSchemaFor(collectionSchema: string): string {
   if (collectionSchema === LAUNCH_COLLECTION_SCHEMA) return LAUNCH_PRICE_SCHEMA;
+  // PINS-5 §3.1: a pins-collection/2 genesis is priced with the same record (PINS-6 §5.1).
+  if (collectionSchema === COLLECTION_SCHEMA_V2) return LAUNCH_PRICE_SCHEMA;
   const version = /\/(\d+)$/.exec(collectionSchema);
   // Digits only. The source text is not copied, so a rehearsal schema cannot
   // leak the launch token into the price P2MR Inscription.

@@ -16,7 +16,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 | Output type | P2MR, witness v2, leaf version `0xc0` |
 | Signatures | SLH-DSA-SHA2-128s-bounded30 (`OP_CHECKSIGPQC`) |
 | Specification license | CC0-1.0 |
-| Version | 1.0.0. PINS-1 through PINS-6 are one release. The verification record and the test vectors are listed below. |
+| Version | 1.1.0. PINS-1 through PINS-6 are one release: PINS-4 and PINS-5 are 1.1.0, the others 1.0.0. The verification record and the test vectors are listed below. |
 | Verified against | Qbit Core v1.0.1 (`Qbit-Org/qbit`, `0439a7e5`), reviewed 15 November 2026; `@qbit-oss/protocol`, `@qbit-oss/pqc`, `@qbit-oss/api` 0.1.1 |
 
 ## Standards
@@ -27,7 +27,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 | [PINS-2](PINS-2.md) | Indexing | P2MR Inscription numbering, activation height, reorgs, witness-pruning requirements, optional bit-numbering overlay |
 | [PINS-3](PINS-3.md) | Transfer and Ownership | first-bit binding, FIFO, fees and coinbase, burns, wallet rules |
 | [PINS-4](PINS-4.md) | Metadata | CBOR in field 5, item schema, traits |
-| [PINS-5](PINS-5.md) | Collections and Provenance | issuer key, Merkle root, genesis, leaf list, closing, authenticity, committed sale order |
+| [PINS-5](PINS-5.md) | Collections and Provenance | issuer key, Merkle root, genesis (one content type, or one per item), leaf list, closing, authenticity, committed sale order |
 | [PINS-6](PINS-6.md) | PSBT Trades | atomic swap templates, signature types |
 
 ## Test vectors
@@ -51,7 +51,7 @@ These are inputs. This specification does not publish a name, a root, a supply, 
 
 | Input | Where it is fixed |
 |---|---|
-| Item bodies and field 5 | the zip the operator passes. Canonical PNG and CBOR: PINS-4. Encoder: `packages/collection/canonical.mjs` |
+| Item bodies and field 5 | the zip the operator passes. Canonical PNG and CBOR: PINS-4, for a `pins-collection/1` genesis. A `pins-collection/2` genesis takes each body as it is, in any content type (PINS-5 §3.1). Encoder: `packages/collection/canonical.mjs` |
 | Genesis document | canonical `collection.json`, inscribed as JSON (PINS-4 §6, PINS-5 §3) |
 | Merkle root | PINS-5 §5.1, written in the genesis. The inscriber checks it against the profile |
 | Postage | 10,000 bits per item in the reference inscriber (dust threshold 2,855, PINS-1 F14) |
@@ -101,6 +101,9 @@ Where each vector is. A file in `vectors/` is a check of the reference code agai
 | TV5-3, TV5-4 | PINS-5 §11 | `vectors/authenticity.json` |
 | TV5-5, TV5-7 | PINS-5 §11 | `vectors/reserve.json` |
 | TV5-6 | PINS-5 §11 | `vectors/merkle-leaf.json` |
+| TV5-8 | PINS-5 §11 | `vectors/merkle-leaf-v2.json` |
+| TV5-9 | PINS-5 §11 | `vectors/genesis-v2.json` |
+| TV5-10 | PINS-5 §11 | `vectors/authenticity-v2.json` |
 | TV6-1, TV6-3 | PINS-6 §9 | `vectors/regtest/runs.json` |
 | TV6-2 | PINS-6 §9 | `vectors/trade.json` |
 

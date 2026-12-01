@@ -131,3 +131,39 @@ test("the type file of the shared module names every export", async () => {
   const declared = [...readFileSync(join(VECTOR_DIR, "../../../packages/protocol/merkle.d.mts"), "utf8").matchAll(/^export function (\w+)/gm)].map((match) => match[1]);
   assert.deepEqual(declared.sort(), Object.keys(module).sort());
 });
+
+// A second reading of PINS-5 §5.4, written for this test and sharing no code with the repository.
+function referenceLeafV2(number: number, contentType: Buffer, body: Buffer, metadata: Buffer): Buffer {
+  const head = Buffer.alloc(4);
+  head.writeUInt32BE(number);
+  return sha(Buffer.concat([head, sha(contentType), sha(body), sha(metadata)]));
+}
+
+test("the pins-collection/2 leaf vectors agree with a separate reading of PINS-5 §5.4", () => {
+  const file = read("merkle-leaf-v2.json");
+  for (const item of file.cases) {
+    if (item.error) continue;
+    const contentType = Buffer.from(item.content_type_hex, "hex");
+    const body = Buffer.from(item.body_hex, "hex");
+    const metadata = Buffer.from(item.metadata_hex, "hex");
+    assert.equal(Buffer.from(item.preimage_hex, "hex").length, 100, item.name);
+    assert.equal(referenceLeafV2(item.number, contentType, body, metadata).toString("hex"), item.leaf, item.name);
+    assert.equal(referenceLeaf(item.number, body, metadata).toString("hex"), item.leaf_pins_collection_1, item.name);
+    assert.notEqual(item.leaf, item.leaf_pins_collection_1, item.name);
+  }
+  assert.equal(file.cases.filter((item: { error?: boolean }) => item.error).length, 2);
+});
+
+test("the pins-collection/2 item set folds to its root, and no genesis map is read by both schemas", () => {
+  const file = read("authenticity-v2.json");
+  const set = file.item_set_root;
+  const leaves = set.items.map((item: { number: number; content_type: string; body_hex: string; metadata_hex: string; leaf: string }) => {
+    const leaf = referenceLeafV2(item.number, Buffer.from(item.content_type, "utf8"), Buffer.from(item.body_hex, "hex"), Buffer.from(item.metadata_hex, "hex"));
+    assert.equal(leaf.toString("hex"), item.leaf);
+    return leaf;
+  });
+  assert.equal(Buffer.concat(leaves).toString("hex"), set.leaf_list_hex);
+  assert.equal(referenceRoot(leaves).toString("hex"), set.root);
+  assert.equal(new Set(set.items.map((item: { content_type: string }) => item.content_type)).size, set.items.length);
+  for (const item of read("genesis-v2.json").cases) assert.ok(!(item.genesis_pins_collection_1 && item.genesis_pins_collection_2), item.name);
+});

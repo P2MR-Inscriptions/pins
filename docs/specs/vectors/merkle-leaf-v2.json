@@ -1,0 +1,94 @@
+{
+  "description": "Leaf of one item of a pins-collection/2 genesis, PINS-5 §5.4: SHA256(u32be(number) || SHA256(content_type) || SHA256(body) || SHA256(metadata)), a 100-byte preimage. `content_type` is the raw bytes of the first field 1 value, `body` the inscribed body and `metadata` the inscribed field 5 bytes, each exactly as inscribed. `leaf_pins_collection_1` is the leaf of PINS-5 §5.1 over the same body and metadata, for comparison: the two never match, and a 100-byte leaf preimage is never a 68-byte leaf preimage or a 64-byte node preimage. The empty content type has a leaf, but such an item is never authentic (PINS-5 §9.1). A number outside 0 to 4294967295 has no leaf.",
+  "spec": "PINS-5 §5.4",
+  "cases": [
+    {
+      "name": "PNG item",
+      "number": 1,
+      "content_type_hex": "696d6167652f706e67",
+      "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082",
+      "metadata_hex": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765",
+      "content_type_sha256": "96485abcb6721ebe4bf572c89357ab84ced0a346ef7ab2296a94b5509d9b01bd",
+      "body_sha256": "b086dd04ba972360058b35ca9ab6f1a10472a7afe6eb5f30b6dc1d59108a8aab",
+      "metadata_sha256": "e71df23a69f8abb96720b05f09855396629a99ec4bd063422b3b41d9ae25fe62",
+      "preimage_hex": "0000000196485abcb6721ebe4bf572c89357ab84ced0a346ef7ab2296a94b5509d9b01bdb086dd04ba972360058b35ca9ab6f1a10472a7afe6eb5f30b6dc1d59108a8aabe71df23a69f8abb96720b05f09855396629a99ec4bd063422b3b41d9ae25fe62",
+      "leaf": "6ae03444afa184d6dc17f66d495839e1e0a6f57680eec330860502e31e61d737",
+      "leaf_pins_collection_1": "4ff19e01486ac384b6a43617f190515868062836d404cb274b1264830a6d5758"
+    },
+    {
+      "name": "the same bytes as text: another leaf",
+      "number": 1,
+      "content_type_hex": "746578742f706c61696e",
+      "body_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082",
+      "metadata_hex": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765",
+      "content_type_sha256": "dc23933049d8b06808e15916d9cc735bd5c82fc87e5f3a970442f6fc04f5a275",
+      "body_sha256": "b086dd04ba972360058b35ca9ab6f1a10472a7afe6eb5f30b6dc1d59108a8aab",
+      "metadata_sha256": "e71df23a69f8abb96720b05f09855396629a99ec4bd063422b3b41d9ae25fe62",
+      "preimage_hex": "00000001dc23933049d8b06808e15916d9cc735bd5c82fc87e5f3a970442f6fc04f5a275b086dd04ba972360058b35ca9ab6f1a10472a7afe6eb5f30b6dc1d59108a8aabe71df23a69f8abb96720b05f09855396629a99ec4bd063422b3b41d9ae25fe62",
+      "leaf": "a820caded5c96d13a69ceb46d153a5f1b3fd44e662439b0d0466da055b21e2ca",
+      "leaf_pins_collection_1": "4ff19e01486ac384b6a43617f190515868062836d404cb274b1264830a6d5758"
+    },
+    {
+      "name": "a content type with parameters",
+      "number": 6,
+      "content_type_hex": "746578742f706c61696e3b636861727365743d7574662d38",
+      "body_hex": "4974656d207369782069732061206c696e65206f6620746578742e0a",
+      "metadata_hex": "a1646d657461a2646e616d65664974656d23366a6174747269627574657381a26a74726169745f74797065644b696e646576616c75656474657874",
+      "content_type_sha256": "f9210f333a3c515aa0e1add65524d822f6050db0108e1c007bae4cf576a65e85",
+      "body_sha256": "92d8b545814b6f0bb907401cc27503d6461d7bd84ac14909d20f7bdec1d65b31",
+      "metadata_sha256": "f78adc59a0f4a144e5d04a21fcecc072512caf7595616c2334840f5f6d151090",
+      "preimage_hex": "00000006f9210f333a3c515aa0e1add65524d822f6050db0108e1c007bae4cf576a65e8592d8b545814b6f0bb907401cc27503d6461d7bd84ac14909d20f7bdec1d65b31f78adc59a0f4a144e5d04a21fcecc072512caf7595616c2334840f5f6d151090",
+      "leaf": "e299b7034a214f47ad3ca34c3d1b6a030ea8b8c5beabe834bed1d69af9977605",
+      "leaf_pins_collection_1": "98744096d734cec6d863f1217c1b0188599c8ffe1858cd063b0a269392138dd5"
+    },
+    {
+      "name": "content type bytes that are not UTF-8",
+      "number": 2,
+      "content_type_hex": "696d6167652fff",
+      "body_hex": "42",
+      "metadata_hex": "",
+      "content_type_sha256": "8ac49db4d76349bc5727b8ee0558c0e7d782c1197c0cacaeb50bfed0dceb3e09",
+      "body_sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c",
+      "metadata_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "preimage_hex": "000000028ac49db4d76349bc5727b8ee0558c0e7d782c1197c0cacaeb50bfed0dceb3e09df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5ce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "leaf": "a6f2ee6c61100be0c531e1fcd494f97bf33a4ce0d209e0e41733ed02ce087d67",
+      "leaf_pins_collection_1": "909e07cf0c91943ff230e6d15810f24d8d5b37a9f38ac8285367d937b19a5ec4"
+    },
+    {
+      "name": "empty content type, empty body, empty metadata",
+      "number": 0,
+      "content_type_hex": "",
+      "body_hex": "",
+      "metadata_hex": "",
+      "content_type_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "metadata_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "preimage_hex": "00000000e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "leaf": "1b44687e1fcd9b8a694ceaec49a622cd74b8df24b1016b16ac0bbf0c9c43d921",
+      "leaf_pins_collection_1": "15648c08b2ab2cc8302c3f9f9158ad14673b88b458dea59c947b6d9fea306c23"
+    },
+    {
+      "name": "largest number",
+      "number": 4294967295,
+      "content_type_hex": "696d6167652f676966",
+      "body_hex": "47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b",
+      "metadata_hex": "a1646d657461a2646e616d65664974656d23316a6174747269627574657381a26a74726169745f74797065644b696e646576616c756565696d616765",
+      "content_type_sha256": "8ecc7c8ae8b88a309d7939b10a48a59e28aa03dd89f60e66b98cfe7caa0560db",
+      "body_sha256": "b5996ece10e9abdd1bba9acb5219b58af14c87cfc4d3bdca381220b3c5b84267",
+      "metadata_sha256": "e71df23a69f8abb96720b05f09855396629a99ec4bd063422b3b41d9ae25fe62",
+      "preimage_hex": "ffffffff8ecc7c8ae8b88a309d7939b10a48a59e28aa03dd89f60e66b98cfe7caa0560dbb5996ece10e9abdd1bba9acb5219b58af14c87cfc4d3bdca381220b3c5b84267e71df23a69f8abb96720b05f09855396629a99ec4bd063422b3b41d9ae25fe62",
+      "leaf": "d9a75a8237e16d366aaf34193b2622d6fd5d45bc594b4a4bac39989c63ffe9b8",
+      "leaf_pins_collection_1": "7d98c86ed84f80b2ac4fa81807a3b0538b7a8247929af0d98dc804ceb52f5975"
+    },
+    {
+      "name": "number -1",
+      "number": -1,
+      "error": true
+    },
+    {
+      "name": "number 4294967296",
+      "number": 4294967296,
+      "error": true
+    }
+  ]
+}

@@ -5,7 +5,7 @@
 |---|---|
 | Standard | PINS-4 |
 | Title | Metadata |
-| Version | 1.0.0. The canonical PNG and CBOR rules below are the format. A collection's images are not part of this document. |
+| Version | 1.1.0. The canonical PNG and CBOR rules below are the format. A collection's images are not part of this document. |
 | Type | Data format, normative |
 | License | CC0-1.0 |
 | Requires | PINS-1 |
@@ -98,6 +98,11 @@ The canonical bytes are produced by `packages/collection/canonical.mjs` (functio
 Example shape, not a collection: `{"meta": {"name": "Item#1", "attributes": [{"trait_type": "Example", "value": "…"}]}}`.
 
 ## 5. Content rules for image items
+
+This section applies to the items of a `pins-collection/1` genesis (PINS-5 §3). The items of a
+`pins-collection/2` genesis (PINS-5 §3.1) have no content rule here: each one has its own content type,
+and its body is hashed exactly as inscribed, with no canonical form (PINS-5 §5.4). The item schema of
+section 3 is the same for both.
 
 - `content_type` MUST be `image/png`. The body MUST be the canonical PNG defined below.
 - `content_encoding` MUST NOT be used.

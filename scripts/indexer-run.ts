@@ -58,7 +58,7 @@ Options
   --port <n>                  API port on 127.0.0.1. Default 8787.
   --activation <height>       First block to index. Default 161948 on mainnet, 0 on regtest and testnet4.
   --marker <text>             Envelope marker. Default pins. Mainnet accepts pins only.
-  --schema <name>             Collection schema. Default pins-collection/1. Mainnet accepts it only.
+  --schema <name>             Collection schema. Default pins-collection/1. Mainnet accepts it and pins-collection/2 only.
   --poll <seconds>            Gap between checks for new blocks. Default 15.
   --collection <file>         A collection profile (JSON). Lets the indexer reproduce the creator reserve.
   --genesis <id>              Accept only this P2MR Inscription id as the genesis of the collection.

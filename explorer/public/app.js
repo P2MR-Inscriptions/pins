@@ -688,7 +688,7 @@ async function collectionPage(q) {
     ? `${fmt(col.authenticPieces)} of ${fmt(c.supply)} items are authentic in this indexer snapshot.`
     : "Item totals stay hidden until the collection check finishes.";
   const genesis = h("div", { class: "section genesis" }, h("h3", null, "Collection genesis ", verified()),
-    facts([["Genesis P2MR Inscription", link(`#/inscription/${c.genesisId}`, c.genesisId, "mono")], ["Merkle root", h("span", { class: "mono" }, c.root)], ["Issuer key", h("span", { class: "mono" }, c.issuer)], ["Item type", c.itemType]]));
+    facts([["Genesis P2MR Inscription", link(`#/inscription/${c.genesisId}`, c.genesisId, "mono")], ["Merkle root", h("span", { class: "mono" }, c.root)], ["Issuer key", h("span", { class: "mono" }, c.issuer)], ["Item type", c.schema === "pins-collection/2" ? "one per item" : c.itemType]]));
   page.show(
     h("h1", { class: "collection-title" }, collectionTitle(c)),
     h("p", { class: "lede" }, summary),
@@ -705,6 +705,8 @@ async function collectionPage(q) {
       const sheet = h("div", { class: "sheet" },
         h("div", { class: "grid" }, list.pieces.map((p, index) => {
           if (!p.inscriptionId) return h("a", { class: "cell", href: `#/${brand.piecePath}/${p.number}` }, h("div", { class: "tile empty" }, "not inscribed"), h("span", { class: "cap" }, itemLabel(p.number)));
+          // A pins-collection/2 piece has its own content type (PINS-5 §3.1): show it as any other P2MR Inscription.
+          if (typeof p.contentType === "string") return h("a", { class: "cell", href: `#/inscription/${p.inscriptionId}`, title: p.inscriptionId }, contentFrame({ id: p.inscriptionId, contentType: p.contentType }, index), h("span", { class: "cap" }, itemLabel(p.number)));
           const url = `/api/content/${p.inscriptionId}`;
           const img = picture(url, `${c.name} ${p.number}`, index);
           attachImageRetry(img, url, () => { if (img.isConnected) img.replaceWith(h("div", { class: "tile" }, "Preview unavailable")); });

@@ -63,3 +63,26 @@ test("an issuer item numbered outside the leaf list is not authentic and does no
   assert.equal(view.status, "present");
   assert.equal(view.pieces?.filter((piece) => piece.authentic).length, 2);
 });
+
+test("a pins-collection/2 item with an empty or repeated field 1, or with content_encoding, is not authentic", async () => {
+  const firstPiece = async (mutate: (item: Inscription) => void) => {
+    const indexer = chain(COLLECTION_SCHEMA_V2);
+    const item = [...indexer.inscriptions.values()].find((row) => row.contentType === "image/webp");
+    assert.ok(item);
+    mutate(item);
+    const view = await collectionView(indexer, { tipHeight: 20, blockHash: () => null });
+    return view.pieces?.find((piece) => piece.number === 1);
+  };
+  assert.equal((await firstPiece((item) => {
+    item.fields = item.fields.map((field) => (field.tag === 1 ? { tag: 1, value: "" } : field));
+    item.contentType = "";
+  }))?.authentic, false);
+  assert.equal((await firstPiece((item) => {
+    const type = item.fields.find((field) => field.tag === 1)!;
+    item.flags = ["duplicate_field"];
+    item.fields = [type, { tag: 1, value: type.value }, ...item.fields.filter((field) => field.tag !== 1)];
+  }))?.authentic, false);
+  assert.equal((await firstPiece((item) => {
+    item.fields = [...item.fields, { tag: 9, value: Buffer.from("br").toString("hex") }];
+  }))?.authentic, false);
+});

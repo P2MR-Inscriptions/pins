@@ -129,7 +129,7 @@ Item `n` (`first ≤ n < first + supply`) is one P2MR Inscription whose:
 
 For a `pins-collection/2` genesis (section 3.1) the first rule is different. The body is any bytes,
 exactly as inscribed, and nothing is canonicalized. `content_type` is any value the issuer writes in
-field 1, written once. Writers SHOULD write an ASCII MIME type (PINS-1 §5.1.1). The item MUST NOT carry
+field 1, written once and not empty. Writers SHOULD write an ASCII MIME type (PINS-1 §5.1.1). The item MUST NOT carry
 `content_encoding` (PINS-1 field 9) or `delegate` (field 11), because the leaf does not commit either.
 Each item fits in one standard reveal with its envelope (PINS-1 §9.5). The two other rules are the same.
 
@@ -492,7 +492,7 @@ vectors: TV5-9 and TV5-10.
 | TV5-7 | Sale order of ids 1..5 with `sale_secret` 32×`0x11` and block hash 32×`0x22` is `1,3,4,5,2` | `saleOrder` in `packages/protocol/reserve.mjs`, `vectors/reserve.json` |
 | TV5-8 | Leaf of a `pins-collection/2` item from its content type, body and metadata hashes, next to the section 5.1 leaf of the same item | `vectors/merkle-leaf-v2.json` |
 | TV5-9 | `pins-collection/2` genesis maps accepted and refused, and how a `pins-collection/1` reader takes each one | `vectors/genesis-v2.json` |
-| TV5-10 | Eight items of eight content types; a wrong content type; `content_encoding`; `delegate`; field 1 repeated or missing; a leaf list of section 5.1 leaves | `vectors/authenticity-v2.json` |
+| TV5-10 | Eight items of eight content types; a wrong content type; `content_encoding`; `delegate`; field 1 repeated, empty or missing; a leaf list of section 5.1 leaves | `vectors/authenticity-v2.json` |
 
 ## 12. Copyright
 

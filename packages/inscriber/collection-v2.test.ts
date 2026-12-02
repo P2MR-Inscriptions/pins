@@ -20,6 +20,8 @@ import {
   genesisFieldV2,
   indexerCheckV2,
   loadCollectionV2,
+  maxItemBody,
+  MAX_PLAN_CHARS,
   parseContentTypes,
   parseProfileV2,
   REVEAL_MARGIN,
@@ -63,7 +65,7 @@ test("a folder of mixed files gives each item its own type, its exact bytes and 
   const root = expectedRoot();
   const collection = loadCollectionV2(dir, profileOf(root));
   assert.deepEqual(collection.items.map((item) => item.contentType), ["image/gif", "image/webp", "image/png", "application/json"]);
-  assert.deepEqual(Buffer.from(collection.items[0].body), GIF);
+  assert.deepEqual(Buffer.from(collection.bodyOf(collection.items[0])), GIF);
   assert.equal(collection.root, root);
   assert.equal(collection.leafList.length, 4 * 32);
   // Without a collection.json, the body is the name of the profile, and nothing else.
@@ -135,6 +137,8 @@ test("ISO-BMFF brands: only an explicit allowlist is mapped, and an unknown bran
   assert.equal(typeFromBytes(ftyp("heix")), "image/heic");
   assert.equal(typeFromBytes(ftyp("heif")), "image/heif");
   assert.equal(typeFromBytes(ftyp("qt  ")), "video/quicktime");
+  assert.equal(typeFromBytes(ftyp("M4A ", ["M4A ", "mp42", "isom"])), "audio/mp4");
+  assert.equal(typeFromBytes(ftyp("M4B ", ["M4B ", "mp42", "isom"])), "audio/mp4");
   assert.equal(typeFromBytes(ftyp("abcd")), null);
   assert.equal(typeFromBytes(ftyp("mif1")), null);
   assert.equal(typeFromBytes(ftyp("miaf")), null);
@@ -222,6 +226,96 @@ test("batches: a fixed batch size, or as many items as fit under the margin", ()
   assert.deepEqual(batchesV2(items, 2), [{ start: 0, count: 2 }, { start: 2, count: 2 }, { start: 4, count: 1 }]);
   assert.deepEqual(batchesV2(items), [{ start: 0, count: 2 }, { start: 2, count: 2 }, { start: 4, count: 1 }]);
   assert.throws(() => batchesV2([{ body: new Uint8Array(REVEAL_MARGIN), contentType: "application/octet-stream" }]), /does not fit in one reveal/);
+});
+
+/** `count` MPEG-1 Layer III frames at 128 kbps and 44.1 kHz: a 4-byte header and 413 more bytes each, 417 in all. */
+const mp3Frames = (count: number, header = [0xff, 0xfb, 0x90, 0x00]): Uint8Array => {
+  const bytes = new Uint8Array(417 * count);
+  for (let index = 0; index < count; index++) bytes.set(header, 417 * index);
+  return bytes;
+};
+const joined = (...parts: Uint8Array[]): Uint8Array => new Uint8Array(Buffer.concat(parts.map((part) => Buffer.from(part))));
+
+test("MPEG audio needs a valid frame header and the next frame where the first ends; a stray sync is not MP3", () => {
+  assert.equal(typeFromBytes(mp3Frames(2)), "audio/mpeg");
+  assert.equal(typeFromBytes(mp3Frames(1)), "audio/mpeg");
+  assert.equal(typeFromBytes(joined(mp3Frames(1), new Uint8Array(128))), null);
+  // One header and then zeros, as a file of random bytes that starts with a sync would look.
+  assert.equal(typeFromBytes(joined(Uint8Array.of(0xff, 0xfb, 0x90, 0x00), new Uint8Array(996))), null);
+  // Reserved or free bitrate, reserved sampling rate, reserved version and layer 0 (an AAC ADTS header) are not frames.
+  for (const header of [[0xff, 0xfb, 0xf0, 0x00], [0xff, 0xfb, 0x00, 0x00], [0xff, 0xfb, 0x9c, 0x00], [0xff, 0xeb, 0x90, 0x00], [0xff, 0xf1, 0x50, 0x80]]) {
+    assert.equal(typeFromBytes(mp3Frames(2, header)), null, header.map((value) => value.toString(16)).join(" "));
+  }
+  // The second frame must have the version, layer and sampling rate of the first.
+  assert.equal(typeFromBytes(joined(mp3Frames(1), mp3Frames(1, [0xff, 0xfb, 0x94, 0x00]))), null);
+  // An ID3v2 tag of 10 bytes in front, an ID3v1 tag behind, and a tag with no frame after it.
+  const id3 = Uint8Array.of(0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, ...new Uint8Array(10));
+  assert.equal(typeFromBytes(joined(id3, mp3Frames(2))), "audio/mpeg");
+  assert.equal(typeFromBytes(joined(id3, mp3Frames(1), Uint8Array.of(0x54, 0x41, 0x47), new Uint8Array(125))), "audio/mpeg");
+  assert.equal(typeFromBytes(joined(id3, new Uint8Array(900))), null);
+  assert.equal(typeFromBytes(Uint8Array.of(0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x80, 0x00, 0x00, 0x0a)), null);
+});
+
+const pngOf = (size: number): Uint8Array => joined(PNG, new Uint8Array(size - PNG.length));
+
+test("an item that cannot fit in one reveal is refused before planning, with its file, its size and the largest size", () => {
+  const profile = profileOf("00".repeat(32), { supply: 1 });
+  const max = maxItemBody("image/png", new Uint8Array(canonicalMetadataCbor({ meta: { name: "Mixed #1", attributes: [] } })));
+  assert.ok(max > 391_000 && max < REVEAL_MARGIN, String(max));
+  const ok = loadCollectionV2(folder({ "1.png": pngOf(max) }), profile, {}, false);
+  assert.equal(ok.items[0].size, max);
+  assert.throws(
+    () => loadCollectionV2(folder({ "1.png": pngOf(max + 1) }), profile, {}, false),
+    new RegExp(`1\\.png: ${max + 1} bytes is too large for one reveal.* the largest item is ${max} bytes`),
+  );
+  // A file far above any item is refused from its size alone, before it is read.
+  assert.throws(
+    () => loadCollectionV2(folder({ "1.png": pngOf(REVEAL_MARGIN + 5_000) }), profile, {}, false),
+    /1\.png: 403000 bytes is more than one item can hold.* at most \d+ bytes/,
+  );
+  // The genesis reveal holds collection.json too.
+  const big = text(`{"name":"Mixed","about":"${"a".repeat(400_000)}"}`);
+  assert.throws(() => loadCollectionV2(folder({ "1.png": PNG }), profile, { collectionJson: big }, false), /genesis reveal would weigh/);
+  // A fixed batch size must stay within the standard weight.
+  const wide = [{ body: new Uint8Array(250_000), contentType: "image/png" }, { body: new Uint8Array(250_000), contentType: "image/png" }];
+  assert.deepEqual(batchesV2(wide, 1), [{ start: 0, count: 1 }, { start: 1, count: 1 }]);
+  assert.throws(() => batchesV2(wide, 2), /batch-0 \(2 items from position 1\) would weigh \d+ bytes, and the standard limit is 400000/);
+});
+
+test("the loader keeps no file bytes: a 2,000-item folder loads, every step reads the files again, and a change is caught", () => {
+  const files: Record<string, Uint8Array | string> = {};
+  const types = ["image/png", "image/gif", "application/json"];
+  for (let n = 1; n <= 2_000; n++) {
+    const r = n % 3;
+    const tail = Buffer.alloc(100 + (n % 300), n & 0xff);
+    if (r === 0) files[`part${n % 7}/${n}.png`] = joined(PNG, tail);
+    else if (r === 1) files[`part${n % 7}/${n}.gif`] = joined(GIF, tail);
+    else files[`part${n % 7}/${n}.json`] = `{"item":${n}}\n`;
+  }
+  const dir = folder(files);
+  const profile = profileOf("00".repeat(32), { supply: 2_000 });
+  const collection = loadCollectionV2(dir, profile, {}, false);
+  assert.equal(collection.items.length, 2_000);
+  assert.ok(collection.items.every((item) => !("body" in item) && item.size > 0 && item.bodySha256.length === 32));
+  assert.deepEqual([collection.items[0].contentType, collection.items[1].contentType, collection.items[2].contentType], [types[1], types[2], types[0]]);
+  const independent = merkleRoot(collection.items.map((item) => {
+    const body = readFileSync(join(dir, item.file));
+    return leafHashV2(item.number, text(item.contentType), body, canonicalMetadataCbor({ meta: { name: `Mixed #${item.number}`, attributes: [] } }));
+  }));
+  assert.equal(collection.root, independent);
+  assert.equal(collection.batches.reduce((sum, batch) => sum + batch.count, 0), 2_000);
+  assert.ok(collection.planChars > 0 && collection.planChars < MAX_PLAN_CHARS);
+  // The same bytes come back through bodyOf; a file with other bytes, or another size, is refused.
+  assert.deepEqual(Buffer.from(collection.bodyOf(collection.items[0])), readFileSync(join(dir, collection.items[0].file)));
+  const target = join(dir, collection.items[1].file);
+  const original = readFileSync(target);
+  writeFileSync(target, Buffer.concat([original.subarray(0, original.length - 1), Buffer.of(original[original.length - 1] ^ 1)]));
+  assert.throws(() => collection.bodyOf(collection.items[1]), /changed while the command was running/);
+  writeFileSync(target, Buffer.concat([original, Buffer.of(0)]));
+  assert.throws(() => collection.bodyOf(collection.items[1]), /changed while the command was running: it had \d+ bytes and now has \d+/);
+  // A collection whose signed plan would not fit in the plan file is refused before anything is planned.
+  assert.throws(() => loadCollectionV2(dir, profile, { maxPlanChars: 1_000_000 }, false), /plan file can have at most 1000000/);
+  assert.throws(() => loadCollectionV2(folder({ "1.png": PNG }), profileOf("00".repeat(32), { supply: 1 }), { maxPlanChars: 300 }, false), /the items add up to|the signed plan would have about/);
 });
 
 function cli(args: string[], cwd: string) {

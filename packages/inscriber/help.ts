@@ -88,7 +88,7 @@ export const COMMANDS: CommandHelp[] = [
       { ...COLLECTION, text: "A profile: its supply is used and its root is checked against the zip" },
       ...DIR,
     ],
-    notes: ["With --dir it reads the folder with the loader plan uses, prints the root, the item count and the content types, and says whether the profile has this root. --collection is needed."],
+    notes: ["With --dir it reads the folder with the loader plan uses, prints the root, the item count and the content types, and says whether the profile has this root. --collection is needed. An item must fit in one reveal (about 391,800 bytes at most); a larger file is refused with its size and the limit."],
   },
   {
     name: "assign",

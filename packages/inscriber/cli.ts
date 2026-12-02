@@ -16,7 +16,7 @@ import { httpRpc } from "../indexer/follow.ts";
 import { rpcAuthFromFlags } from "../indexer/rpc.ts";
 import { fundingAddress } from "./address.ts";
 import { assertMarkerForNetwork, formatMarkerLine, parseMarker } from "./marker.ts";
-import { isMainnetCollectionSchema, LAUNCH_COLLECTION_SCHEMA, LAUNCH_PRICE_SCHEMA, priceBody, priceSchemaFor } from "./price.ts";
+import { COLLECTION_SCHEMA_V2, isMainnetCollectionSchema, LAUNCH_COLLECTION_SCHEMA, LAUNCH_PRICE_SCHEMA, priceBody, priceSchemaFor } from "./price.ts";
 import { broadcastPlan } from "./broadcast.ts";
 import { findFunding, FUNDING_CONFIRMATIONS, type FundingFile } from "./funding.ts";
 import {
@@ -154,6 +154,8 @@ type CollectionProfile = {
 /** What the loader needs from the profile: how many items the zip holds. The inscriber numbers items from 1. */
 function shapeOf(profile: CollectionProfile | null): MintShape {
   if (!profile) throw new Error("missing --collection");
+  // A pins-collection/2 genesis has no item_type, so the zip path would write a map that is neither schema.
+  if (profile.schema === COLLECTION_SCHEMA_V2) throw new Error("a pins-collection/2 collection is read from a folder of files: use --dir instead of --zip");
   if (profile.first !== 1) throw new Error(`the reference inscriber numbers the items from 1, but the collection profile says first ${profile.first}`);
   return { supply: profile.supply };
 }

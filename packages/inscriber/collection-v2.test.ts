@@ -207,3 +207,12 @@ test("close takes a pins-collection/2 profile, and the records of a sale refuse 
   const close = cli(["close", "--collection", "profile.json"], work);
   assert.match(close.stderr, /missing --pub/);
 });
+
+test("the zip path refuses a pins-collection/2 profile instead of writing a genesis of neither schema", () => {
+  const work = mkdtempSync(join(tmpdir(), "pins-v2-zip-"));
+  // A profile that the pins-collection/1 parser accepts, with the schema of section 3.1.
+  writeFileSync(join(work, "profile.json"), JSON.stringify({ name: "Mixed", namePrefix: "Mixed #", supply: 4, first: 1, schema: "pins-collection/2", itemType: "image/png", root: "aa".repeat(32), sale: false, batchSize: 4 }));
+  for (const command of ["root", "assign", "plan"]) {
+    assert.match(cli([command, "--collection", "profile.json", "--zip", "collection.zip"], work).stderr, /use --dir instead of --zip/, command);
+  }
+});

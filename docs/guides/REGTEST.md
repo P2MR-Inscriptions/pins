@@ -251,19 +251,20 @@ node -e 'const fs = require("fs"); const p = JSON.parse(fs.readFileSync("profile
 inscribe root --dir items --collection profile.json
 ```
 
-The launch is that of section 6 without `assign`: there is no assignment. `--cover 3` writes `"cover": 3` into `collection.json`, a display hint that names the item which shows the collection. It is not PINS data, and without `--cover` the file is inscribed unchanged. `plan`, `sign` and `preflight` take the same `--dir`, `--collection` and `--cover`, and each rebuilds the collection from the folder:
+The launch is that of section 6 without `assign`: there is no assignment. `--cover 3` writes `"cover": 3` into `collection.json`, a display hint that names the item which shows the collection. It is not PINS data, and without `--cover` the file is inscribed unchanged. `plan`, `sign` and `preflight` take the same `--dir`, `--collection` and `--cover`, and each rebuilds the collection from the folder. A `pins-collection/2` plan is a folder: `plan` writes `plan/plan.json`, and `sign` writes `plan.signed/`, one file per signed transaction and its `plan.json` last ([Plan folders](../inscriber/README.md)). This section gives the node login in `QBIT_RPC_USER` and `QBIT_RPC_PASSWORD` instead of `--rpc-user` and `--rpc-password`, so the password is not on the command line; every command of the guide reads them, a flag wins over them, and the section unsets them at the end. A node that logs in with its cookie file sets `QBIT_RPC_DATADIR="$W/node"` instead, and unsets it at the end:
 
 ```bash
+export QBIT_RPC_USER="$RPC_USER" QBIT_RPC_PASSWORD="$RPC_PASSWORD"
 inscribe keygen --no-sale --out issuer.key
 FUNDING=$(inscribe address --pub issuer.key.pub.json --network regtest | awk '/ funding address / {print $NF; exit}')
 qw funds sendtoaddress "$FUNDING" 1
 q generatetoaddress 6 "$(qw funds getnewaddress)" > /dev/null
-inscribe utxo --pub issuer.key.pub.json --network regtest --rpc "$NODE_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD" --out utxo.json
+inscribe utxo --pub issuer.key.pub.json --network regtest --rpc "$NODE_URL" --out utxo.json
 CREATOR=$(qw holder getnewaddress); CHANGE=$(qw funds getnewaddress)
-inscribe plan --dir items --collection profile.json --cover 3 --pub issuer.key.pub.json --utxo utxo.json --creator "$CREATOR" --change "$CHANGE" --fee-rate 1 --network regtest --out plan.json
-inscribe sign --dir items --collection profile.json --cover 3 --key issuer.key --plan plan.json --utxo utxo.json --creator "$CREATOR" --change "$CHANGE" --out plan.signed.json
-inscribe preflight --dir items --collection profile.json --cover 3 --network regtest --plan plan.json --signed plan.signed.json --utxo utxo.json --pub issuer.key.pub.json --rpc "$NODE_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
-inscribe broadcast --plan plan.signed.json --network regtest --mine --rpc "${NODE_URL}wallet/funds" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD" | tee broadcast.txt
+inscribe plan --dir items --collection profile.json --cover 3 --pub issuer.key.pub.json --utxo utxo.json --creator "$CREATOR" --change "$CHANGE" --fee-rate 1 --network regtest --out plan
+inscribe sign --dir items --collection profile.json --cover 3 --key issuer.key --plan plan --utxo utxo.json --creator "$CREATOR" --change "$CHANGE" --out plan.signed
+inscribe preflight --dir items --collection profile.json --cover 3 --network regtest --plan plan --signed plan.signed --utxo utxo.json --pub issuer.key.pub.json --rpc "$NODE_URL"
+inscribe broadcast --plan plan.signed --network regtest --mine --rpc "${NODE_URL}wallet/funds" | tee broadcast.txt
 tail -n 1 broadcast.txt > broadcast.json
 MIXED_GENESIS="$(node -p 'JSON.parse(require("fs").readFileSync("broadcast.json","utf8")).reveals[0]')i0"
 echo "$MIXED_GENESIS"
@@ -276,10 +277,11 @@ When the last batch is confirmed, close the collection (PINS-5 §7). `close` tak
 ```bash
 qw funds sendtoaddress "$FUNDING" 0.1
 q generatetoaddress 6 "$(qw funds getnewaddress)" > /dev/null
-inscribe utxo --pub issuer.key.pub.json --network regtest --rpc "$NODE_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD" --out utxo-close.json
+inscribe utxo --pub issuer.key.pub.json --network regtest --rpc "$NODE_URL" --out utxo-close.json
 inscribe close --collection profile.json --key issuer.key --pub issuer.key.pub.json --utxo utxo-close.json --creator "$CREATOR" --change "$CHANGE" --fee-rate 1 --network regtest --out close.signed.json
-inscribe preflight --record close --collection profile.json --signed close.signed.json --utxo utxo-close.json --pub issuer.key.pub.json --network regtest --rpc "$NODE_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
-inscribe broadcast --plan close.signed.json --network regtest --mine --rpc "${NODE_URL}wallet/funds" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD"
+inscribe preflight --record close --collection profile.json --signed close.signed.json --utxo utxo-close.json --pub issuer.key.pub.json --network regtest --rpc "$NODE_URL"
+inscribe broadcast --plan close.signed.json --network regtest --mine --rpc "${NODE_URL}wallet/funds"
+unset QBIT_RPC_USER QBIT_RPC_PASSWORD
 ```
 
 The indexer of section 4 reads `pins-collection/1`. To see this collection, start a second one in a third terminal, on its own database and port, with the schema and the genesis (set `PINS`, `W`, `NODE_URL`, `RPC_USER`, `RPC_PASSWORD` and `MIXED_GENESIS` there too):
@@ -287,7 +289,7 @@ The indexer of section 4 reads `pins-collection/1`. To see this collection, star
 ```bash
 # third terminal
 cd "$PINS"
-npm run indexer:serve -- --network regtest --db "$W/index-mixed.sqlite" --rpc "$NODE_URL" --rpc-user "$RPC_USER" --rpc-password "$RPC_PASSWORD" --port 8788 --poll 2 --schema pins-collection/2 --genesis "$MIXED_GENESIS"
+QBIT_RPC_USER="$RPC_USER" QBIT_RPC_PASSWORD="$RPC_PASSWORD" npm run indexer:serve -- --network regtest --db "$W/index-mixed.sqlite" --rpc "$NODE_URL" --port 8788 --poll 2 --schema pins-collection/2 --genesis "$MIXED_GENESIS"
 ```
 
 Back in the first terminal, ask it for the collection:

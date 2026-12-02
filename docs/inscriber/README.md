@@ -2,7 +2,7 @@
 
 # Inscriber
 
-This page describes the reference inscriber. It inscribes a collection: a genesis P2MR Inscription and the items of a zip. With `--single` on `plan`, `sign` and `preflight` it inscribes one stand-alone P2MR Inscription instead: a body file, a content type, no genesis and no collection (see [Single P2MR Inscription](#single-p2mr-inscription) below).
+This page describes the reference inscriber. It inscribes a collection: a genesis P2MR Inscription and the items of a zip, or, with `--dir`, a `pins-collection/2` collection read from a folder of files of any type (see [Collection of any file type](#collection-of-any-file-type-pins-collection2) below). With `--single` on `plan`, `sign` and `preflight` it inscribes one stand-alone P2MR Inscription instead: a body file, a content type, no genesis and no collection (see [Single P2MR Inscription](#single-p2mr-inscription) below).
 
 The reference inscriber builds one confirmed fan-out, then the reveals. Postage is 10,000 bits.
 A reveal heavier than 400,000 bytes is refused. How many pieces are reserved is the
@@ -78,6 +78,11 @@ node --experimental-strip-types packages/inscriber/cli.ts unsold-address --key i
 node --experimental-strip-types packages/inscriber/cli.ts sale-reveal --key issuer.key --pub issuer.key.pub.json --collection profile.json --assignment reserve.json --utxo utxo.json --creator <address> --change <address> --fee-rate 1 --network regtest --out sale-reveal.signed.json
 node --experimental-strip-types packages/inscriber/cli.ts unsold-transfer --items sale-coins.json --funding fee-coins.json --unsold-address <address> --change <address> --fee-rate 1 --network regtest --out unsold
 node --experimental-strip-types packages/inscriber/cli.ts close --key issuer.key --pub issuer.key.pub.json --collection profile.json --utxo utxo.json --creator <address> --change <address> --fee-rate 1 --network regtest --out close.signed.json
+# a pins-collection/2 collection from a folder of files of any type
+node --experimental-strip-types packages/inscriber/cli.ts root --dir items --collection profile.json
+node --experimental-strip-types packages/inscriber/cli.ts plan --dir items --collection profile.json --pub issuer.key.pub.json --utxo utxo.json --creator <address> --change <address> --fee-rate 1 --network testnet4 --out plan.json
+node --experimental-strip-types packages/inscriber/cli.ts sign --dir items --collection profile.json --key issuer.key --plan plan.json --utxo utxo.json --creator <address> --change <address> --out plan.signed.json
+node --experimental-strip-types packages/inscriber/cli.ts preflight --dir items --collection profile.json --network testnet4 --confirm-network testnet4 --plan plan.json --signed plan.signed.json --utxo utxo.json --pub issuer.key.pub.json --rpc http://127.0.0.1:48352/ --rpc-datadir YOUR_NODE_DATADIR
 ```
 
 `npm run mainnet:preflight` is the preflight command. It reads `--key`, re-runs the reserve selection the indexer will run, checks the sale-secret hash against `sale_commitment`, and wipes the secret. Without `--key` those rows fail. Every row must be `PASS` before broadcast. `plan` does not take a price file. A price is optional. It belongs to a collection that declares a sale, and `price` refuses a `--collection` profile with `"sale": false`. `price` builds the sale-open P2MR Inscription and does not broadcast. `unsold-address`, `sale-reveal` and `close` build and sign the three records that close a sale and a collection (PINS-5 §7 and §8.5), each as one P2MR Inscription, and `unsold-transfer` builds the unsigned PSBTs that move the unsold items to the committed address: [Close the sale](../guides/SALE-AND-TRADE.md#close-the-sale). The tool holds no price: `price_bits`, `price_sources`, and `price_time` are read from the `--price` file, and only their form is checked. `--schema` on `price` is the rehearsal mask, the same value the indexer takes (`c/1` derives price text `p/1`). On mainnet, omit it or give `pins-collection/1` or `pins-collection/2`, the two schemas that mainnet accepts. The price text is `pins-price/1` for both.
@@ -107,6 +112,27 @@ The funding address is the issuer address from `address`. These addresses are al
 - `sign --single` rebuilds the reveal leaf from the files with the same code `plan` uses (`revealGroups` and `groupLeaf` in `plan.ts`) and the issuer key of the keyfile, and compares it with the plan, together with the output addresses, as it does for a collection. A plan for other content is refused. The plan carries `"single": true` and `"noSale": true` and an empty `root`. `sign` accepts such a plan only when you pass `--single` with the files, and refuses a plan without that flag, so the plan cannot choose the path.
 - `preflight --single` runs the node, address, funding, fee-rate, weight and signed-body rows, and adds `single P2MR Inscription` (the plan has no sale, holder or root) and `P2MR Inscription content` (the signed leaf is the leaf of these files). It has no root, quota, genesis or reserve rows.
 - `broadcast` is the same command: it sends the fan-out, waits for it, then sends the reveal.
+
+## Collection of any file type (`pins-collection/2`)
+
+`root --dir`, `plan --dir`, `sign --dir` and `preflight --dir` inscribe a `pins-collection/2` collection (PINS-5 §3.1): each item keeps its own content type and its exact bytes, and its Merkle leaf commits the content type (PINS-5 §5.4). Nothing is converted. The reference inscriber writes such a collection with no sale: there is no `assign`, no assignment, no `--sale` and no price. Every item goes to `--creator`, or to `--holder` when you pass one. The marker is always `pins`.
+
+The folder:
+
+- `<n>.<ext>` is item `n`, with any extension, at any depth: `1.gif`, `2.webp`, `images/003.png`. Leading zeros are allowed. The numbers run without gaps from the profile's `first`, and there are `supply` of them.
+- `<n>.json` is the metadata of item `n` when item `n` has another file, or when it is in a `json/` folder; otherwise it is item `n` itself, a JSON item. Metadata is the item record form of PINS-4 §3, and its `name` must be `namePrefix` and the number. Give it for every item or for none: without it each item is named `namePrefix` and its number, with no attributes.
+- `collection.json`, optional, is the genesis body, in its canonical form (PINS-4 §6). `--collection-json <file>` gives one when the folder has none. Without either it is `{"name": <profile name>}`. Collection data of PINS goes in field 5, never in this file.
+- Hidden files and `__MACOSX/` are skipped, and so is any file whose name is not a number; `root` and `plan` list what they skipped. A symbolic link is refused.
+
+The profile is strict. It has exactly these keys: `schema` (`pins-collection/2`), `name`, `namePrefix`, `supply`, `first`, `root`, `"sale": false`, and optionally `batchSize`. An `itemType`, reserve fields, `"sale": true` or an unknown key are refused. Without `batchSize`, the items are packed in number order, as many in each reveal as fit under 398,000 bytes. `root --dir` prints the root of the folder and says whether the profile has it.
+
+The content type of each item comes from its first bytes, then from its extension. When the two disagree, when neither names a type, or when a text extension holds bytes that are not UTF-8, every command stops. Name the type of such a file in a JSON object passed with `--content-types` (for example `{"7": "application/octet-stream"}`); it also replaces a detected type.
+
+`--cover <n>` writes `"cover": n` into `collection.json`: a display hint that names the item explorers show for the collection. It is not PINS data, and nothing in the genesis map or in which items are authentic depends on it. A `cover` already in the file is replaced in its place. Without `--cover` the file is inscribed as it is, and a `cover` in it that is not an item number stops the command. `plan`, `sign` and `preflight` take the same `--dir`, `--collection`, `--content-types`, `--collection-json` and `--cover`: another value is another genesis leaf, which `sign` refuses.
+
+The plan is one fan-out, a reveal named `genesis` with `collection.json` (`i0`, field 5 the genesis map of seven keys) and the leaf list (`i1`), then reveals `batch-0`, `batch-1` and so on. `plan` runs the plan through the reference indexer offline, in a private block, and writes it only when every item is authentic with its own content type. `sign` rebuilds every reveal from the folder with the issuer key of the keyfile. `preflight --dir` runs the node, address, funding, fee-rate, weight and signed-body rows, then `genesis identity` (the seven keys in order, with the profile's values and the issuer of `--pub`), `collection content` (every reveal rebuilt from the folder, and every item read back as PINS-5 §9.1 reads it: field 1 once, no field 9 or 11, its leaf in the leaf list) and `reference indexer` (the signed plan run through the indexer offline). Every row must say `PASS`.
+
+When the last batch is confirmed, `close --collection profile.json` closes the collection (PINS-5 §7), and `preflight --record close` checks it. The indexer reads the collection with `--schema pins-collection/2 --genesis <txid>i0`. Try it on regtest first ([section 6.1 of the regtest guide](../guides/REGTEST.md#61-a-collection-of-any-file-type-pins-collection2)), then on testnet4, and only then on mainnet. `broadcast` on testnet4 and mainnet needs `--confirm-network` with the network's name.
 
 `--dry-run` on `plan` or `sign` prints the summary and does not write the output file.
 

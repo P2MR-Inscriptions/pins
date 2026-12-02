@@ -4,6 +4,12 @@
 
 This file records the reference tools and the repository layout. Specification edits are in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md).
 
+## Unreleased
+
+- Inscriber: `root`, `plan`, `sign` and `preflight` take `--dir` and write a `pins-collection/2` collection (PINS-5 §3.1) from a folder of files of any type, with no sale. Each item keeps its exact bytes and its own content type, which comes from the bytes and the extension; a file they do not settle stops the command until `--content-types` names its type. `--collection-json` gives the genesis body when the folder has none, and `--cover <n>` writes the display hint `"cover": n` into `collection.json`, which is otherwise unchanged. `plan` and `preflight` run the plan through the reference indexer offline and require every item to be authentic. `close` and `preflight --record close` take a `pins-collection/2` profile. The new code is `packages/inscriber/collection-v2.ts`. Nothing changes for `pins-collection/1`.
+- Inscriber: `root`, `assign`, `plan`, `sign` and `preflight` with `--zip` refuse a profile whose schema is `pins-collection/2`. Before, such a profile with an `itemType` gave a genesis map of neither schema.
+- Documents: the inscriber guide describes `--dir`, and the regtest guide inscribes a GIF, a WebP and a PNG as a `pins-collection/2` collection, closes it and reads it with the indexer (section 6.1).
+
 ## 1.1.0 - 2026-12-02
 
 Tools and explorer 1.1.0. The specifications are 1.1.0 too: PINS-4 and PINS-5 changed, the others did not (`docs/specs/CHANGELOG.md`). The protocol, the `stateHash` and every existing collection read as before.

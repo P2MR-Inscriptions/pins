@@ -65,6 +65,7 @@ Each row is built with the tools of this repository and nothing else.
 |---|---|---|
 | A single P2MR Inscription | One body with a content type and optional metadata. No collection, no genesis, no sale. Inscribed with `--single`. | [Single P2MR Inscriptions](docs/guides/SINGLE-INSCRIPTION.md) |
 | A collection without a sale commitment | A genesis P2MR Inscription and its items, all going to the creator (or a holder address). The profile says `"sale": false`: no reserve, no sale secret, no price. | [Launch guide](docs/guides/COLLECTION-LAUNCH.md#a-collection-with-no-sale) |
+| A collection of any file type | A `pins-collection/2` collection from a folder of files: GIF, WebP, PNG, text, audio or any other type, each item with its exact bytes and its own content type. No sale. Inscribed with `--dir`. | [Inscriber](docs/inscriber/README.md#collection-of-any-file-type-pins-collection2) |
 | A collection with a sale commitment | The same, with a reserve, a sale holding address, the sale commitment in the genesis (the SHA-256 of a sale secret) and a price P2MR Inscription that opens the sale. | [Launch guide](docs/guides/COLLECTION-LAUNCH.md#order-of-commands) |
 | A trade of any of the above | A buyer pays and receives a P2MR Inscription in one transaction (a PSBT signed with `0x83`). | [Sell and trade](docs/guides/SALE-AND-TRADE.md) |
 

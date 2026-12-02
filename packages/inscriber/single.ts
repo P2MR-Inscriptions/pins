@@ -11,7 +11,7 @@ import type { SingleContent } from "./plan.ts";
 export const MAX_CONTENT_TYPE_LENGTH = 255;
 
 /** Flags of a collection launch. A single P2MR Inscription has none of them. */
-const COLLECTION_FLAGS = ["collection", "zip", "assignment", "sale", "holder", "root"] as const;
+const COLLECTION_FLAGS = ["collection", "zip", "assignment", "sale", "holder", "root", "dir"] as const;
 /** Flags that only a single P2MR Inscription takes. */
 const SINGLE_ONLY_FLAGS = ["body", "content-type", "metadata"] as const;
 

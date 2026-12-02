@@ -33,6 +33,12 @@ const CHANGE: Option = { flag: "--change", value: "<address>", text: "Receives t
 const HOLDER: Option = { flag: "--holder", value: "<address>", text: "For a collection with no sale: receives the items instead of --creator" };
 const KEY: Option = { flag: "--key", value: "<keyfile>", text: "The encrypted keyfile that keygen wrote. The passphrase is typed on a terminal" };
 const UNSOLD_ADDRESS: Option = { flag: "--unsold-address", value: "<address>", text: "The witness-v2 P2MR address that receives the unsold items, in lowercase. Used only for them" };
+const DIR: Option[] = [
+  { flag: "--dir", value: "<folder>", text: "A pins-collection/2 collection: a folder of item files of any type (1.gif, 2.webp, 3.png, ...), with a profile whose schema is pins-collection/2. Takes no --zip, --assignment, --sale or --marker" },
+  { flag: "--content-types", value: "<file>", text: "With --dir: a JSON object from item number to content type, for a file whose type is not detected from its bytes and extension" },
+  { flag: "--collection-json", value: "<file>", text: "With --dir: the collection.json to inscribe when the folder has none. Without either, it is {\"name\": <profile name>}" },
+  { flag: "--cover", value: "<n>", text: "With --dir: write \"cover\": n in collection.json, a display hint naming the item that shows the collection. Left out, collection.json is unchanged" },
+];
 const RECORD_FILES: Option[] = [KEY, PUB, UTXO, COLLECTION, CREATOR, CHANGE, FEE_RATE, NETWORK, MARKER, SHOW_MARKER, DRY_RUN];
 const SINGLE: Option[] = [
   { flag: "--single", text: "One stand-alone P2MR Inscription instead of a collection. It takes the three flags below and none of --collection, --zip, --assignment, --sale, --holder, --root" },
@@ -80,7 +86,9 @@ export const COMMANDS: CommandHelp[] = [
       ZIP,
       { flag: "--supply", value: "<n>", text: "The number of items in the zip (first is 1). Needed without --collection" },
       { ...COLLECTION, text: "A profile: its supply is used and its root is checked against the zip" },
+      ...DIR,
     ],
+    notes: ["With --dir it reads the folder with the loader plan uses, prints the root, the item count and the content types, and says whether the profile has this root. --collection is needed."],
   },
   {
     name: "assign",
@@ -93,16 +101,20 @@ export const COMMANDS: CommandHelp[] = [
     name: "plan",
     summary: "Build the unsigned fan-out and reveals of a collection, or of one P2MR Inscription with --single. Reads the funding file.",
     network: "offline",
-    options: [PUB, UTXO, ASSIGNMENT, COLLECTION, ZIP, CREATOR, SALE, CHANGE, HOLDER, FEE_RATE, NETWORK, MARKER, SHOW_MARKER, DRY_RUN, OUT("The unsigned plan to write"), ...SINGLE],
-    notes: ["A collection needs --assignment, --collection and --zip. With --single it needs --body and --content-type instead, and no --assignment, --sale or --holder."],
+    options: [PUB, UTXO, ASSIGNMENT, COLLECTION, ZIP, CREATOR, SALE, CHANGE, HOLDER, FEE_RATE, NETWORK, MARKER, SHOW_MARKER, DRY_RUN, OUT("The unsigned plan to write"), ...SINGLE, ...DIR],
+    notes: [
+      "A collection needs --assignment, --collection and --zip. With --single it needs --body and --content-type instead, and no --assignment, --sale or --holder.",
+      "With --dir it needs --collection (a pins-collection/2 profile) and no --assignment or --sale. Every item goes to --creator, or to --holder. The plan is run through the reference indexer offline and is written only when every item is authentic.",
+    ],
   },
   {
     name: "sign",
     summary: "Check a plan against the files and sign it with the keyfile. Offline.",
     network: "offline",
-    options: [KEY, { flag: "--plan", value: "<file>", text: "The unsigned plan" }, COLLECTION, ZIP, ASSIGNMENT, UTXO, CREATOR, SALE, CHANGE, HOLDER, NETWORK, MARKER, SHOW_MARKER, DRY_RUN, OUT("The signed plan to write"), ...SINGLE],
+    options: [KEY, { flag: "--plan", value: "<file>", text: "The unsigned plan" }, COLLECTION, ZIP, ASSIGNMENT, UTXO, CREATOR, SALE, CHANGE, HOLDER, NETWORK, MARKER, SHOW_MARKER, DRY_RUN, OUT("The signed plan to write"), ...SINGLE, ...DIR],
     notes: [
       "--creator, --sale, --change and --utxo are the values given to plan; they are not read from the plan.",
+      "With --dir it takes the same --dir, --collection, --content-types, --collection-json and --cover as plan, and rebuilds every reveal from the folder.",
       "A plan from the price command is signed with --collection and --assignment and no --zip.",
       "--network and --marker apply to --single; a collection takes them from the plan.",
     ],
@@ -134,11 +146,13 @@ export const COMMANDS: CommandHelp[] = [
       { flag: "--confirm-network", value: "<name>", text: "The exact network name again, required for mainnet and testnet4" },
       ...LOGIN,
       ...SINGLE,
+      ...DIR,
       { flag: "--record", value: "unsold-address|sale-reveal|close", text: "Check the signed plan of one record instead of a launch. It takes --signed, --utxo, --pub, --collection and, for sale-reveal, --assignment" },
     ],
     notes: [
       "A collection needs --assignment, --collection and --zip. With --single it needs --body and --content-type instead.",
       "With --record the plan is the signed one of unsold-address, sale-reveal or close, and --zip, --plan, --key and --single are not used.",
+      "With --dir it needs --collection and the plan options of plan, and no --assignment or --key. It rebuilds every reveal from the folder, reads every item back by PINS-5 section 9.1 and runs the signed plan through the reference indexer offline.",
     ],
   },
   {
@@ -200,7 +214,7 @@ export const COMMANDS: CommandHelp[] = [
     network: "offline",
     options: [...RECORD_FILES, OUT("The signed plan to write")],
     notes: [
-      "PINS-5 section 7: inscribe it once the last item batch is confirmed. No P2MR Inscription after it is an item. It works for a collection with or without a sale.",
+      "PINS-5 section 7: inscribe it once the last item batch is confirmed. No P2MR Inscription after it is an item. It works for a collection with or without a sale, and for a pins-collection/2 profile.",
       "The count is the supply of the profile. Check it with preflight --record close, then send it with broadcast.",
     ],
   },

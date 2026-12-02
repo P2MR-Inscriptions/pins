@@ -5,7 +5,8 @@
  * `address`, `keygen`, `price`, `root`, `unsold-address`, `sale-reveal`, `unsold-transfer` and `close` are offline
  * and refuse a node URL where they would otherwise use it.
  * The default network is regtest. `plan`, `sign` and `preflight` take `--single` for one stand-alone
- * P2MR Inscription (a body file and its content type) instead of a collection.
+ * P2MR Inscription (a body file and its content type) instead of a collection. `root`, `plan`, `sign` and
+ * `preflight` take `--dir` for a `pins-collection/2` collection: a folder of files of any type (collection-v2.ts).
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -56,6 +57,20 @@ import { addressToScriptPubKey, serializePsbt } from "@qbit-oss/protocol";
 import { bitsOf } from "../sale/checks.ts";
 import { keyCoin, keyOfDescriptor, unsoldChunks, unsoldTransferFee, unsoldTransferPsbt, UNSOLD_MAX_ITEMS } from "../sale/unsold.ts";
 import { groupsOf, loadCanonical, type MintShape } from "../../scripts/canonical-batch.ts";
+import {
+  contentChecksV2,
+  genesisChecksV2,
+  indexerCheckV2,
+  isProfileV2,
+  loadCollectionV2,
+  parseContentTypes,
+  parseProfileV2,
+  planContentV2,
+  typeSummary,
+  type CollectionV2,
+  type LoadOptions,
+  type ProfileV2,
+} from "./collection-v2.ts";
 
 function flags(argv: string[]): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
@@ -247,7 +262,7 @@ async function runSingle(command: "plan" | "sign", flag: Record<string, string |
 
 /** `unsold-address`, `sale-reveal` and `close`: build the record, sign it with the keyfile and write the signed plan. Offline. */
 async function runRecord(kind: RecordKind, flag: Record<string, string | boolean>): Promise<void> {
-  const profile = await readProfile(flag, true);
+  const profile = await readRecordProfile(flag);
   if (kind !== "close" && !profile.sale) throw new Error(`the collection profile declares no sale, so there is no ${schemaOf(kind)} record to make`);
   if (kind !== "sale-reveal" && flag.assignment !== undefined) throw new Error(`${kind} takes no --assignment`);
   if (kind !== "unsold-address" && flag["unsold-address"] !== undefined) throw new Error(`${kind} takes no --unsold-address`);
@@ -305,6 +320,156 @@ async function runRecord(kind: RecordKind, flag: Record<string, string | boolean
   }
 }
 
+/**
+ * The profile of a record (`close`, `unsold-address`, `sale-reveal`). A `pins-collection/2` profile is read by its
+ * own parser and declares no sale, so of the three records only `close` can be made for it. A
+ * `pins-collection/1` profile is read exactly as before.
+ */
+async function readRecordProfile(flag: Record<string, string | boolean>): Promise<CollectionProfile> {
+  if (typeof flag.collection === "string" && existsSync(flag.collection)) {
+    const parsed = JSON.parse(readFileSync(flag.collection, "utf8")) as unknown;
+    if (isProfileV2(parsed)) {
+      const v2 = parseProfileV2(parsed);
+      return { name: v2.name, namePrefix: v2.namePrefix, supply: v2.supply, first: v2.first, schema: v2.schema, itemType: "", root: v2.root, sale: false, reserveGroups: [], reserveExtra: 0, reserveCount: 0 };
+    }
+  }
+  return readProfile(flag, true);
+}
+
+/** Flags of the zip, the sale and the rehearsal, which a folder collection does not take. */
+const NOT_WITH_DIR = ["zip", "assignment", "sale", "marker", "single", "supply", "root"] as const;
+
+/** The profile, the folder and the options of `--dir`, read the same way by root, plan, sign and preflight. */
+function readCollectionV2(flag: Record<string, string | boolean>, checkRoot: boolean): { profile: ProfileV2; collection: CollectionV2 } {
+  const dir = flag.dir;
+  if (typeof dir !== "string" || dir.length === 0) throw new Error("--dir needs the folder of the collection");
+  const profile = parseProfileV2(JSON.parse(readFileSync(text(flag, "collection"), "utf8")));
+  const options: LoadOptions = {};
+  if (flag["content-types"] !== undefined) options.contentTypes = parseContentTypes(JSON.parse(readFileSync(text(flag, "content-types"), "utf8")));
+  if (flag["collection-json"] !== undefined) options.collectionJson = new Uint8Array(readFileSync(text(flag, "collection-json")));
+  if (flag.cover !== undefined) {
+    const cover = text(flag, "cover");
+    if (!/^(0|[1-9][0-9]{0,9})$/.test(cover)) throw new Error("--cover must be an item number");
+    options.cover = Number(cover);
+  }
+  return { profile, collection: loadCollectionV2(dir, profile, options, checkRoot) };
+}
+
+/** The lines a folder collection adds to the summary of a plan. */
+function collectionLinesV2(collection: CollectionV2): string {
+  const cover = (JSON.parse(Buffer.from(collection.collectionJson).toString("utf8")) as { cover?: number }).cover;
+  return [
+    `schema pins-collection/2, no sale, ${collection.items.length} items from ${collection.profile.first}`,
+    `content types ${typeSummary(collection.items)}`,
+    `collection.json ${collection.collectionJson.length} bytes${cover === undefined ? "" : `, cover item ${cover}`}`,
+    ...(collection.skipped.length ? [`skipped ${collection.skipped.length} files that are not items: ${collection.skipped.slice(0, 5).join(", ")}`] : []),
+  ].join("\n");
+}
+
+/**
+ * `root`, `plan`, `sign` and `preflight` of a `pins-collection/2` collection read from a folder (`--dir`).
+ * There is no assignment and no sale: every item goes to `--creator`, or to `--holder` when it is given. The
+ * marker is always `pins`. Each step rebuilds the collection from the folder; none trusts the plan for it.
+ */
+async function runCollectionV2(command: string | undefined, flag: Record<string, string | boolean>): Promise<void> {
+  if (command !== "root" && command !== "plan" && command !== "sign" && command !== "preflight") {
+    throw new Error(`--dir applies to root, plan, sign and preflight, not ${command ?? "no command"}`);
+  }
+  for (const name of NOT_WITH_DIR) {
+    if (flag[name] !== undefined) throw new Error(`--${name} is not used with --dir: a pins-collection/2 folder collection has no zip, no sale and no rehearsal marker`);
+  }
+  if (command === "root") {
+    const { profile, collection } = readCollectionV2(flag, false);
+    process.stdout.write(`merkle root ${collection.root}\nitems ${collection.items.length}\n${collectionLinesV2(collection)}\n`);
+    process.stdout.write(collection.root === profile.root ? "The collection profile has this root.\n" : "Put this value in the profile's root.\n");
+    return;
+  }
+  const { profile, collection } = readCollectionV2(flag, true);
+  if (command === "plan") {
+    const pubs = JSON.parse(readFileSync(text(flag, "pub"), "utf8")) as { issuerPublic: string; recoveryPublic: string };
+    const utxo = JSON.parse(readFileSync(text(flag, "utxo"), "utf8")) as FundingFile;
+    const network = parseNetwork(typeof flag.network === "string" ? flag.network : undefined);
+    const plan = buildPlan({
+      network,
+      feeRate: Number(text(flag, "fee-rate")),
+      issuerPublic: Buffer.from(pubs.issuerPublic, "hex"),
+      recoveryPublic: Buffer.from(pubs.recoveryPublic, "hex"),
+      creator: text(flag, "creator"),
+      sale: null,
+      holder: holderFlag(flag.holder, true, "plan"),
+      change: text(flag, "change"),
+      root: collection.root,
+      utxo: { txid: utxo.txid, vout: utxo.vout, value: BigInt(utxo.value), script: Buffer.from(utxo.script, "hex") },
+      ...planContentV2(collection, pubs.issuerPublic),
+      reserve: new Set(),
+    });
+    // The plan is run through the reference indexer before it is written. A plan whose items it would not
+    // all find authentic is refused here, before any key is opened.
+    const indexed = await indexerCheckV2(plan, collection);
+    process.stdout.write(`${summary(plan, flag["show-marker"] === true)}\n${collectionLinesV2(collection)}\n${indexed.name}: ${indexed.detail}\n`);
+    if (!indexed.pass) throw new Error("the reference indexer does not find every item of this plan authentic; nothing was written");
+    if (flag["dry-run"]) return;
+    writeFileSync(text(flag, "out"), `${JSON.stringify(plan)}\n`);
+    return;
+  }
+  if (command === "sign") {
+    await init();
+    const passphrase = await readPassphrase("Keyfile passphrase: ");
+    const secrets = openKeyfile(text(flag, "key"), passphrase);
+    passphrase.fill(0);
+    try {
+      const plan = JSON.parse(readFileSync(text(flag, "plan"), "utf8")) as MintPlan;
+      if (secrets.issuerPublic !== plan.issuerPublic) throw new Error("keyfile does not match the plan");
+      if (plan.noSale !== true || plan.single === true) throw new Error("this plan is not a collection with no sale, so it is not a pins-collection/2 folder plan");
+      const utxo = JSON.parse(readFileSync(text(flag, "utxo"), "utf8")) as { txid?: unknown; vout?: unknown };
+      if (typeof utxo.txid !== "string" || typeof utxo.vout !== "number") throw new Error("--utxo must be the funding file, with txid and vout");
+      // Every reveal is rebuilt from the folder with the issuer key of the keyfile, not of the plan.
+      const content = planContentV2(collection, secrets.issuerPublic);
+      const signed = signPlan(plan, secrets.issuerSecret, new Set(), {
+        fundingTxid: utxo.txid,
+        fundingVout: utxo.vout,
+        creator: text(flag, "creator"),
+        sale: null,
+        holder: holderFlag(flag.holder, true, "sign") ?? null,
+        change: text(flag, "change"),
+      }, profile.root, 0, content);
+      process.stdout.write(`${summary(signed, flag["show-marker"] === true)}\n${collectionLinesV2(collection)}\n`);
+      if (flag["dry-run"]) return;
+      writeFileSync(text(flag, "out"), `${JSON.stringify(signed)}\n`);
+    } finally {
+      zeroSecrets(secrets);
+    }
+    return;
+  }
+  const network = parseNetwork(typeof flag.network === "string" ? flag.network : undefined);
+  assertBroadcastNetwork(network, typeof flag["confirm-network"] === "string" ? flag["confirm-network"] : undefined);
+  const unsigned = JSON.parse(readFileSync(text(flag, "plan"), "utf8")) as MintPlan;
+  const signed = JSON.parse(readFileSync(text(flag, "signed"), "utf8")) as MintPlan;
+  const utxo = JSON.parse(readFileSync(text(flag, "utxo"), "utf8")) as FundingFile;
+  const pubs = JSON.parse(readFileSync(text(flag, "pub"), "utf8")) as { issuerPublic: string };
+  const checks: Check[] = [];
+  const agree = signed.network === network && unsigned.network === network;
+  checks.push({ name: "plan network", pass: agree, detail: agree ? network : `unsigned ${unsigned.network}, signed ${signed.network}, asked ${network}` });
+  const rpc = httpRpc(text(flag, "rpc"), rpcAuthFromFlags(flag, network));
+  checks.push(...await nodeRows(rpc, network));
+  checks.push(rootCheck(collection.root, profile.root));
+  const noSale = signed.noSale === true && unsigned.noSale === true && signed.single !== true;
+  checks.push({ name: "sale declaration", pass: noSale, detail: noSale ? "the profile and the plan declare no sale" : "the plan declares a sale or is a single P2MR Inscription" });
+  checks.push({ name: "marker", pass: signed.marker === "70696e73", detail: signed.marker === "70696e73" ? "pins" : "the plan does not use the pins marker" });
+  const funding = fundingAddress(Buffer.from(pubs.issuerPublic, "hex"), network);
+  checks.push(...addressChecks(network, signed.creator, null, signed.change, funding, signed.holder));
+  checks.push(...await fundingRows(rpc, utxo, signed));
+  checks.push(feeRateCheck(signed.feeRate));
+  checks.push(...weightChecks(signed));
+  checks.push(...signedBodyChecks(unsigned, signed));
+  const genesis = signed.reveals[0]?.name === "genesis" ? signed.reveals[0] : undefined;
+  checks.push(...genesisChecksV2(genesis ? genesisFieldFromLeaf(genesis.leaf, signed.marker) : null, profile, pubs.issuerPublic));
+  checks.push(...contentChecksV2(signed, collection));
+  checks.push(await indexerCheckV2(signed, collection));
+  process.stdout.write(formatReport(checks));
+  if (!reportOk(checks)) process.exitCode = 1;
+}
+
 /** `preflight --record <kind>`: the node, the funding, the addresses and the fee, then the record in the signed plan against the files. */
 async function preflightRecord(flag: Record<string, string | boolean>): Promise<void> {
   if (flag.single !== undefined) throw new Error("--record and --single are two different plans");
@@ -315,7 +480,7 @@ async function preflightRecord(flag: Record<string, string | boolean>): Promise<
   const signed = JSON.parse(readFileSync(text(flag, "signed"), "utf8")) as MintPlan;
   const utxo = JSON.parse(readFileSync(text(flag, "utxo"), "utf8")) as FundingFile;
   const pubs = JSON.parse(readFileSync(text(flag, "pub"), "utf8")) as { issuerPublic: string };
-  const profile = await readProfile(flag, true);
+  const profile = await readRecordProfile(flag);
   const saleCommitment = flag.assignment === undefined ? undefined : (JSON.parse(readFileSync(text(flag, "assignment"), "utf8")) as { saleCommitment?: string }).saleCommitment;
   const checks: Check[] = [];
   const agree = signed.network === network;
@@ -489,6 +654,10 @@ async function main(): Promise<void> {
   const single = assertSingleFlags(command, flag);
   if (single && command !== "preflight") {
     await runSingle(command as "plan" | "sign", flag);
+    return;
+  }
+  if (flag.dir !== undefined) {
+    await runCollectionV2(command, flag);
     return;
   }
   if (isRecordKind(command)) {

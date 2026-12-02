@@ -22,6 +22,7 @@ import { rpcAuthFromFlags } from "../packages/indexer/rpc.ts";
 import { Store } from "../packages/indexer/store.ts";
 import { assertMarkerForNetwork, parseMarker } from "../packages/inscriber/marker.ts";
 import { assertBroadcastNetwork, parseNetwork } from "../packages/inscriber/network.ts";
+import { isMainnetCollectionSchema } from "../packages/inscriber/price.ts";
 
 function flags(argv: string[]): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
@@ -88,9 +89,9 @@ async function main(): Promise<void> {
   if (!Number.isInteger(activation) || activation < 0) throw new Error("--activation must be a block height, or omitted");
   const marker = parseMarker(typeof flag.marker === "string" ? flag.marker : undefined);
   assertMarkerForNetwork(marker, network);
-  // The price schema is derived from this (`c/1` becomes `p/1`). Mainnet keeps the launch pair.
+  // The price schema is derived from this (`c/1` becomes `p/1`). Mainnet takes pins-collection/1 and pins-collection/2 only.
   const schema = typeof flag.schema === "string" ? flag.schema : "pins-collection/1";
-  if (network === "mainnet" && schema !== "pins-collection/1") throw new Error("mainnet refuses a rehearsal schema");
+  if (network === "mainnet" && !isMainnetCollectionSchema(schema)) throw new Error("mainnet refuses a rehearsal schema");
   const pollSeconds = flag.poll === undefined ? 15 : Number(flag.poll);
   if (!Number.isFinite(pollSeconds) || pollSeconds <= 0) throw new Error("--poll must be a positive number of seconds");
   let profile: CollectionProfile | null = null;

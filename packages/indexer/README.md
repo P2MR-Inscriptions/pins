@@ -22,7 +22,7 @@ Node may print an `ExperimentalWarning` about SQLite when the indexer starts. Th
 | `--port <n>` | `8787` | API port on `127.0.0.1` |
 | `--activation <height>` | `161948` on mainnet, `0` otherwise | First block to index |
 | `--marker <text>` | `pins` | Envelope marker. Mainnet accepts `pins` only |
-| `--schema <name>` | `pins-collection/1` | Collection schema. Mainnet accepts the default only |
+| `--schema <name>` | `pins-collection/1` | Collection schema. Mainnet accepts `pins-collection/1` and `pins-collection/2` only |
 | `--poll <seconds>` | `15` | Gap between checks for new blocks and reorganisations |
 | `--collection <file>` | none | A collection profile (JSON), so the indexer can reproduce the creator reserve |
 | `--genesis <id>` | none | Accept only this P2MR Inscription ID as the genesis of the collection |

@@ -26,6 +26,14 @@ export const LAUNCH_COLLECTION_SCHEMA = "pins-collection/1";
  */
 export const COLLECTION_SCHEMA_V2 = "pins-collection/2";
 
+/**
+ * Whether a tool may use this collection schema on mainnet: the launch schema and the schema of PINS-5 §3.1.
+ * Any other schema is a rehearsal mask.
+ */
+export function isMainnetCollectionSchema(schema: string): boolean {
+  return schema === LAUNCH_COLLECTION_SCHEMA || schema === COLLECTION_SCHEMA_V2;
+}
+
 /** Body text and field-5 schema of a mainnet price P2MR Inscription. PINS-6 §5.1. */
 export const LAUNCH_PRICE_SCHEMA = "pins-price/1";
 

@@ -152,7 +152,7 @@ export const COMMANDS: CommandHelp[] = [
       UTXO, CREATOR, SALE, CHANGE, FEE_RATE, NETWORK, MARKER, SHOW_MARKER, DRY_RUN,
       { flag: "--root", value: "<64 hex>", text: "The collection's Merkle root. Not needed with --collection" },
       { ...COLLECTION, text: "The collection profile, instead of --root" },
-      { flag: "--schema", value: "<name>", text: "A rehearsal collection schema. Mainnet refuses any but the launch schema" },
+      { flag: "--schema", value: "<name>", text: "The collection schema. Default pins-collection/1. Any other value is a rehearsal mask: mainnet accepts pins-collection/1 and pins-collection/2 only" },
       OUT("The price plan to write"),
     ],
   },

@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Specifications 1.0.0" src="https://img.shields.io/badge/specifications-1.0.0-1ab552">
+  <img alt="Specifications 1.1.0" src="https://img.shields.io/badge/specifications-1.1.0-1ab552">
   <img alt="Code Apache-2.0" src="https://img.shields.io/badge/code-Apache--2.0-blue">
   <img alt="Specifications CC0-1.0" src="https://img.shields.io/badge/specifications-CC0--1.0-lightgrey">
   <img alt="Node.js 22.13 to 24" src="https://img.shields.io/badge/node-22.13%20to%2024-339933">
@@ -38,7 +38,7 @@ PINS is not a consensus change, and Qbit Core does not know about it. Indexers a
 
 | | |
 |---|---|
-| **Specifications** | [PINS-1 to PINS-6](docs/specs/README.md), version 1.0.0, CC0-1.0, with [test vectors](docs/specs/vectors/README.md) |
+| **Specifications** | [PINS-1 to PINS-6](docs/specs/README.md), version 1.1.0 (PINS-1, PINS-2, PINS-3 and PINS-6 are 1.0.0), CC0-1.0, with [test vectors](docs/specs/vectors/README.md) |
 | **Reference tools** | indexer, inscriber, sale library and a local explorer, TypeScript on Node.js 22.13 to 24, Apache-2.0 |
 | **Verified against** | Qbit Core v1.0.1 (`0439a7e5`), on regtest and by replaying mainnet |
 | **On mainnet** | first envelope at block 161,948. The public example is the collection [Flatbits](docs/examples/flatbits.md): 10,002 P2MR Inscriptions at block 171,486 |
@@ -148,7 +148,7 @@ npm run inscribe -- broadcast --plan plan.signed.json --rpc http://127.0.0.1:184
 
 ### Explorer
 
-A local read-only explorer is in [`explorer/`](explorer/README.md), version 1.0.1. It does not change this protocol. Run its commands from `explorer/`, not from the repository root. It indexes with the indexer of this repository (`npm run indexer` there starts `scripts/indexer-run.ts` from the repository root), so run `npm ci --ignore-scripts` in the repository root first. Root `npm run lint` covers `explorer/`. Check the explorer with its own `npm run typecheck` and `npm test`, which continuous integration runs in a separate job on Node 22 and 24. It features one collection only when a manifest names it (`config/examples/flatbits.json` is an example).
+A local read-only explorer is in [`explorer/`](explorer/README.md), version 1.1.0. It does not change this protocol. Run its commands from `explorer/`, not from the repository root. It indexes with the indexer of this repository (`npm run indexer` there starts `scripts/indexer-run.ts` from the repository root), so run `npm ci --ignore-scripts` in the repository root first. Root `npm run lint` covers `explorer/`. Check the explorer with its own `npm run typecheck` and `npm test`, which continuous integration runs in a separate job on Node 22 and 24. It features one collection only when a manifest names it (`config/examples/flatbits.json` is an example).
 
 ### Trade a P2MR Inscription
 
@@ -169,10 +169,10 @@ This part is a library in [packages/sale](packages/sale/README.md). `packages/sa
 | [PINS-2](docs/specs/PINS-2.md) | Indexing: numbers, activation height, reorgs, the state hash |
 | [PINS-3](docs/specs/PINS-3.md) | Transfer: one bit, first-in-first-out |
 | [PINS-4](docs/specs/PINS-4.md) | Metadata: CBOR field 5, canonical PNG |
-| [PINS-5](docs/specs/PINS-5.md) | Collections: issuer key, Merkle root, reserve, sale order |
+| [PINS-5](docs/specs/PINS-5.md) | Collections: issuer key, Merkle root, one content type or one per item, reserve, sale order |
 | [PINS-6](docs/specs/PINS-6.md) | PSBT trades: templates and signature types |
 
-- **Version 1.0.0.** The specifications describe what the reference code does and what has been measured on regtest and mainnet. Changes to them are recorded in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md). The marker `pins` is fixed because it is in use on mainnet.
+- **Version 1.1.0.** The specifications describe what the reference code does and what has been measured on regtest and mainnet. PINS-5 1.1.0 adds `pins-collection/2`, a collection whose items each have their own content type. PINS-4 and PINS-5 are 1.1.0, and the other four stay 1.0.0. Changes to them are recorded in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md). The marker `pins` is fixed because it is in use on mainnet.
 - **Test vectors.** Every vector has a file in [docs/specs/vectors](docs/specs/vectors/README.md), a run on a regtest node recorded in `docs/specs/vectors/regtest/runs.json`, or both. A test recomputes the files on every run. The list is in [docs/specs/README.md](docs/specs/README.md#test-vectors).
 - **Collision scan.** The scan for the marker covers mainnet up to height 171,486 ([collision-check.md](docs/specs/collision-check.md)). Blocks 160,951 to 161,947 hold no envelope.
 - **Worked example.** Flatbits is the first collection inscribed on Qbit mainnet. [docs/examples/flatbits.md](docs/examples/flatbits.md) records its genesis id, Merkle root, heights and the indexer result, and shows how to check them against the public chain. Its 10,002 P2MR Inscriptions are numbered 0 to 10,001 (the global P2MR Inscription number), and its 10,000 items also carry a collection number from 1 to 10,000. The two series are separate, as the example explains. It is not a default of any tool. This repository holds none of its art, keys, seed, price, profile or plan, and a copy of its images can never be an authentic Flatbits item: authenticity is bound to the original genesis and issuer key (PINS-5 §9).

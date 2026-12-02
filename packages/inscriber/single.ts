@@ -15,10 +15,14 @@ const COLLECTION_FLAGS = ["collection", "zip", "assignment", "sale", "holder", "
 /** Flags that only a single P2MR Inscription takes. */
 const SINGLE_ONLY_FLAGS = ["body", "content-type", "metadata"] as const;
 
+/** A well-formed type/subtype, optionally with parameters such as charset (PINS-1 §4). */
+const MIME_TOKEN = "[A-Za-z0-9!#$&^_.+-]+";
+const MIME_TYPE = new RegExp(`^${MIME_TOKEN}/${MIME_TOKEN}(?:\\s*;\\s*${MIME_TOKEN}=(?:${MIME_TOKEN}|"[^"]*"))*$`);
+
 export function assertContentType(value: string): string {
   if (value.length === 0) throw new Error("the content type is empty");
   if (value.length > MAX_CONTENT_TYPE_LENGTH) throw new Error(`the content type is longer than ${MAX_CONTENT_TYPE_LENGTH} characters`);
-  if (!/^[\x21-\x7e]+(?: [\x21-\x7e]+)*$/.test(value) || !value.includes("/")) {
+  if (!MIME_TYPE.test(value)) {
     throw new Error("the content type must be an ASCII MIME type such as image/png or text/plain;charset=utf-8");
   }
   return value;

@@ -243,7 +243,7 @@ JSON
 inscribe root --dir items --collection profile.json
 ```
 
-`root` prints the root, the number of items and the content type of each: the type comes from the bytes of the file, then from its extension. When the two disagree, or when neither names a type, every command stops until you name the type in a JSON file passed with `--content-types` (for example `{"4": "application/octet-stream"}`). Put the root in the profile and check it:
+`root` prints the root, the number of items and the content type of each: the type comes only from a precise signature in the bytes of the file, never from its extension. When the bytes do not name a type, every command stops until you give that item a well-formed MIME type in a JSON file passed with `--content-types` (for example `{"4": "text/plain;charset=utf-8"}` or `{"4": "application/octet-stream"}`). If that type disagrees with a known byte signature, the command stops. Put the root in the profile and check it:
 
 ```bash
 ROOT=$(inscribe root --dir items --collection profile.json | awk '/^merkle root/ {print $3}')

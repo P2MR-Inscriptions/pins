@@ -16,8 +16,9 @@
  * Names may have leading zeros. Hidden files and __MACOSX/ are skipped.
  *
  * The reference inscriber writes a `pins-collection/2` collection with no sale: no `sale_commitment`,
- * no reserve, no price. Wherever a value is in doubt (an unknown file type, bytes that disagree with
- * the extension, a metadata name that does not match), it stops and says why instead of guessing.
+ * no reserve, no price. Wherever a value is in doubt (bytes that name no type, `--content-types` that
+ * contradicts a known signature, a metadata name that does not match), it stops and says why instead of
+ * guessing.
  */
 import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -107,20 +108,9 @@ const MAGIC: [string, number[]][] = [
   ["application/pdf", [0x25, 0x50, 0x44, 0x46, 0x2d]],
   ["model/gltf-binary", [0x67, 0x6c, 0x54, 0x46]],
   ["audio/flac", [0x66, 0x4c, 0x61, 0x43]],
-  ["audio/ogg", [0x4f, 0x67, 0x67, 0x53]],
   ["font/woff2", [0x77, 0x4f, 0x46, 0x32]],
   ["font/woff", [0x77, 0x4f, 0x46, 0x46]],
 ];
-
-/** Content type by file extension. Text types carry `;charset=utf-8` and need UTF-8 bytes. */
-export const EXTENSION_TYPES: Readonly<Record<string, string>> = Object.freeze({
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml",
-  txt: "text/plain;charset=utf-8", md: "text/markdown;charset=utf-8", html: "text/html;charset=utf-8", htm: "text/html;charset=utf-8",
-  css: "text/css;charset=utf-8", js: "text/javascript;charset=utf-8", json: "application/json", pdf: "application/pdf",
-  mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac", mp4: "video/mp4", webm: "video/webm",
-  glb: "model/gltf-binary", gltf: "model/gltf+json", woff: "font/woff", woff2: "font/woff2",
-  ico: "image/x-icon",
-});
 
 const startsWith = (bytes: Uint8Array, signature: number[], at = 0): boolean => signature.every((value, index) => bytes[at + index] === value);
 
@@ -133,39 +123,176 @@ function isUtf8(bytes: Uint8Array): boolean {
   }
 }
 
-/** The type that the first bytes of a file show, or null when they show none this module knows. */
+function brandAt(bytes: Uint8Array, at: number): string {
+  return String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+}
+
+const ISO_AVIF = new Set(["avif", "avis"]);
+const ISO_HEIC = new Set(["heic", "heix"]);
+const ISO_HEIF = new Set(["heif"]);
+const ISO_MP4 = new Set(["isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "dash", "M4V", "M4V "]);
+
+/**
+ * The type of an ISO-BMFF file, from its `ftyp` major brand and compatible brands. Only an explicit
+ * allowlist is mapped: AVIF, HEIC, HEIF, known MPEG-4 brands and QuickTime. An unknown brand, or a
+ * generic brand such as `mif1` with no more specific companion, returns null. At most 32 brands are
+ * read, and never past the end of the buffer, even when the box claims a huge size.
+ */
+function typeFromIsoBmff(bytes: Uint8Array): string | null {
+  if (bytes.length < 12 || !startsWith(bytes, [0x66, 0x74, 0x79, 0x70], 4)) return null;
+  const size = bytes.length >= 4 ? ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0 : 0;
+  if (size === 1) return null;
+  const declaredEnd = size === 0 ? bytes.length : size;
+  const end = Math.min(bytes.length, declaredEnd, 16 + 4 * 32);
+  const brands: string[] = [brandAt(bytes, 8)];
+  for (let at = 16; at + 4 <= end; at += 4) brands.push(brandAt(bytes, at));
+  if (brands.some((brand) => ISO_AVIF.has(brand))) return "image/avif";
+  if (brands.some((brand) => ISO_HEIC.has(brand))) return "image/heic";
+  if (brands.some((brand) => ISO_HEIF.has(brand))) return "image/heif";
+  if (brands[0] === "qt  ") return "video/quicktime";
+  if (brands.some((brand) => ISO_MP4.has(brand))) return "video/mp4";
+  return null;
+}
+
+/** WebM or Matroska, from the EBML DocType in the first 256 bytes. An EBML file with no DocType is unknown. */
+function typeFromEbml(bytes: Uint8Array): string | null {
+  if (!startsWith(bytes, [0x1a, 0x45, 0xdf, 0xa3])) return null;
+  const limit = Math.min(bytes.length, 256);
+  for (let at = 4; at + 3 < limit; at++) {
+    if (bytes[at] !== 0x42 || bytes[at + 1] !== 0x82) continue;
+    const sizeByte = bytes[at + 2];
+    if ((sizeByte & 0x80) === 0) continue;
+    const length = sizeByte & 0x7f;
+    if (length === 0 || at + 3 + length > bytes.length) continue;
+    const name = String.fromCharCode(...bytes.subarray(at + 3, at + 3 + length));
+    if (name === "webm") return "video/webm";
+    if (name === "matroska") return "video/x-matroska";
+  }
+  return null;
+}
+
+function typeFromOgg(bytes: Uint8Array): string | null {
+  if (!startsWith(bytes, [0x4f, 0x67, 0x67, 0x53]) || bytes.length < 27) return null;
+  const segments = bytes[26];
+  const start = 27 + segments;
+  if (bytes.length < start + 5) return null;
+  if (startsWith(bytes, [0x01, 0x76, 0x6f, 0x72, 0x62, 0x69, 0x73], start)) return "audio/ogg";
+  if (startsWith(bytes, [0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64], start)) return "audio/opus";
+  if (startsWith(bytes, [0x80, 0x74, 0x68, 0x65, 0x6f, 0x72, 0x61], start)) return "video/ogg";
+  if (startsWith(bytes, [0x7f, 0x46, 0x4c, 0x41, 0x43], start)) return "audio/ogg";
+  return null;
+}
+
+function isMpegAudioFrame(bytes: Uint8Array): boolean {
+  if (bytes.length < 3 || bytes[0] !== 0xff || (bytes[1] & 0xe0) !== 0xe0) return false;
+  const layer = (bytes[1] >> 1) & 0x3;
+  const bitrate = (bytes[2] >> 4) & 0xf;
+  const sampling = (bytes[2] >> 2) & 0x3;
+  return layer !== 0 && bitrate !== 0xf && sampling !== 0x3;
+}
+
+const TEXT_SPACE = new Set([0x09, 0x0a, 0x0c, 0x0d, 0x20]);
+
+function skipMarkupPreamble(text: string): { rest: string; htmlDoctype: boolean } {
+  let i = 0;
+  let htmlDoctype = false;
+  while (i < text.length) {
+    while (i < text.length && " \t\r\n\f".includes(text[i] as string)) i += 1;
+    if (text.startsWith("<?", i)) {
+      const end = text.indexOf("?>", i + 2);
+      if (end < 0) return { rest: text.slice(i), htmlDoctype };
+      i = end + 2;
+      continue;
+    }
+    if (text.startsWith("<!--", i)) {
+      const end = text.indexOf("-->", i + 4);
+      if (end < 0) return { rest: text.slice(i), htmlDoctype };
+      i = end + 3;
+      continue;
+    }
+    if (/^<!DOCTYPE\b/i.test(text.slice(i))) {
+      const end = text.indexOf(">", i);
+      if (end < 0) return { rest: text.slice(i), htmlDoctype };
+      htmlDoctype = /^<!DOCTYPE\s+html\b/i.test(text.slice(i, end + 1));
+      i = end + 1;
+      continue;
+    }
+    break;
+  }
+  return { rest: text.slice(i), htmlDoctype };
+}
+
+/**
+ * SVG, HTML, JSON and glTF from the text itself, only when the first non-space byte is `<`, `{` or
+ * `[` and the whole file is UTF-8. Plain text, Markdown, CSS and JavaScript have no such signature.
+ */
+function typeFromText(bytes: Uint8Array): string | null {
+  let start = 0;
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) start = 3;
+  let i = start;
+  while (i < bytes.length && TEXT_SPACE.has(bytes[i] as number)) i += 1;
+  if (i >= bytes.length) return null;
+  const first = bytes[i] as number;
+  if (first !== 0x3c && first !== 0x7b && first !== 0x5b) return null;
+  if (!isUtf8(bytes)) return null;
+  const text = new TextDecoder("utf-8").decode(start === 0 ? bytes : bytes.subarray(start));
+  if (first === 0x3c) {
+    const { rest, htmlDoctype } = skipMarkupPreamble(text);
+    if (/^<svg\b/i.test(rest)) return "image/svg+xml";
+    if (htmlDoctype || /^<html\b/i.test(rest)) return "text/html;charset=utf-8";
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object") return null;
+    if (!Array.isArray(parsed)) {
+      const asset = (parsed as { asset?: unknown }).asset;
+      if (asset && typeof asset === "object" && !Array.isArray(asset) && typeof (asset as { version?: unknown }).version === "string") {
+        return "model/gltf+json";
+      }
+    }
+    return "application/json";
+  } catch {
+    return null;
+  }
+}
+
+/** The type that a precise, allowlisted signature in the bytes shows, or null when none does. The file name is not used. */
 export function typeFromBytes(bytes: Uint8Array): string | null {
   for (const [type, signature] of MAGIC) if (startsWith(bytes, signature)) return type;
   if (startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes, [0x57, 0x45, 0x42, 0x50], 8)) return "image/webp";
   if (startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes, [0x57, 0x41, 0x56, 0x45], 8)) return "audio/wav";
-  if (startsWith(bytes, [0x66, 0x74, 0x79, 0x70], 4)) {
-    const brand = String.fromCharCode(...bytes.subarray(8, 12));
-    return brand === "avif" || brand === "avis" ? "image/avif" : "video/mp4";
-  }
-  if (startsWith(bytes, [0x1a, 0x45, 0xdf, 0xa3])) return "video/webm";
-  if (startsWith(bytes, [0x49, 0x44, 0x33]) || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)) return "audio/mpeg";
-  return null;
+  if (startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes, [0x41, 0x56, 0x49, 0x20], 8)) return "video/x-msvideo";
+  const iso = typeFromIsoBmff(bytes);
+  if (iso || (bytes.length >= 8 && startsWith(bytes, [0x66, 0x74, 0x79, 0x70], 4))) return iso;
+  const ebml = typeFromEbml(bytes);
+  if (ebml || startsWith(bytes, [0x1a, 0x45, 0xdf, 0xa3])) return ebml;
+  const ogg = typeFromOgg(bytes);
+  if (ogg || startsWith(bytes, [0x4f, 0x67, 0x67, 0x53])) return ogg;
+  if (startsWith(bytes, [0x49, 0x44, 0x33]) || isMpegAudioFrame(bytes)) return "audio/mpeg";
+  if (bytes.length >= 6 && startsWith(bytes, [0x00, 0x00, 0x01, 0x00]) && (bytes[4] !== 0 || bytes[5] !== 0)) return "image/x-icon";
+  if (startsWith(bytes, [0x00, 0x01, 0x00, 0x00]) || startsWith(bytes, [0x74, 0x72, 0x75, 0x65])) return "font/ttf";
+  if (startsWith(bytes, [0x4f, 0x54, 0x54, 0x4f])) return "font/otf";
+  if (startsWith(bytes, [0x42, 0x4d])) return "image/bmp";
+  return typeFromText(bytes);
+}
+
+function mimeEssence(value: string): string {
+  return value.split(";")[0].trim().toLowerCase();
 }
 
 /**
- * The content type of one item file: its bytes first, then its extension. Throws when the two disagree,
- * when neither names a type, or when a text extension holds bytes that are not UTF-8. Pass the type
- * yourself (`--content-types`) for such a file.
+ * The content type of one item file, from a precise signature in its bytes. The file name and its
+ * extension are never used. Throws when the bytes name no type: pass the type yourself with
+ * `--content-types`.
  */
 export function detectContentType(fileName: string, bytes: Uint8Array): string {
   const fromBytes = typeFromBytes(bytes);
-  const extension = /\.([A-Za-z0-9]+)$/.exec(fileName)?.[1]?.toLowerCase();
-  const fromName = extension ? EXTENSION_TYPES[extension] : undefined;
-  if (fromBytes && fromName && fromBytes !== fromName) {
-    throw new Error(`${fileName}: the bytes are ${fromBytes} but the extension says ${fromName}; rename the file or give its type in --content-types`);
-  }
   if (fromBytes) return fromBytes;
-  if (!fromName) throw new Error(`${fileName}: the file type is not known; give its content type in --content-types`);
-  if (fromName.startsWith("text/") && !isUtf8(bytes)) throw new Error(`${fileName}: the extension says ${fromName} but the bytes are not UTF-8; give its content type in --content-types`);
-  return fromName;
+  throw new Error(`${fileName}: the file type is not known from its bytes; give its content type in --content-types`);
 }
 
-/** `--content-types`: a JSON object from item number to content type, for files whose type is not detected. */
+/** `--content-types`: a JSON object from item number to a well-formed MIME type, for files whose bytes name no type. */
 export function parseContentTypes(value: unknown): Map<number, string> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("--content-types must be a JSON object from item number to content type");
   const out = new Map<number, string>();
@@ -175,6 +302,19 @@ export function parseContentTypes(value: unknown): Map<number, string> {
     out.set(Number(key), assertContentType(type));
   }
   return out;
+}
+
+/** Refuse `--content-types` only when it names a different type than a known byte signature. Parameters such as charset are ignored in the comparison. */
+export function contentTypeForItem(fileName: string, bytes: Uint8Array, given?: string): string {
+  const fromBytes = typeFromBytes(bytes);
+  if (given !== undefined) {
+    if (fromBytes && mimeEssence(given) !== mimeEssence(fromBytes)) {
+      throw new Error(`${fileName}: the bytes are ${fromBytes} but --content-types says ${given}`);
+    }
+    return given;
+  }
+  if (fromBytes) return fromBytes;
+  throw new Error(`${fileName}: the file type is not known from its bytes; give its content type in --content-types`);
 }
 
 // ---------------------------------------------------------------- the folder
@@ -291,7 +431,7 @@ export type CollectionV2 = {
 };
 
 export type LoadOptions = {
-  /** `--content-types`: the content type of items whose type is not detected, or to replace a detected one. */
+  /** `--content-types`: the content type of items whose bytes name no type. Refused when it contradicts a known signature. */
   contentTypes?: Map<number, string>;
   /** `--collection-json`: the collection.json to inscribe, when the folder has none. */
   collectionJson?: Uint8Array;
@@ -408,8 +548,7 @@ export function loadCollectionV2(dir: string, profile: ProfileV2, options: LoadO
   const items: ItemV2[] = folder.numbers.map((number) => {
     const file = folder.items.get(number) as FolderFile;
     if (file.bytes.length === 0) throw new Error(`item ${number} (${file.path}) is empty`);
-    const given = options.contentTypes?.get(number);
-    const contentType = given ?? detectContentType(file.path, file.bytes);
+    const contentType = contentTypeForItem(file.path, file.bytes, options.contentTypes?.get(number));
     return { number, file: file.path, body: file.bytes, contentType: assertContentType(contentType), metadata: metadataOf(folder, number, profile.namePrefix) };
   });
   const leaves = items.map(leafOfItem);

@@ -35,7 +35,7 @@ const KEY: Option = { flag: "--key", value: "<keyfile>", text: "The encrypted ke
 const UNSOLD_ADDRESS: Option = { flag: "--unsold-address", value: "<address>", text: "The witness-v2 P2MR address that receives the unsold items, in lowercase. Used only for them" };
 const DIR: Option[] = [
   { flag: "--dir", value: "<folder>", text: "A pins-collection/2 collection: a folder of item files of any type (1.gif, 2.webp, 3.png, ...), with a profile whose schema is pins-collection/2. Takes no --zip, --assignment, --sale or --marker" },
-  { flag: "--content-types", value: "<file>", text: "With --dir: a JSON object from item number to content type, for a file whose type is not detected from its bytes and extension" },
+  { flag: "--content-types", value: "<file>", text: "With --dir: a JSON object from item number to a well-formed MIME type, for a file whose bytes do not name a type. Refused when it contradicts a known byte signature" },
   { flag: "--collection-json", value: "<file>", text: "With --dir: the collection.json to inscribe when the folder has none. Without either, it is {\"name\": <profile name>}" },
   { flag: "--cover", value: "<n>", text: "With --dir: write \"cover\": n in collection.json, a display hint naming the item that shows the collection. Left out, collection.json is unchanged" },
 ];

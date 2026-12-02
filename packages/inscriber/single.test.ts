@@ -161,7 +161,8 @@ test("preflight rows pass for the files of the plan and fail for any other file"
 test("content types and the single flags are checked", () => {
   assert.equal(assertContentType("image/png"), "image/png");
   assert.equal(assertContentType("text/plain;charset=utf-8"), "text/plain;charset=utf-8");
-  for (const bad of ["", "png", "image/ png\n", "text/plain\u00e9", "x/".padEnd(300, "y")]) assert.throws(() => assertContentType(bad), /content type/, bad);
+  assert.equal(assertContentType("text/plain; charset=utf-8"), "text/plain; charset=utf-8");
+  for (const bad of ["", "png", "image/ png\n", "text/plain\u00e9", "x/".padEnd(300, "y"), "not a type", "image/png;charset"]) assert.throws(() => assertContentType(bad), /content type/, bad);
   assert.equal(assertSingleFlags("plan", { single: true, body: "b", "content-type": "text/plain" }), true);
   assert.equal(assertSingleFlags("plan", {}), false);
   assert.throws(() => assertSingleFlags("plan", { body: "b" }), /add --single/);

@@ -14,6 +14,7 @@ import {
   batchesV2,
   collectionJsonV2,
   contentChecksV2,
+  contentTypeForItem,
   detectContentType,
   genesisChecksV2,
   genesisFieldV2,
@@ -23,6 +24,7 @@ import {
   parseProfileV2,
   REVEAL_MARGIN,
   sortFilesV2,
+  typeFromBytes,
   type ProfileV2,
 } from "./collection-v2.ts";
 import { writeKeyfile, zeroSecrets } from "./keyfile.ts";
@@ -80,19 +82,100 @@ test("the genesis map has the seven keys of PINS-5 section 3.1 in order, and no 
   assert.deepEqual(genesisChecksV2({ ...decoded, item_type: "image/png" }, profile, "bb".repeat(32)).map((check) => check.pass), [false]);
 });
 
-test("content types: bytes first, then the extension; a doubt stops, and --content-types settles it", () => {
+function ftyp(major: string, compatible: string[] = [], claimedSize?: number): Uint8Array {
+  const size = 16 + 4 * compatible.length;
+  const bytes = new Uint8Array(size);
+  const write = (at: number, value: number) => {
+    bytes[at] = (value >>> 24) & 0xff;
+    bytes[at + 1] = (value >>> 16) & 0xff;
+    bytes[at + 2] = (value >>> 8) & 0xff;
+    bytes[at + 3] = value & 0xff;
+  };
+  write(0, claimedSize ?? size);
+  bytes.set([0x66, 0x74, 0x79, 0x70], 4);
+  bytes.set(Buffer.from(major.padEnd(4, " "), "ascii").subarray(0, 4), 8);
+  compatible.forEach((brand, index) => bytes.set(Buffer.from(brand.padEnd(4, " "), "ascii").subarray(0, 4), 16 + 4 * index));
+  return bytes;
+}
+
+test("content types come from an allowlisted byte signature, never from the extension", () => {
   assert.equal(detectContentType("a.gif", GIF), "image/gif");
-  assert.equal(detectContentType("a.txt", text("hello")), "text/plain;charset=utf-8");
-  assert.throws(() => detectContentType("a.gif", PNG), /bytes are image\/png but the extension says image\/gif/);
-  assert.throws(() => detectContentType("a.xyz", text("hello")), /not known/);
-  assert.throws(() => detectContentType("a.txt", Uint8Array.of(0xc3, 0x28)), /not UTF-8/);
+  assert.equal(detectContentType("a.txt", PNG), "image/png");
+  assert.equal(detectContentType("4.bin", text('{"item":4}\n')), "application/json");
+  assert.equal(detectContentType("n.svg", text('<svg xmlns="http://www.w3.org/2000/svg"></svg>')), "image/svg+xml");
+  assert.equal(detectContentType("n.html", text("<!DOCTYPE html><html></html>")), "text/html;charset=utf-8");
+  assert.equal(detectContentType("n.gltf", text('{"asset":{"version":"2.0"}}')), "model/gltf+json");
+  assert.throws(() => detectContentType("a.txt", text("hello")), /not known from its bytes; give its content type in --content-types/);
+  assert.throws(() => detectContentType("a.xyz", text("hello")), /not known from its bytes/);
+  assert.throws(() => detectContentType("a.txt", Uint8Array.of(0xc3, 0x28)), /not known from its bytes/);
   const dir = folder({ "1.gif": GIF, "2.bin": Uint8Array.of(1, 2, 3) });
   const profile = profileOf("00".repeat(32), { supply: 2 });
-  assert.throws(() => loadCollectionV2(dir, profile, {}, false), /2\.bin: the file type is not known/);
+  assert.throws(() => loadCollectionV2(dir, profile, {}, false), /2\.bin: the file type is not known from its bytes/);
   const given = loadCollectionV2(dir, profile, { contentTypes: parseContentTypes({ 2: "application/octet-stream" }) }, false);
   assert.equal(given.items[1].contentType, "application/octet-stream");
+  const textItem = loadCollectionV2(folder({ "1.gif": GIF, "2.txt": text("hello") }), profile, { contentTypes: parseContentTypes({ 2: "text/plain;charset=utf-8" }) }, false);
+  assert.equal(textItem.items[1].contentType, "text/plain;charset=utf-8");
   assert.throws(() => parseContentTypes({ two: "image/png" }), /not an item number/);
   assert.throws(() => parseContentTypes({ 2: "not a type" }), /ASCII MIME type/);
+  assert.equal(parseContentTypes({ 2: "text/plain; charset=utf-8" }).get(2), "text/plain; charset=utf-8");
+});
+
+test("ISO-BMFF brands: only an explicit allowlist is mapped, and an unknown brand is not video/mp4", () => {
+  assert.equal(typeFromBytes(ftyp("avif")), "image/avif");
+  assert.equal(typeFromBytes(ftyp("avis")), "image/avif");
+  assert.equal(typeFromBytes(ftyp("mif1", ["avif", "miaf"])), "image/avif");
+  assert.equal(typeFromBytes(ftyp("isom")), "video/mp4");
+  assert.equal(typeFromBytes(ftyp("iso2")), "video/mp4");
+  assert.equal(typeFromBytes(ftyp("mp41")), "video/mp4");
+  assert.equal(typeFromBytes(ftyp("mp42")), "video/mp4");
+  assert.equal(typeFromBytes(ftyp("avc1")), "video/mp4");
+  assert.equal(typeFromBytes(ftyp("dash")), "video/mp4");
+  assert.equal(typeFromBytes(ftyp("M4V ")), "video/mp4");
+  assert.equal(typeFromBytes(ftyp("heic")), "image/heic");
+  assert.equal(typeFromBytes(ftyp("heix")), "image/heic");
+  assert.equal(typeFromBytes(ftyp("heif")), "image/heif");
+  assert.equal(typeFromBytes(ftyp("qt  ")), "video/quicktime");
+  assert.equal(typeFromBytes(ftyp("abcd")), null);
+  assert.equal(typeFromBytes(ftyp("mif1")), null);
+  assert.equal(typeFromBytes(ftyp("miaf")), null);
+  assert.equal(detectContentType("1.heic", ftyp("heic")), "image/heic");
+  assert.throws(() => detectContentType("1.mp4", ftyp("abcd")), /not known from its bytes/);
+});
+
+test("--content-types is refused only when it contradicts a known byte signature", () => {
+  const profile = profileOf("00".repeat(32), { supply: 1 });
+  assert.throws(
+    () => loadCollectionV2(folder({ "1.png": PNG }), profile, { contentTypes: parseContentTypes({ 1: "image/gif" }) }, false),
+    /1\.png: the bytes are image\/png but --content-types says image\/gif/,
+  );
+  assert.equal(contentTypeForItem("1.png", PNG, "image/png"), "image/png");
+  assert.equal(contentTypeForItem("1.bin", Uint8Array.of(1, 2, 3), "application/octet-stream"), "application/octet-stream");
+  assert.equal(contentTypeForItem("1.json", text('{"item":4}\n'), "application/json;charset=utf-8"), "application/json;charset=utf-8");
+  assert.throws(() => contentTypeForItem("1.png", PNG, "application/octet-stream"), /bytes are image\/png but --content-types says application\/octet-stream/);
+});
+
+test("typeFromBytes stays bounded on a large ISO-BMFF header and classifies 10_000 items", () => {
+  const huge = new Uint8Array(2_000_000);
+  huge[0] = 0xff;
+  huge[1] = 0xff;
+  huge[2] = 0xff;
+  huge[3] = 0xff;
+  huge.set([0x66, 0x74, 0x79, 0x70], 4);
+  huge.set([0x69, 0x73, 0x6f, 0x6d], 8);
+  assert.equal(typeFromBytes(huge), "video/mp4");
+  const unknown = new Uint8Array(2_000_000);
+  unknown.set([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70], 0);
+  unknown.set(Buffer.from("abcd", "ascii"), 8);
+  assert.equal(typeFromBytes(unknown), null);
+  let png = 0;
+  let gif = 0;
+  for (let i = 0; i < 10_000; i++) {
+    const type = typeFromBytes(i % 2 === 0 ? PNG : GIF);
+    if (type === "image/png") png += 1;
+    else if (type === "image/gif") gif += 1;
+  }
+  assert.equal(png, 5_000);
+  assert.equal(gif, 5_000);
 });
 
 test("the folder rules: numbers without gaps, metadata for every item or none, names with the prefix", () => {

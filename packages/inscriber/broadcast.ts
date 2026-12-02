@@ -5,7 +5,7 @@
  * Repeating the command is safe: a transaction already in a block is skipped.
  */
 import { type Rpc } from "../indexer/follow.ts";
-import { assertMarkerForNetwork, isPinsMarker, parseMarker } from "./marker.ts";
+import { assertMarkerForNetwork, parseMarker } from "./marker.ts";
 import { assertBroadcastNetwork, rpcChainName, type MintNetwork } from "./network.ts";
 import type { MintPlan } from "./plan.ts";
 
@@ -116,7 +116,6 @@ export async function broadcastPlan(plan: MintPlan, rpc: Rpc, options: {
   if (!plan.signed) throw new Error("plan is not signed");
   const marker = parseMarker(plan.marker);
   assertMarkerForNetwork(marker, options.network);
-  if (options.network === "testnet4" && isPinsMarker(marker)) throw new Error("testnet4 refuses the launch marker");
   if (options.mine && options.network !== "regtest") throw new Error("mining from this tool is regtest only");
   const wait = {
     mine: Boolean(options.mine),

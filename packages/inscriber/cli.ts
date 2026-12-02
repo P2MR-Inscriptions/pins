@@ -1001,7 +1001,7 @@ async function main(): Promise<void> {
     const rpc = httpRpc(text(flag, "rpc"), rpcAuthFromFlags(flag, network));
     if (flag["confirm-timeout"] === true) throw new Error("--confirm-timeout needs a number of seconds");
     const confirmTimeoutSeconds = typeof flag["confirm-timeout"] === "string" ? Number(flag["confirm-timeout"]) : undefined;
-    const result = await broadcastPlanDir(text(flag, "plan"), rpc, { network, mine: flag.mine === true, confirmTimeoutSeconds });
+    const result = await broadcastPlanDir(text(flag, "plan"), rpc, { network, typed: typeof flag["confirm-network"] === "string" ? flag["confirm-network"] : undefined, mine: flag.mine === true, confirmTimeoutSeconds });
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return;
   }

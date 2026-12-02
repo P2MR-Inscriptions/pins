@@ -33,6 +33,7 @@ import { fastKeyfile } from "./keyfile-test-support.ts";
 import { genesisFieldFromLeaf } from "./preflight.ts";
 import { recoveryFor } from "./reveal.ts";
 import { buildPlan } from "./plan.ts";
+import { parseTransaction } from "../indexer/chain.ts";
 import { broadcastPlanDir, buildPlanDir, indexerReplayV2, manifestDifference, readBackV2, readPlanDir, requiredBitsDir, signedReplay, signPlanDir, txidOfRaw, unsignedReplay, weightChecksDir, writePlanDir } from "./plan-dir.ts";
 
 // Small files of three image types, 2 by 2 pixels, the same bytes as scripts/vectors-collection-v2.ts.
@@ -439,36 +440,29 @@ test("a plan folder with one fan-out has the bytes of the single plan file", () 
   assert.throws(() => buildPlanDir({ ...planInput(issuer, 1_000n), collection }), /funding utxo cannot cover the fan-out/);
 });
 
-test("reveals near the item limit chain their fan-outs, each within the descendant limit, and the indexer finds every item", async () => {
-  // 240 items of 391,000 bytes: one reveal each, and one fan-out for all would pass the descendant limit.
+test("more reveals than one fan-out can pay chain their fan-outs, each within the standard weight, and the indexer finds every item", async () => {
+  // 9,400 small items with batchSize 1: 9,401 reveals, more outputs than one standard fan-out holds.
   const files: Record<string, Uint8Array> = {};
-  for (let number = 1; number <= 240; number++) {
-    const body = Buffer.alloc(391_000, number);
-    PNG.copy(body, 0, 0, 16);
-    files[`${number}.png`] = body;
-  }
-  const dir = folder(files);
-  const collection = loadCollectionV2(dir, profileOf("00".repeat(32), { supply: 240 }), {}, false);
+  for (let number = 1; number <= 9_400; number++) files[`${number}.png`] = Buffer.concat([PNG, Buffer.from(String(number))]);
+  const collection = loadCollectionV2(folder(files), profileOf("00".repeat(32), { supply: 9_400, batchSize: 1 }), {}, false);
   const issuer = Buffer.alloc(32, 5);
   const plan = buildPlanDir({ ...planInput(issuer, 10_000_000_000n), collection });
-  assert.equal(plan.reveals.length, 241);
-  assert.ok(plan.fanouts.length >= 2, `${plan.fanouts.length} fan-outs`);
-  // Each fan-out after the first spends the last output of the one before, at the funding script.
-  for (let k = 1; k < plan.fanouts.length; k++) {
-    assert.equal(plan.fanouts[k].spentTxid, plan.fanouts[k - 1].txid);
-    assert.equal(plan.fanouts[k].spentVout, plan.fanouts[k - 1].revealCount);
-  }
+  assert.equal(plan.reveals.length, 9_401);
+  assert.equal(plan.fanouts.length, 2);
+  // The second fan-out spends the last output of the first, at the funding script.
+  assert.equal(plan.fanouts[1].spentTxid, plan.fanouts[0].txid);
+  assert.equal(plan.fanouts[1].spentVout, plan.fanouts[0].revealCount);
+  assert.equal(plan.fanouts[1].spentScript, plan.funding.script);
   const bound = (k: number) => plan.fanouts[k].raw.length / 2 + 3_800;
-  assert.deepEqual(weightChecksDir(plan, bound).map((check) => [check.name, check.pass]), [["reveal weight", true], ["descendant limit", true]]);
-  // A single fan-out would not pass.
-  const one = { ...plan, fanouts: [{ ...plan.fanouts[0], firstReveal: 0, revealCount: 241 }], reveals: plan.reveals.map((reveal, index) => ({ ...reveal, fanout: 0, vout: index })) };
-  assert.equal(weightChecksDir(one, () => 3_800 + 60 + 43 * 242)[1].pass, false);
-  // The funding pays every commit and fan-out fee, and the rest is the change of the last fan-out.
-  const lastRaw = Buffer.from(plan.fanouts[plan.fanouts.length - 1].raw, "hex");
-  assert.ok(requiredBitsDir(plan) < 10_000_000_000n && lastRaw.length > 0);
+  assert.ok(bound(0) <= 400_000 && bound(0) > 390_000, `${bound(0)}`);
+  assert.deepEqual(weightChecksDir(plan, bound).map((check) => [check.name, check.pass]), [["reveal weight", true], ["fan-outs", true]]);
+  // One fan-out for every reveal would pass the standard weight.
+  const one = { ...plan, fanouts: [{ ...plan.fanouts[0], firstReveal: 0, revealCount: 9_401 }], reveals: plan.reveals.map((reveal, index) => ({ ...reveal, fanout: 0, vout: index })) };
+  assert.equal(weightChecksDir(one, () => 3_800 + 60 + 43 * 9_402)[1].pass, false);
+  assert.ok(requiredBitsDir(plan) < 10_000_000_000n);
   const indexed = await indexerReplayV2(plan, collection, unsignedReplay(plan, collection));
   assert.equal(indexed.pass, true, indexed.detail);
-  assert.match(indexed.detail, /240 of 240 items authentic/);
+  assert.match(indexed.detail, /9400 of 9400 items authentic/);
 });
 
 test("sign into a plan folder resumes after a stop, keeps what is signed, and stops on a file that is not this plan's", async () => {
@@ -523,13 +517,69 @@ test("sign into a plan folder resumes after a stop, keeps what is signed, and st
   zeroSecrets(keys.secrets);
 });
 
-test("broadcast of a plan folder skips what is confirmed, never sends twice, and stops on a spent input or a wrong file", async () => {
+/** A node for broadcast tests: blocks of at most `perBlock` transactions, mined when broadcast sleeps or mines. */
+function fakeNode(chain: string, options: { perBlock?: number; spentByOther?: string[]; stopAfterSends?: number; rename?: string } = {}) {
+  const blocks: string[][] = [[]];
+  const mempool: string[] = [];
+  const spent = new Map<string, string>((options.spentByOther ?? []).map((outpoint) => [outpoint, "ee".repeat(32)]));
+  const confirmed = new Set<string>();
+  const sent: string[] = [];
+  const mine = () => {
+    const take = mempool.splice(0, options.perBlock ?? 1_000);
+    take.forEach((txid) => confirmed.add(txid));
+    blocks.push(take);
+  };
+  const rpc = {
+    async call<T>(method: string, params: unknown[] = []): Promise<T> {
+      switch (method) {
+        case "getblockchaininfo": return { chain } as T;
+        case "gettxout": return (spent.has(`${params[0]}:${params[1]}`) ? null : { value: 1 }) as T;
+        case "getrawtransaction": {
+          const txid = params[0] as string;
+          if (confirmed.has(txid)) return { blockhash: "aa" } as T;
+          if (mempool.includes(txid)) return {} as T;
+          throw new Error("No such mempool or blockchain transaction");
+        }
+        case "testmempoolaccept": return [{ allowed: true }] as T;
+        case "sendrawtransaction": {
+          if (options.stopAfterSends !== undefined && sent.length >= options.stopAfterSends) throw new Error("connection refused");
+          const raw = Buffer.from(params[0] as string, "hex");
+          const input = parseTransaction(raw).inputs[0];
+          const txid = txidOfRaw(raw);
+          if (spent.has(`${input.prevTxid}:${input.prevVout}`)) throw new Error("txn-mempool-conflict");
+          spent.set(`${input.prevTxid}:${input.prevVout}`, txid);
+          mempool.push(txid);
+          sent.push(txid);
+          return (options.rename ?? txid) as T;
+        }
+        case "prioritisetransaction": return true as T;
+        case "getnewaddress": return "addr" as T;
+        case "generatetoaddress": mine(); return [] as T;
+        case "getblockcount": return (blocks.length - 1) as T;
+        case "getblockhash": return `h${params[0]}` as T;
+        case "getblock": return { tx: blocks[Number(String(params[0]).slice(1))] } as T;
+        default: throw new Error(`unexpected ${method}`);
+      }
+    },
+  };
+  return { rpc: rpc as never, sent, blocks, mine, confirmed, setStop: (n: number | undefined) => { options.stopAfterSends = n; } };
+}
+
+/** A signed plan folder of the sample, one item per reveal: a fan-out, the genesis and four item reveals. */
+async function signedSample(network: "regtest" | "testnet4") {
   await init();
   const keys = fastKeyfile(Buffer.from(PASS), undefined, false);
   const issuer = Buffer.from(keys.secrets.issuerPublic, "hex");
-  const collection = loadCollectionV2(folder(SAMPLE), profileOf(expectedRoot()), {}, true);
+  const collection = loadCollectionV2(folder(SAMPLE), profileOf(expectedRoot(), { batchSize: 1 }), {}, true);
   const work = mkdtempSync(join(tmpdir(), "pins-v2-broadcast-"));
-  const input = { ...planInput(issuer), recoveryPublic: Buffer.from(keys.secrets.recoveryPublic, "hex") };
+  const base = planInput(issuer);
+  const input = {
+    ...base,
+    network,
+    creator: p2mrAddressFromPubkey(Buffer.alloc(32, 2), network),
+    change: p2mrAddressFromPubkey(Buffer.alloc(32, 3), network),
+    recoveryPublic: Buffer.from(keys.secrets.recoveryPublic, "hex"),
+  };
   writePlanDir(join(work, "plan"), buildPlanDir({ ...input, collection }));
   const out = join(work, "signed");
   const { plan } = await signPlanDir(join(work, "plan"), out, collection, {
@@ -537,60 +587,77 @@ test("broadcast of a plan folder skips what is confirmed, never sends twice, and
     issuerPublic: keys.secrets.issuerPublic,
     recoveryPublic: keys.secrets.recoveryPublic,
     expected: { fundingTxid: input.utxo.txid, fundingVout: input.utxo.vout, creator: input.creator, sale: null, holder: null, change: input.change },
-    jobs: 1,
+    jobs: 3,
   });
   zeroSecrets(keys.secrets);
-  // A node: what is confirmed, what is sent, and which outputs are spent.
-  const node = (confirmed: Set<string>, spent: Set<string> = new Set(), rename?: string) => {
-    const sent: string[] = [];
-    const rpc = {
-      async call<T>(method: string, params: unknown[] = []): Promise<T> {
-        if (method === "getblockchaininfo") return { chain: "regtest" } as T;
-        if (method === "getrawtransaction") {
-          if (confirmed.has(params[0] as string)) return { blockhash: "aa" } as T;
-          throw new Error("No such mempool or blockchain transaction");
-        }
-        if (method === "gettxout") return (spent.has(`${params[0]}:${params[1]}`) ? null : { value: 1 }) as T;
-        if (method === "testmempoolaccept") return [{ allowed: true }] as T;
-        if (method === "sendrawtransaction") {
-          const txid = rename ?? txidOfRaw(Buffer.from(params[0] as string, "hex"));
-          sent.push(txid);
-          confirmed.add(txid);
-          return txid as T;
-        }
-        throw new Error(`unexpected ${method}`);
-      },
-    };
-    return { rpc: rpc as never, sent };
-  };
-  const quiet = { network: "regtest" as const, confirmPollMs: 1, sleep: async () => {}, log: () => {} };
+  return { work, out, plan };
+}
+
+test("broadcast of a plan folder puts many reveals in a block, the genesis first, and resumes without sending twice", async () => {
+  const { work, out, plan } = await signedSample("regtest");
+  assert.equal(plan.reveals.length, 5);
   const all = [plan.fanouts[0].txid, ...plan.reveals.map((reveal) => reveal.txid)];
-  // A first run that stopped after the fan-out and the genesis: the rerun sends only the rest.
-  const partial = node(new Set(all.slice(0, 2)));
-  const result = await broadcastPlanDir(out, partial.rpc, quiet);
-  assert.deepEqual(partial.sent, all.slice(2));
-  assert.equal(result.skipped, 2);
-  // Run again when everything is confirmed: nothing is sent.
-  const done = node(new Set(all));
-  await broadcastPlanDir(out, done.rpc, quiet);
-  assert.deepEqual(done.sent, []);
-  // The output a reveal spends is spent by something else: stop, send nothing more.
-  const conflict = node(new Set(all.slice(0, 1)), new Set([`${plan.fanouts[0].txid}:0`]));
-  await assert.rejects(broadcastPlanDir(out, conflict.rpc, quiet), /genesis: the output it spends, .* is spent by another transaction/);
-  assert.deepEqual(conflict.sent, []);
+  const quiet = { network: "regtest" as const, confirmPollMs: 1, log: () => {} };
+  // A fresh run: the fan-out, then the genesis alone, then every item reveal in one block.
+  const fresh = fakeNode("regtest");
+  const result = await broadcastPlanDir(out, fresh.rpc, { ...quiet, sleep: async () => fresh.mine() });
+  assert.deepEqual(fresh.sent, all);
+  assert.deepEqual(fresh.blocks.slice(1), [[all[0]], [all[1]], all.slice(2)]);
+  assert.equal(result.blocks, 3);
+  // The window: with room for one reveal at a time, each item has a block of its own, still in order.
+  const narrow = fakeNode("regtest");
+  await broadcastPlanDir(out, narrow.rpc, { ...quiet, windowBytes: 1, sleep: async () => narrow.mine() });
+  assert.deepEqual(narrow.blocks.slice(1), all.map((txid) => [txid]));
+  // Stopped after three sends (the node went away), then run again on the same node: nothing is sent twice.
+  const stopped = fakeNode("regtest", { stopAfterSends: 3 });
+  await assert.rejects(broadcastPlanDir(out, stopped.rpc, { ...quiet, sleep: async () => stopped.mine() }), /connection refused/);
+  assert.equal(stopped.sent.length, 3);
+  stopped.setStop(undefined);
+  const again = await broadcastPlanDir(out, stopped.rpc, { ...quiet, sleep: async () => stopped.mine() });
+  assert.deepEqual(stopped.sent, all);
+  assert.equal(new Set(stopped.sent).size, all.length);
+  assert.ok(again.skipped >= 2);
+  // Everything confirmed: a rerun sends nothing.
+  const before = stopped.sent.length;
+  await broadcastPlanDir(out, stopped.rpc, { ...quiet, sleep: async () => stopped.mine() });
+  assert.equal(stopped.sent.length, before);
+  // With --mine the blocks are mined by broadcast itself.
+  const mined = fakeNode("regtest");
+  await broadcastPlanDir(out, mined.rpc, { ...quiet, mine: true });
+  assert.deepEqual(mined.blocks.slice(1), [[all[0]], [all[1]], all.slice(2)]);
+  // The output a reveal spends is spent by another transaction: stop there, and send nothing after it.
+  const conflict = fakeNode("regtest", { spentByOther: [`${plan.fanouts[0].txid}:2`] });
+  await assert.rejects(broadcastPlanDir(out, conflict.rpc, { ...quiet, sleep: async () => conflict.mine() }), /batch-1: the output it spends, .* is spent by another transaction/);
+  assert.deepEqual(conflict.sent, all.slice(0, 3));
   // The node answers with another txid: stop.
-  await assert.rejects(broadcastPlanDir(out, node(new Set(), new Set(), "ff".repeat(32)).rpc, quiet), /the node took it as f+, not/);
+  const renamed = fakeNode("regtest", { rename: "ff".repeat(32) });
+  await assert.rejects(broadcastPlanDir(out, renamed.rpc, { ...quiet, sleep: async () => renamed.mine() }), /the node took it as f+, not/);
+  assert.equal(renamed.sent.length, 1);
   // A file that is not the one the manifest names is never sent.
   const file = join(out, "tx", "reveal-00001.tx");
   const good = readFileSync(file);
   writeFileSync(file, Buffer.concat([good, Buffer.of(0)]));
-  const wrong = node(new Set(all.slice(0, 2)));
-  await assert.rejects(broadcastPlanDir(out, wrong.rpc, quiet), /reveal-00001.tx is not the file the signed manifest names/);
-  assert.deepEqual(wrong.sent, []);
+  const wrong = fakeNode("regtest");
+  await assert.rejects(broadcastPlanDir(out, wrong.rpc, { ...quiet, sleep: async () => wrong.mine() }), /reveal-00001.tx is not the file the signed manifest names/);
+  assert.deepEqual(wrong.sent, all.slice(0, 2));
   writeFileSync(file, good);
   // An unsigned plan folder, or a plan of another network, is refused.
-  await assert.rejects(broadcastPlanDir(join(work, "plan"), done.rpc, quiet), /is not a signed plan/);
-  await assert.rejects(broadcastPlanDir(out, done.rpc, { ...quiet, network: "mainnet" }), /the plan is for regtest, not mainnet/);
+  await assert.rejects(broadcastPlanDir(join(work, "plan"), fresh.rpc, quiet), /is not a signed plan/);
+  await assert.rejects(broadcastPlanDir(out, fresh.rpc, { ...quiet, network: "mainnet", typed: "mainnet" }), /the plan is for regtest, not mainnet/);
+});
+
+test("a pins-collection/2 plan folder broadcasts on testnet4 with the pins marker, once the network name is typed", async () => {
+  const { out, plan } = await signedSample("testnet4");
+  assert.equal(plan.marker, "70696e73");
+  const node = fakeNode("testnet4");
+  const quiet = { network: "testnet4" as const, confirmPollMs: 1, log: () => {}, sleep: async () => node.mine() };
+  await assert.rejects(broadcastPlanDir(out, node.rpc, quiet), /refusing to broadcast on testnet4 until that name is typed/);
+  await assert.rejects(broadcastPlanDir(out, node.rpc, { ...quiet, typed: "mainnet" }), /refusing to broadcast on testnet4 until that name is typed/);
+  assert.deepEqual(node.sent, []);
+  await broadcastPlanDir(out, node.rpc, { ...quiet, typed: "testnet4" });
+  assert.equal(node.sent.length, 6);
+  // Mining from the tool stays regtest only.
+  await assert.rejects(broadcastPlanDir(out, fakeNode("testnet4").rpc, { ...quiet, typed: "testnet4", mine: true }), /regtest only/);
 });
 
 test("close takes a pins-collection/2 profile, and the records of a sale refuse it", () => {

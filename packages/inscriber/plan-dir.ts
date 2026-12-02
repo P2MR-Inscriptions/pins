@@ -17,10 +17,10 @@
  * of the collection.
  *
  * Fan-outs. Each reveal spends one output of a fan-out. When one fan-out cannot hold an output for every
- * reveal (it would pass the standard weight, or a reveal and its unconfirmed fan-out would pass the
- * descendant limit), the plan has a chain of fan-outs: each pays some reveals, and its last output pays the
- * next fan-out at the funding address. The last fan-out pays the change. When one fan-out is enough, the
- * plan has one, with the same bytes as the fan-out `buildPlan` makes for the same reveals.
+ * reveal within the standard weight (about 9,200 reveals), the plan has a chain of fan-outs: each pays some
+ * reveals, and its last output pays the next fan-out at the funding address. The last fan-out pays the
+ * change. When one fan-out is enough, the plan has one, with the same bytes as the fan-out `buildPlan` makes
+ * for the same reveals.
  */
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
@@ -38,15 +38,15 @@ import { leafHashV2 } from "../protocol/merkle.mjs";
 import { commitTree, rawWitnessTransaction, recoveryFor, revealWitness, POSTAGE } from "./reveal.ts";
 import { groupLeaf, type PlanOutput, type Utxo } from "./plan.ts";
 import { asTransaction, type SignExpectations } from "./sign.ts";
-import { assertMarkerForNetwork, isPinsMarker, markerHex, PINS_MARKER } from "./marker.ts";
+import { assertMarkerForNetwork, markerHex, PINS_MARKER } from "./marker.ts";
 import { assertHolder, assertPostage, assertRevealWeight, assertSeparateChange } from "./verify.ts";
 import { itemAddress } from "./destination.ts";
 import { revealWeight, STANDARD_WEIGHT } from "./weight.ts";
 import { parseEnvelopes } from "./script.ts";
 import { COLLECTION_SCHEMA_V2, groupV2, typeSummary, type CollectionV2 } from "./collection-v2.ts";
-import { confirmPollMs, confirmTimeoutMs, lookup, waitConfirmed } from "./broadcast.ts";
-import { rpcChainName, type MintNetwork } from "./network.ts";
-import { DESCENDANT_LIMIT_BYTES, nonWitnessSerialization, type Check } from "./preflight.ts";
+import { confirmPollMs, confirmTimeoutMs, lookup, REVEAL_PRIORITY_STEP } from "./broadcast.ts";
+import { assertBroadcastNetwork, rpcChainName, type MintNetwork } from "./network.ts";
+import { nonWitnessSerialization, type Check } from "./preflight.ts";
 
 export const PLAN_DIR_FORMAT = "pins-plan-dir/1";
 export const MANIFEST = "plan.json";
@@ -200,8 +200,9 @@ export function buildPlanDir(input: PlanDirInput): PlanDir {
     });
   }
 
-  // The fan-outs: as many reveals in each as keep it within the standard weight, and keep it and each of its
-  // reveals within the descendant limit, so a reveal can be relayed while its fan-out is unconfirmed.
+  // The fan-outs: as many reveals in each as keep it, signed, within the standard weight. Broadcast sends a
+  // reveal only once its fan-out is confirmed, and a fan-out once the one before it is, so no fan-out is ever an
+  // unconfirmed ancestor of anything and the mempool ancestor and descendant limits (404 kB) never apply to one.
   const draftInput = { prevout: { txid: internalTxid(input.utxo.txid), vout: input.utxo.vout }, sequence: 0xfffffffe };
   const empty = rawWitnessTransaction({ version: 2, locktime: 0, inputs: [draftInput], outputs: [] }, [[]]).length - 1;
   const outputSize = (script: Uint8Array) => 8 + varintLength(script.length) + script.length;
@@ -209,20 +210,16 @@ export function buildPlanDir(input: PlanDirInput): PlanDir {
   const chunks: { first: number; count: number }[] = [];
   let first = 0;
   let sum = 0;
-  let heaviest = 0;
   for (let index = 0; index < passes.length; index++) {
     const grown = sum + outputSize(passes[index].commitScript);
-    const heavier = Math.max(heaviest, passes[index].weight);
     const signedSize = empty + varintLength(index - first + 2) + grown + tailSize + FANOUT_WITNESS_BOUND;
-    if (index > first && (signedSize > STANDARD_WEIGHT || signedSize + heavier > DESCENDANT_LIMIT_BYTES)) {
+    if (index > first && signedSize > STANDARD_WEIGHT) {
       chunks.push({ first, count: index - first });
       first = index;
       sum = outputSize(passes[index].commitScript);
-      heaviest = passes[index].weight;
       continue;
     }
     sum = grown;
-    heaviest = heavier;
   }
   chunks.push({ first, count: passes.length - first });
 
@@ -603,7 +600,11 @@ export function* broadcastOrder(plan: Pick<PlanDir, "fanouts">): Generator<{ kin
   }
 }
 
-/** The fan-outs and the reveals within the standard weight and the descendant limit, and the fan-outs chained in order. */
+/**
+ * The fan-outs and the reveals within the standard weight, and the fan-outs chained in order, each reveal on
+ * its own output. The descendant limit does not apply: broadcast sends a reveal only once its fan-out is
+ * confirmed, and a fan-out only once the fan-out it spends is.
+ */
 export function weightChecksDir(plan: PlanDir, signedSize: (k: number) => number): Check[] {
   const heavy = plan.reveals.filter((reveal) => reveal.weight > STANDARD_WEIGHT);
   const problems: string[] = [];
@@ -612,17 +613,17 @@ export function weightChecksDir(plan: PlanDir, signedSize: (k: number) => number
     const size = signedSize(k);
     if (size > STANDARD_WEIGHT) problems.push(`fan-out ${k} ${size}`);
     if (fanout.firstReveal !== next) problems.push(`fan-out ${k} pays from reveal ${fanout.firstReveal}, not ${next}`);
+    if (k > 0 && (fanout.spentTxid !== plan.fanouts[k - 1].txid || fanout.spentVout !== plan.fanouts[k - 1].revealCount)) problems.push(`fan-out ${k} does not spend the last output of fan-out ${k - 1}`);
     next = fanout.firstReveal + fanout.revealCount;
     for (let index = fanout.firstReveal; index < next; index++) {
       const reveal = plan.reveals[index];
       if (!reveal || reveal.fanout !== k || reveal.vout !== index - fanout.firstReveal) problems.push(`reveal ${index} is not output ${index - fanout.firstReveal} of fan-out ${k}`);
-      else if (size + reveal.weight > DESCENDANT_LIMIT_BYTES) problems.push(`${reveal.name} ${size + reveal.weight}`);
     }
   });
   if (next !== plan.reveals.length) problems.push(`the fan-outs pay ${next} reveals, not ${plan.reveals.length}`);
   return [
     { name: "reveal weight", pass: heavy.length === 0, detail: heavy.length === 0 ? `${plan.reveals.length} reveals at or under ${STANDARD_WEIGHT} bytes` : heavy.slice(0, 5).map((reveal) => `${reveal.name} ${reveal.weight}`).join(", ") },
-    { name: "descendant limit", pass: problems.length === 0, detail: problems.length === 0 ? `${plan.fanouts.length} fan-outs; each, and each with any of its reveals, at or under ${DESCENDANT_LIMIT_BYTES}` : problems.slice(0, 5).join(", ") },
+    { name: "fan-outs", pass: problems.length === 0, detail: problems.length === 0 ? `${plan.fanouts.length} fan-out${plan.fanouts.length === 1 ? "" : "s"}, each at or under ${STANDARD_WEIGHT} bytes, chained in order, one output per reveal` : problems.slice(0, 5).join(", ") },
   ];
 }
 
@@ -753,67 +754,159 @@ export function* signedReplay(dir: string, plan: PlanDir, problems: string[]): G
 
 // ---------------------------------------------------------------- broadcast
 
+/**
+ * How many bytes of this plan's reveals broadcast keeps in the mempool at once: 25 blocks of 2,000,000 bytes,
+ * a sixth of the default 300 MB mempool. A reveal spends a confirmed output and has no unconfirmed ancestor,
+ * so the ancestor and descendant limits of the node (25 transactions, 404 kB) do not bound this.
+ */
+export const BROADCAST_WINDOW_BYTES = 50_000_000;
+
 export type BroadcastDirOptions = {
   network: MintNetwork;
+  /** The network name the operator typed, for mainnet and testnet4. */
+  typed?: string;
   mine?: boolean;
+  /** Seconds without a new confirmation of this plan before broadcast stops. Same defaults as a plan file. */
   confirmTimeoutSeconds?: number;
   confirmPollMs?: number;
+  windowBytes?: number;
   sleep?: (ms: number) => Promise<void>;
   log?: (line: string) => void;
 };
 
 /**
- * Submit a signed plan folder, one transaction at a time, in broadcast order. Each fan-out is confirmed
- * before the reveals it pays, and each reveal is confirmed before the next is sent, so the reveals are in
- * chain order (PINS-5 §6.1). With `mine` (regtest only), a block is mined for each.
+ * Submit a signed plan folder with as many transactions per block as the chain allows:
+ *
+ *   1. fan-out 0, confirmed;
+ *   2. the genesis reveal, confirmed, since every item must come after the genesis in chain order (PINS-5 §4);
+ *   3. the item reveals, in increasing number order, as many at once as fit in BROADCAST_WINDOW_BYTES, each as
+ *      soon as its fan-out is confirmed; a fan-out is sent as soon as the one before it is confirmed.
+ *
+ * A block holds at most 2,000,000 bytes, so it carries about five reveals of 390 kB. Items in one block are in
+ * the order the miner puts them; PINS-5 §9 does not depend on it. With `mine` (regtest only) a block is mined
+ * at each step, and the reveals are given decreasing priority so the blocks hold them in number order.
  *
  * It is safe to run again after it stopped: a transaction already confirmed is skipped, one in the mempool
- * is waited for, and nothing is ever sent twice. Before a transaction is sent, its file must be the one
- * the manifest names and have the planned txid, the output it spends must still be unspent, and the node
- * must accept it under that txid. Anything else stops the run and says which transaction.
+ * is waited for, and nothing is sent twice. Before a transaction is sent its file must be the one the manifest
+ * names, with the planned txid, the output it spends must be unspent, and the node must accept it under that
+ * txid. If that output is spent and the transaction is not on the node, another transaction spent it: the run
+ * stops there. Confirmations are read from the new blocks, not per transaction.
  */
-export async function broadcastPlanDir(dir: string, rpc: Rpc, options: BroadcastDirOptions): Promise<{ fanouts: string[]; reveals: string[]; skipped: number }> {
+export async function broadcastPlanDir(dir: string, rpc: Rpc, options: BroadcastDirOptions): Promise<{ fanouts: string[]; reveals: string[]; skipped: number; blocks: number }> {
+  assertBroadcastNetwork(options.network, options.typed);
   const plan = readPlanDir(dir);
   if (plan.signed !== true) throw new Error(`${dir} is not a signed plan: sign it first`);
   if (plan.network !== options.network) throw new Error(`the plan is for ${plan.network}, not ${options.network}`);
-  const marker = bytes(plan.marker);
-  assertMarkerForNetwork(marker, options.network);
-  if (options.network === "testnet4" && isPinsMarker(marker)) throw new Error("testnet4 refuses the launch marker");
+  assertMarkerForNetwork(bytes(plan.marker), options.network);
   if (options.mine && options.network !== "regtest") throw new Error("mining from this tool is regtest only");
   const log = options.log ?? ((line: string) => process.stdout.write(`${line}\n`));
-  const wait = {
-    mine: Boolean(options.mine),
-    timeoutMs: confirmTimeoutMs(options.network, Boolean(options.mine), options.confirmTimeoutSeconds),
-    pollMs: options.confirmPollMs ?? confirmPollMs(options.network),
-    sleep: options.sleep,
-    log,
-  };
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const timeoutMs = confirmTimeoutMs(options.network, Boolean(options.mine), options.confirmTimeoutSeconds);
+  const pollMs = options.confirmPollMs ?? confirmPollMs(options.network);
+  const windowBytes = options.windowBytes ?? BROADCAST_WINDOW_BYTES;
   const info = await rpc.call<{ chain: string }>("getblockchaininfo");
   const expected = rpcChainName(options.network);
   if (info.chain !== expected) throw new Error(`node chain is ${info.chain}, not ${expected}`);
+
+  const ours = new Map<string, { kind: "fanout" | "reveal"; index: number }>();
+  plan.fanouts.forEach((fanout, index) => ours.set(fanout.txid, { kind: "fanout", index }));
+  plan.reveals.forEach((reveal, index) => ours.set(reveal.txid, { kind: "reveal", index }));
+  const confirmed = new Set<string>();
+  /** In the mempool, sent by this run or found there: txid to size. */
+  const pending = new Map<string, number>();
+  let pendingBytes = 0;
   let skipped = 0;
-  for (const { kind, index } of broadcastOrder(plan)) {
+  const nameOf = (kind: "fanout" | "reveal", index: number) => (kind === "fanout" ? `fan-out ${index}` : plan.reveals[index].name);
+
+  /** Make sure one transaction is confirmed or in the mempool: find where it is, or send it. */
+  const ensure = async (kind: "fanout" | "reveal", index: number): Promise<void> => {
     const entry = kind === "fanout" ? plan.fanouts[index] : plan.reveals[index];
-    const name = kind === "fanout" ? `fan-out ${index}` : plan.reveals[index].name;
-    const state = await lookup(rpc, entry.txid);
-    if (state === "confirmed") {
-      skipped += 1;
-      continue;
+    if (confirmed.has(entry.txid) || pending.has(entry.txid)) return;
+    const name = nameOf(kind, index);
+    const spent = kind === "fanout" ? { txid: plan.fanouts[index].spentTxid, vout: plan.fanouts[index].spentVout } : { txid: plan.fanouts[plan.reveals[index].fanout].txid, vout: plan.reveals[index].vout };
+    const unspent = await rpc.call<unknown>("gettxout", [spent.txid, spent.vout, true]);
+    if (unspent === null) {
+      // The output is spent, in a block or in the mempool: by this transaction, or by another one.
+      const state = await lookup(rpc, entry.txid);
+      if (state === "confirmed") {
+        confirmed.add(entry.txid);
+        skipped += 1;
+        return;
+      }
+      if (state === "mempool") {
+        const size = kind === "fanout" ? entry.raw.length / 2 + FANOUT_WITNESS_BOUND : plan.reveals[index].weight;
+        pending.set(entry.txid, size);
+        pendingBytes += size;
+        return;
+      }
+      throw new Error(`${name}: the output it spends, ${spent.txid}:${spent.vout}, is spent by another transaction or does not exist. Stopped; nothing else was sent`);
     }
-    if (state === "absent") {
-      const raw = readSigned(dir, kind, index, entry.signedSha256);
-      if (txidOfRaw(raw) !== entry.txid) throw new Error(`${name}: its file does not have the planned txid ${entry.txid}`);
-      const input = parseTransaction(raw).inputs[0];
-      const unspent = await rpc.call<unknown>("gettxout", [input.prevTxid, input.prevVout, true]);
-      if (unspent === null) throw new Error(`${name}: the output it spends, ${input.prevTxid}:${input.prevVout}, is spent by another transaction or does not exist. Stopped; nothing else was sent`);
-      const rawHex = hex(raw);
-      const accepted = await rpc.call<{ allowed: boolean; "reject-reason"?: string }[]>("testmempoolaccept", [[rawHex]]);
-      if (!accepted[0]?.allowed) throw new Error(`${name} ${entry.txid} rejected: ${accepted[0]?.["reject-reason"] ?? "unknown"}`);
-      const sent = await rpc.call<string>("sendrawtransaction", [rawHex]);
-      if (sent !== entry.txid) throw new Error(`${name}: the node took it as ${sent}, not ${entry.txid}`);
-      log(`sent ${name} ${entry.txid}`);
+    const raw = readSigned(dir, kind, index, entry.signedSha256);
+    if (txidOfRaw(raw) !== entry.txid) throw new Error(`${name}: its file does not have the planned txid ${entry.txid}`);
+    const input = parseTransaction(raw).inputs[0];
+    if (input.prevTxid !== spent.txid || input.prevVout !== spent.vout) throw new Error(`${name}: its file does not spend ${spent.txid}:${spent.vout}`);
+    const rawHex = hex(raw);
+    const accepted = await rpc.call<{ allowed: boolean; "reject-reason"?: string }[]>("testmempoolaccept", [[rawHex]]);
+    if (!accepted[0]?.allowed) throw new Error(`${name} ${entry.txid} rejected: ${accepted[0]?.["reject-reason"] ?? "unknown"}. Stopped; run broadcast again when the node accepts it`);
+    const sent = await rpc.call<string>("sendrawtransaction", [rawHex]);
+    if (sent !== entry.txid) throw new Error(`${name}: the node took it as ${sent}, not ${entry.txid}`);
+    if (options.mine && kind === "reveal") await rpc.call("prioritisetransaction", [entry.txid, 0, (plan.reveals.length - index) * REVEAL_PRIORITY_STEP]);
+    pending.set(entry.txid, raw.length);
+    pendingBytes += raw.length;
+    log(`sent ${name} ${entry.txid}`);
+  };
+
+  let height = await rpc.call<number>("getblockcount");
+  let blocks = 0;
+  let nextItem = 1;
+  let idle = 0;
+  const genesis = plan.reveals[0].txid;
+  for (;;) {
+    // What can be sent now: each fan-out once the one before it is confirmed, the genesis once fan-out 0 is,
+    // and the items in order once the genesis and their own fan-out are, up to the window.
+    for (let k = 0; k < plan.fanouts.length; k++) {
+      if (k === 0 || confirmed.has(plan.fanouts[k - 1].txid)) await ensure("fanout", k);
     }
-    await waitConfirmed(rpc, entry.txid, wait);
+    if (confirmed.has(plan.fanouts[0].txid)) await ensure("reveal", 0);
+    if (confirmed.has(genesis)) {
+      while (nextItem < plan.reveals.length && confirmed.has(plan.fanouts[plan.reveals[nextItem].fanout].txid)) {
+        const reveal = plan.reveals[nextItem];
+        if (pendingBytes > 0 && pendingBytes + reveal.weight > windowBytes && !confirmed.has(reveal.txid)) break;
+        await ensure("reveal", nextItem);
+        nextItem += 1;
+      }
+    }
+    if (confirmed.size === ours.size) break;
+    if (pending.size === 0) throw new Error("nothing of this plan is waiting in the mempool, but it is not all confirmed");
+    // Wait for the next block: mine it on regtest with --mine, or poll the node.
+    if (options.mine) {
+      const address = String(await rpc.call("getnewaddress", ["inscribe"]));
+      await rpc.call("generatetoaddress", [1, address]);
+    } else {
+      await sleep(pollMs);
+    }
+    const tip = await rpc.call<number>("getblockcount");
+    let progress = false;
+    for (let at = height + 1; at <= tip; at++) {
+      const hash = await rpc.call<string>("getblockhash", [at]);
+      const block = await rpc.call<{ tx: string[] }>("getblock", [hash, 1]);
+      for (const txid of block.tx) {
+        if (!ours.has(txid) || confirmed.has(txid)) continue;
+        confirmed.add(txid);
+        pendingBytes -= pending.get(txid) ?? 0;
+        pending.delete(txid);
+        progress = true;
+      }
+      blocks += 1;
+    }
+    height = tip;
+    if (progress) {
+      idle = 0;
+      log(`block ${tip}: ${confirmed.size} of ${ours.size} confirmed, ${pending.size} in the mempool`);
+    } else {
+      idle += options.mine ? Math.max(pollMs, 1_000) : pollMs;
+      if (idle >= timeoutMs) throw new Error(`no transaction of this plan was confirmed for ${Math.round(timeoutMs / 1000)}s; ${pending.size} are in the mempool. Run broadcast again to resume`);
+    }
   }
-  return { fanouts: plan.fanouts.map((fanout) => fanout.txid), reveals: plan.reveals.map((reveal) => reveal.txid), skipped };
+  return { fanouts: plan.fanouts.map((fanout) => fanout.txid), reveals: plan.reveals.map((reveal) => reveal.txid), skipped, blocks };
 }

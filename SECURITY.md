@@ -19,7 +19,7 @@ Security fixes go to the latest release and to `main`.
 | `main` | Yes |
 | `1.0.x` (tags `v1.0.0` and `v1.0.1`): reference tools and explorer | Yes |
 
-The specifications PINS-1 to PINS-6 have their own version (1.0.0, in the table at the top of each document). A report about them is handled like any other report.
+The specifications PINS-1 to PINS-6 have their own version (1.0.0 or 1.1.0, in the table at the top of each document). A report about them is handled like any other report.
 
 ## What this tree will not do
 

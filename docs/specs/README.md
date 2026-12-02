@@ -34,7 +34,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 
 [vectors/](vectors/README.md) holds JSON test vectors that another implementation can check itself against: the Merkle leaf, root and proof, the leaf list, the field 5 reader, canonical metadata, the canonical PNG, the genesis, reveal leaf envelopes, ownership, numbering and reorganisation over synthetic chains, the state hash, authenticity, the trade templates, and the reserve and sale order. They were produced by the reference code, and a test of the repository recomputes them. [vectors/regtest/runs.json](vectors/regtest/runs.json) records runs on a private regtest node. The vectors are examples of the rules above, not rules.
 
-Not defined by PINS 1.0.0: recursion endpoints, delegation details, parent/child (tag 3 stays reserved), and a trustless launch with `OP_CHECKTEMPLATEVERIFY`. No field or rule above depends on them.
+Not defined by PINS 1.1.0: recursion endpoints, delegation details, parent/child (tag 3 stays reserved), and a trustless launch with `OP_CHECKTEMPLATEVERIFY`. No field or rule above depends on them.
 
 ## Two dimensions
 

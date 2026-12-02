@@ -141,3 +141,11 @@ test("broadcast skips a transaction that is already in a block", async () => {
   assert.equal(events.some((event) => event.startsWith("sendrawtransaction:")), false);
   assert.equal(events.some((event) => event.startsWith("testmempoolaccept:")), false);
 });
+
+test("testnet4 takes the launch marker pins, as the indexer and PINS-2 (activation at height 0) do, once the name is typed", async () => {
+  const { rpc, events } = node("testnet4", "confirm-on-send");
+  await assert.rejects(broadcastPlan(plan("testnet4", "70696e73"), rpc, { network: "testnet4", log: () => undefined }), /until that name is typed/);
+  assert.equal(events.filter((event) => event.startsWith("sendrawtransaction")).length, 0);
+  await broadcastPlan(plan("testnet4", "70696e73"), rpc, { network: "testnet4", typed: "testnet4", log: () => undefined });
+  assert.ok(events.includes("sendrawtransaction:genesis"));
+});

@@ -40,7 +40,8 @@ function internal(display: string): Uint8Array {
   return Uint8Array.from(Buffer.from(display, "hex").reverse());
 }
 
-function asTransaction(raw: Uint8Array): P2mrTransaction {
+/** The transaction of a raw serialization, without its witness, as the sighash reads it. */
+export function asTransaction(raw: Uint8Array): P2mrTransaction {
   const parsed = parseTransaction(raw);
   return {
     version: 2,

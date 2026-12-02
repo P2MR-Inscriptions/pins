@@ -227,6 +227,82 @@ sleep 4; curl -s "$INDEXER/inscriptions?owner=$CREATOR&limit=3" | head -c 600; e
 
 Optionally pass `--holder <address>` to `plan` and `sign` to send the items to another address than the creator. The genesis and the leaf list stay with the creator.
 
+### 6.1 A collection of any file type (`pins-collection/2`)
+
+A `pins-collection/2` collection (PINS-5 §3.1) has no `item_type`: each item keeps its own content type and its exact bytes, and the Merkle leaf commits the content type. The inscriber reads it from a folder of files instead of a zip, with `--dir`. The files are named by item number, with any extension: `1.gif`, `2.webp`, `3.png`. A `<n>.json` next to an item, or in a `json/` folder, is its metadata; without metadata files each item is named by the profile's `namePrefix` and its number. A `collection.json` in the folder is inscribed as the genesis body; without one it is `{"name": <profile name>}`. The reference inscriber writes such a collection with no sale.
+
+Make a folder of three small pictures, a GIF, a WebP and a PNG, and a profile. The profile's `root` is a placeholder until `root` prints the real one:
+
+```bash
+mkdir -p "$W/mixed/items" && cd "$W/mixed"
+node -e 'const fs = require("fs"); fs.writeFileSync("items/1.gif", Buffer.from("47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b", "hex")); fs.writeFileSync("items/2.webp", Buffer.from("5249464622000000574542505650384c150000002f014000000f7014c633711765fec3c10844f43f0400", "hex"))'
+cp "$W/sample/collection/images/1.png" items/3.png
+cat > profile.json <<'JSON'
+{"schema": "pins-collection/2", "name": "Example Mixed", "namePrefix": "Mixed #", "supply": 3, "first": 1, "root": "0000000000000000000000000000000000000000000000000000000000000000", "sale": false}
+JSON
+inscribe root --dir items --collection profile.json
+```
+
+`root` prints the root, the number of items and the content type of each: the type comes only from a precise signature in the bytes of the file, never from its extension. When the bytes do not name a type, every command stops until you give that item a well-formed MIME type in a JSON file passed with `--content-types` (for example `{"4": "text/plain;charset=utf-8"}` or `{"4": "application/octet-stream"}`). If that type disagrees with a known byte signature, the command stops. Put the root in the profile and check it:
+
+```bash
+ROOT=$(inscribe root --dir items --collection profile.json | awk '/^merkle root/ {print $3}')
+node -e 'const fs = require("fs"); const p = JSON.parse(fs.readFileSync("profile.json", "utf8")); p.root = process.argv[1]; fs.writeFileSync("profile.json", JSON.stringify(p, null, 2) + "\n")' "$ROOT"
+inscribe root --dir items --collection profile.json
+```
+
+The launch is that of section 6 without `assign`: there is no assignment. `--cover 3` writes `"cover": 3` into `collection.json`, a display hint that names the item which shows the collection. It is not PINS data, and without `--cover` the file is inscribed unchanged. `plan`, `sign` and `preflight` take the same `--dir`, `--collection` and `--cover`, and each rebuilds the collection from the folder. A `pins-collection/2` plan is a folder: `plan` writes `plan/plan.json`, and `sign` writes `plan.signed/`, one file per signed transaction and its `plan.json` last ([Plan folders](../inscriber/README.md)). This section gives the node login in `QBIT_RPC_USER` and `QBIT_RPC_PASSWORD` instead of `--rpc-user` and `--rpc-password`, so the password is not on the command line; every command of the guide reads them, a flag wins over them, and the section unsets them at the end. A node that logs in with its cookie file sets `QBIT_RPC_DATADIR="$W/node"` instead, and unsets it at the end:
+
+```bash
+export QBIT_RPC_USER="$RPC_USER" QBIT_RPC_PASSWORD="$RPC_PASSWORD"
+inscribe keygen --no-sale --out issuer.key
+FUNDING=$(inscribe address --pub issuer.key.pub.json --network regtest | awk '/ funding address / {print $NF; exit}')
+qw funds sendtoaddress "$FUNDING" 1
+q generatetoaddress 6 "$(qw funds getnewaddress)" > /dev/null
+inscribe utxo --pub issuer.key.pub.json --network regtest --rpc "$NODE_URL" --out utxo.json
+CREATOR=$(qw holder getnewaddress); CHANGE=$(qw funds getnewaddress)
+inscribe plan --dir items --collection profile.json --cover 3 --pub issuer.key.pub.json --utxo utxo.json --creator "$CREATOR" --change "$CHANGE" --fee-rate 1 --network regtest --out plan
+inscribe sign --dir items --collection profile.json --cover 3 --key issuer.key --plan plan --utxo utxo.json --creator "$CREATOR" --change "$CHANGE" --out plan.signed
+inscribe preflight --dir items --collection profile.json --cover 3 --network regtest --plan plan --signed plan.signed --utxo utxo.json --pub issuer.key.pub.json --rpc "$NODE_URL"
+inscribe broadcast --plan plan.signed --network regtest --mine --rpc "${NODE_URL}wallet/funds" | tee broadcast.txt
+tail -n 1 broadcast.txt > broadcast.json
+MIXED_GENESIS="$(node -p 'JSON.parse(require("fs").readFileSync("broadcast.json","utf8")).reveals[0]')i0"
+echo "$MIXED_GENESIS"
+```
+
+`plan` runs the plan through the reference indexer before it writes it, and prints `reference indexer: 3 of 3 items authentic`. `preflight` does the same with the signed plan, after it has rebuilt every reveal from the folder and read each item back as PINS-5 §9.1 reads it. Every row must say `PASS`.
+
+When the last batch is confirmed, close the collection (PINS-5 §7). `close` takes the same profile. It needs a funding output of its own, so pay the funding address again:
+
+```bash
+qw funds sendtoaddress "$FUNDING" 0.1
+q generatetoaddress 6 "$(qw funds getnewaddress)" > /dev/null
+inscribe utxo --pub issuer.key.pub.json --network regtest --rpc "$NODE_URL" --out utxo-close.json
+inscribe close --collection profile.json --key issuer.key --pub issuer.key.pub.json --utxo utxo-close.json --creator "$CREATOR" --change "$CHANGE" --fee-rate 1 --network regtest --out close.signed.json
+inscribe preflight --record close --collection profile.json --signed close.signed.json --utxo utxo-close.json --pub issuer.key.pub.json --network regtest --rpc "$NODE_URL"
+inscribe broadcast --plan close.signed.json --network regtest --mine --rpc "${NODE_URL}wallet/funds"
+unset QBIT_RPC_USER QBIT_RPC_PASSWORD
+```
+
+The indexer of section 4 reads `pins-collection/1`. To see this collection, start a second one in a third terminal, on its own database and port, with the schema and the genesis (set `PINS`, `W`, `NODE_URL`, `RPC_USER`, `RPC_PASSWORD` and `MIXED_GENESIS` there too):
+
+```bash
+# third terminal
+cd "$PINS"
+QBIT_RPC_USER="$RPC_USER" QBIT_RPC_PASSWORD="$RPC_PASSWORD" npm run indexer:serve -- --network regtest --db "$W/index-mixed.sqlite" --rpc "$NODE_URL" --port 8788 --poll 2 --schema pins-collection/2 --genesis "$MIXED_GENESIS"
+```
+
+Back in the first terminal, ask it for the collection:
+
+```bash
+until curl -sf http://127.0.0.1:8788/status > /dev/null; do sleep 2; done
+sleep 4; curl -s http://127.0.0.1:8788/collection | node -e 'const v = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(v.schema, v.status, "authentic:", v.authentic, "of", v.supply, "closed:", Boolean(v.closingId))'
+curl -s "http://127.0.0.1:8788/pieces?offset=0&limit=10" | node -e 'for (const p of JSON.parse(require("fs").readFileSync(0, "utf8")).pieces) console.log(p.number, p.authentic, p.contentType)'
+curl -s "http://127.0.0.1:8788/content/$MIXED_GENESIS"
+```
+
+It prints `pins-collection/2 present authentic: 3 of 3 closed: true`, then the three items, each `true` with its own content type: `image/gif`, `image/webp`, `image/png`. The genesis body is the collection.json with `"cover":3`.
+
 ## 7. A collection with a sale commitment
 
 The same collection, with a reserve that stays with the creator and a sale set that goes to a sale holding address. The sale secret is made by `keygen` (leave out `--no-sale`), kept inside the encrypted keyfile, and never written anywhere else. `assign` records only its SHA-256, the **sale commitment**, which the genesis carries. What the secret is for, and what to do with it, is in [Sell and trade](SALE-AND-TRADE.md).

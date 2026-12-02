@@ -121,7 +121,7 @@ Offline again: `sign` with the same profile and zip. `sign` refuses an RPC URL.
 
 Online: `preflight`, then `broadcast`. Testnet4 and mainnet need `--confirm-network` equal to `--network`.
 
-`price` is an offline command that needs the id of the genesis. It builds the sale-open P2MR Inscription and does not broadcast. Sign its plan with `sign`, using the same profile and the assignment from `assign`. No zip is needed for it. Omit `--schema` on mainnet. The launch text stays `pins-price/1`.
+`price` is an offline command that needs the id of the genesis. It builds the sale-open P2MR Inscription and does not broadcast. Sign its plan with `sign`, using the same profile and the assignment from `assign`. No zip is needed for it. On mainnet, omit `--schema` or give `pins-collection/1` or `pins-collection/2`. The price text is `pins-price/1` for both.
 
 A price is optional, and it belongs to a sale. A collection with no sale has none: `price` refuses a profile with `"sale": false`, and the indexer reads no price P2MR Inscription for a genesis without `sale_commitment` (PINS-6 §5.1). The tool holds no price value. `price_bits`, `price_sources`, and `price_time` come from the file given with `--price`, and the tool and the indexer check only that they are well formed.
 

@@ -15,7 +15,7 @@ import { httpRpc } from "../indexer/follow.ts";
 import { rpcAuthFromFlags } from "../indexer/rpc.ts";
 import { fundingAddress } from "./address.ts";
 import { assertMarkerForNetwork, formatMarkerLine, parseMarker } from "./marker.ts";
-import { LAUNCH_COLLECTION_SCHEMA, LAUNCH_PRICE_SCHEMA, priceBody, priceSchemaFor } from "./price.ts";
+import { isMainnetCollectionSchema, LAUNCH_COLLECTION_SCHEMA, LAUNCH_PRICE_SCHEMA, priceBody, priceSchemaFor } from "./price.ts";
 import { broadcastPlan } from "./broadcast.ts";
 import { findFunding, FUNDING_CONFIRMATIONS, type FundingFile } from "./funding.ts";
 import {
@@ -850,9 +850,9 @@ async function main(): Promise<void> {
     const network = parseNetwork(typeof flag.network === "string" ? flag.network : undefined);
     if (flag.schema === true) throw new Error("missing --schema");
     // Same mask the indexer takes. Omitted means the launch collection schema,
-    // which derives the launch price text. Mainnet refuses any other schema.
+    // which derives the launch price text. Mainnet takes pins-collection/1 and pins-collection/2 only.
     const collectionSchema = typeof flag.schema === "string" ? flag.schema : LAUNCH_COLLECTION_SCHEMA;
-    if (network === "mainnet" && collectionSchema !== LAUNCH_COLLECTION_SCHEMA) {
+    if (network === "mainnet" && !isMainnetCollectionSchema(collectionSchema)) {
       throw new Error("mainnet refuses a rehearsal schema");
     }
     const schema = priceSchemaFor(collectionSchema);

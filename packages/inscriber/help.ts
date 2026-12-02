@@ -105,16 +105,17 @@ export const COMMANDS: CommandHelp[] = [
     notes: [
       "A collection needs --assignment, --collection and --zip. With --single it needs --body and --content-type instead, and no --assignment, --sale or --holder.",
       "With --dir it needs --collection (a pins-collection/2 profile) and no --assignment or --sale. Every item goes to --creator, or to --holder. The plan is run through the reference indexer offline and is written only when every item is authentic.",
+      "With --dir, --out is a new or empty folder: the plan is plan.json in it, a manifest that holds every transaction without its witness and no item bytes. A plan that one fan-out cannot pay has a chain of fan-outs. There is no limit on the number or the total size of the items.",
     ],
   },
   {
     name: "sign",
     summary: "Check a plan against the files and sign it with the keyfile. Offline.",
     network: "offline",
-    options: [KEY, { flag: "--plan", value: "<file>", text: "The unsigned plan" }, COLLECTION, ZIP, ASSIGNMENT, UTXO, CREATOR, SALE, CHANGE, HOLDER, NETWORK, MARKER, SHOW_MARKER, DRY_RUN, OUT("The signed plan to write"), ...SINGLE, ...DIR],
+    options: [KEY, { flag: "--plan", value: "<file>", text: "The unsigned plan" }, COLLECTION, ZIP, ASSIGNMENT, UTXO, CREATOR, SALE, CHANGE, HOLDER, NETWORK, MARKER, SHOW_MARKER, DRY_RUN, OUT("The signed plan to write"), { flag: "--jobs", value: "<n>", text: "With --dir: how many reveals to sign at once, each in its own thread. Default: the processors less one" }, ...SINGLE, ...DIR],
     notes: [
       "--creator, --sale, --change and --utxo are the values given to plan; they are not read from the plan.",
-      "With --dir it takes the same --dir, --collection, --content-types, --collection-json and --cover as plan, and rebuilds every reveal from the folder.",
+      "With --dir it takes the same --dir, --collection, --content-types, --collection-json and --cover as plan, and rebuilds every reveal from the folder. --plan is the plan folder and --out a new or empty folder; each signed transaction is a file in its tx/ folder, and the signed plan.json is written last. Run again into the same folder after a stop, it keeps what is signed and signs the rest.",
       "A plan from the price command is signed with --collection and --assignment and no --zip.",
       "--network and --marker apply to --single; a collection takes them from the plan.",
     ],
@@ -124,14 +125,17 @@ export const COMMANDS: CommandHelp[] = [
     summary: "Send the signed plan to your node: the fan-out, then the reveals.",
     network: "node",
     options: [
-      { flag: "--plan", value: "<file>", text: "The signed plan" },
+      { flag: "--plan", value: "<file|folder>", text: "The signed plan, or the signed plan folder of a pins-collection/2 collection" },
       { ...NETWORK, text: "The chain. Default: the plan's. mainnet and testnet4 also need --confirm-network" },
       { flag: "--confirm-network", value: "<name>", text: "The exact network name again, required for mainnet and testnet4" },
       ...LOGIN,
       { flag: "--mine", text: "Regtest only: mine while waiting and send all the reveals before mining any" },
       { flag: "--confirm-timeout", value: "<seconds>", text: "How long to wait for each confirmation" },
     ],
-    notes: ["Running it again skips a transaction that is already confirmed."],
+    notes: [
+      "Running it again skips a transaction that is already confirmed.",
+      "A plan folder is sent one transaction at a time: each fan-out, then its reveals, each confirmed before the next (with --mine, a block for each). Before each is sent its file must be the one the manifest names, with the planned txid, and the output it spends must be unspent; anything else stops the run.",
+    ],
   },
   {
     name: "preflight",
@@ -152,7 +156,7 @@ export const COMMANDS: CommandHelp[] = [
     notes: [
       "A collection needs --assignment, --collection and --zip. With --single it needs --body and --content-type instead.",
       "With --record the plan is the signed one of unsold-address, sale-reveal or close, and --zip, --plan, --key and --single are not used.",
-      "With --dir it needs --collection and the plan options of plan, and no --assignment or --key. It rebuilds every reveal from the folder, reads every item back by PINS-5 section 9.1 and runs the signed plan through the reference indexer offline.",
+      "With --dir it needs --collection and the plan options of plan, and no --assignment or --key. It rebuilds every reveal from the folder, reads every item back by PINS-5 section 9.1 and runs the signed plan through the reference indexer offline. --plan and --signed are the plan folders, read one transaction at a time.",
     ],
   },
   {

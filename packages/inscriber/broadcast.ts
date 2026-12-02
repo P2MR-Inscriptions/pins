@@ -11,7 +11,7 @@ import type { MintPlan } from "./plan.ts";
 
 type Found = { blockhash?: string };
 
-async function lookup(rpc: Rpc, txid: string): Promise<"confirmed" | "mempool" | "absent"> {
+export async function lookup(rpc: Rpc, txid: string): Promise<"confirmed" | "mempool" | "absent"> {
   try {
     const tx = await rpc.call<Found>("getrawtransaction", [txid, true]);
     return tx.blockhash ? "confirmed" : "mempool";
@@ -67,11 +67,11 @@ export function confirmTimeoutMs(network: MintNetwork, mine: boolean, overrideSe
   return PUBLIC_CONFIRM_TIMEOUT_MS;
 }
 
-function confirmPollMs(network: MintNetwork): number {
+export function confirmPollMs(network: MintNetwork): number {
   return network === "regtest" ? REGTEST_POLL_MS : PUBLIC_POLL_MS;
 }
 
-async function waitConfirmed(rpc: Rpc, txid: string, options: {
+export async function waitConfirmed(rpc: Rpc, txid: string, options: {
   mine: boolean;
   timeoutMs: number;
   pollMs: number;

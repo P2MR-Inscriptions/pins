@@ -23,20 +23,14 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { hexToBytes } from "@qbit-oss/protocol";
 import { canonicalCollectionJson, canonicalMetadataCbor, encodeCbor } from "../collection/canonical.mjs";
 import { leafHashV2, merkleRoot } from "../protocol/merkle.mjs";
-import { collectionView } from "../indexer/collection.ts";
-import { parseTransaction, toChainBlock } from "../indexer/chain.ts";
-import { Indexer } from "../indexer/pins.ts";
 import { decodeCbor } from "../indexer/cbor.ts";
 import { COLLECTION_SCHEMA_V2 } from "./price.ts";
 import { assertContentType } from "./single.ts";
 import { itemEnvelope, type RevealItem } from "./reveal.ts";
-import { parseEnvelopes } from "./script.ts";
 import { revealWeight, STANDARD_WEIGHT } from "./weight.ts";
-import { groupLeaf, revealGroups, type MintPlan, type PlanContent, type PlanGroup } from "./plan.ts";
-import type { MintNetwork } from "./network.ts";
+import { groupLeaf, revealGroups, type PlanContent, type PlanGroup } from "./plan.ts";
 import type { Check } from "./preflight.ts";
 
 export { COLLECTION_SCHEMA_V2 };
@@ -45,13 +39,6 @@ export { COLLECTION_SCHEMA_V2 };
 export const REVEAL_MARGIN = 398_000;
 /** The 32-byte key push and OP_CHECKSIGPQC at the start of every reveal leaf. */
 const KEY_PUSH = 34;
-/**
- * The longest plan file this inscriber writes or reads, in characters. A plan is one JSON text that holds every
- * reveal, and Node cannot make a string longer than 536,870,888 characters. A signed plan holds each reveal
- * twice in hex (its leaf, and the transaction that carries it), so the items of a collection add up to about a
- * quarter of this: roughly 120 MB. A collection above it is refused before anything is planned.
- */
-export const MAX_PLAN_CHARS = 500_000_000;
 
 // ---------------------------------------------------------------- profile
 
@@ -508,8 +495,6 @@ export type CollectionV2 = {
   skipped: string[];
   /** The exact bytes of an item, read from its file now. Throws when the file is not what the loader hashed. */
   bodyOf: (item: ItemV2) => Uint8Array;
-  /** About how many characters the signed plan file will have. */
-  planChars: number;
 };
 
 export type LoadOptions = {
@@ -519,8 +504,6 @@ export type LoadOptions = {
   collectionJson?: Uint8Array;
   /** `--cover`: an item number written as `"cover"` in collection.json. Left out, collection.json is not changed. */
   cover?: number;
-  /** The longest plan file to allow, in characters. Defaults to MAX_PLAN_CHARS; a test lowers it. */
-  maxPlanChars?: number;
 };
 
 /** The `pins-item/1` field 5 of an item (PINS-4 §3). Without a metadata file it is the name and no attributes. */
@@ -653,11 +636,6 @@ export function batchesV2(items: RevealItem[] | ItemSource, batchSize?: number):
   return packBatches(sourceOf(items), batchSize).map(({ start, count }) => ({ start, count }));
 }
 
-/** The size of the plan file in characters, about: each leaf is in it as hex, and in a signed plan the transaction that carries it too. */
-function planCharsOf(reveals: { count: number; leafLength: number }[]): number {
-  return reveals.reduce((sum, { count, leafLength }) => sum + 2 * leafLength + 2 * revealWeight(leafLength, count) + 1_200 + 130 * count, 0);
-}
-
 const sha256 = (bytes: Uint8Array): Uint8Array => new Uint8Array(createHash("sha256").update(bytes).digest());
 
 /**
@@ -666,8 +644,8 @@ const sha256 = (bytes: Uint8Array): Uint8Array => new Uint8Array(createHash("sha
  *
  * Memory: the folder is listed, not read. Each item file is then read on its own, typed, hashed, measured and
  * dropped, so what stays is a path, a size, a digest, a leaf and the metadata per item. Every later step reads
- * the item again through `bodyOf`, which checks the digest. An item too large for one reveal, or a collection
- * too large for one plan file, is refused here, before anything is planned.
+ * the item again through `bodyOf`, which checks the digest. An item too large for one reveal is refused here,
+ * before anything is planned. There is no limit on the size of the collection: a plan is a folder (plan-dir.ts).
  */
 export function loadCollectionV2(dir: string, profile: ProfileV2, options: LoadOptions = {}, checkRoot = true): CollectionV2 {
   const folder = readFolderV2(dir);
@@ -677,22 +655,15 @@ export function loadCollectionV2(dir: string, profile: ProfileV2, options: LoadO
     if (!folder.items.has(number)) throw new Error(`--content-types names item ${number}, which is not in the folder`);
   }
   if (folder.collection && options.collectionJson) throw new Error(`the folder has ${folder.collection.path}; leave out --collection-json, or remove the file`);
-  const limit = options.maxPlanChars ?? MAX_PLAN_CHARS;
   // Sizes first, from the folder listing: nothing is read yet.
   const loose = maxItemBody("a/b", new Uint8Array());
-  let total = 0;
   for (const number of folder.numbers) {
     const file = folder.items.get(number) as FolderFile;
     if (file.size === 0) throw new Error(`item ${number} (${file.path}) is empty`);
     if (file.size > loose) throw new Error(`${file.path}: ${file.size} bytes is more than one item can hold. An item must fit in one reveal, so it is at most ${loose} bytes, and less with a longer content type or metadata`);
-    total += file.size;
   }
   for (const [number, file] of folder.metas) {
     if (file.size > loose) throw new Error(`${file.path}: the metadata of item ${number} is ${file.size} bytes, more than an item and its metadata can hold in one reveal (at most ${loose} bytes together)`);
-  }
-  // A signed plan holds each leaf twice in hex, so the items alone put a floor under the plan file.
-  if (4 * total > limit) {
-    throw new Error(`the items add up to ${total} bytes. A signed plan holds every reveal twice in hex, so it would have at least ${4 * total} characters, and a plan file can have at most ${limit} (about ${Math.floor(limit / 4)} bytes of items). Use fewer or smaller items`);
   }
   const files = new Map<number, FolderFile>(folder.numbers.map((number) => [number, folder.items.get(number) as FolderFile]));
   const bodyOf = (item: ItemV2): Uint8Array => {
@@ -726,11 +697,7 @@ export function loadCollectionV2(dir: string, profile: ProfileV2, options: LoadO
   }
   const source: ItemSource = { length: items.length, at: (index) => ({ body: bodyOf(items[index]), contentType: items[index].contentType, metadata: items[index].metadata }) };
   const packed = packBatches(source, profile.batchSize);
-  const planChars = planCharsOf([{ count: genesis.items.length, leafLength: genesisLeaf }, ...packed]);
-  if (planChars > limit) {
-    throw new Error(`the signed plan would have about ${planChars} characters, and a plan file can have at most ${limit}. Use fewer or smaller items`);
-  }
-  return { profile, items, leaves, leafList, root, collectionJson, batches: packed.map(({ start, count }) => ({ start, count })), skipped: folder.skipped, bodyOf, planChars };
+  return { profile, items, leaves, leafList, root, collectionJson, batches: packed.map(({ start, count }) => ({ start, count })), skipped: folder.skipped, bodyOf };
 }
 
 function concat(parts: Uint8Array[]): Uint8Array {
@@ -753,13 +720,10 @@ function batchContentV2(collection: CollectionV2, index: number): PlanContent["b
   };
 }
 
-/**
- * The genesis and the batches as the plan holds them, for one issuer key. `plan` and `sign` both use this.
- * The plan file carries every reveal, so this holds every item body at once, and the plan size check in
- * `loadCollectionV2` is what bounds it.
- */
-export function planContentV2(collection: CollectionV2, issuer: string): PlanContent {
-  return { genesis: genesisContentV2(collection, issuer), batches: collection.batches.map((_, index) => batchContentV2(collection, index)) };
+/** Reveal `index` of the collection as a group: 0 is the genesis, n is batch n-1, with its items read from their files now. */
+export function groupV2(collection: CollectionV2, issuer: string, index: number): PlanGroup {
+  if (index === 0) return revealGroups({ genesis: genesisContentV2(collection, issuer), batches: [] })[0];
+  return revealGroups({ genesis: { body: new Uint8Array(), leafList: new Uint8Array() }, batches: [batchContentV2(collection, index - 1)] })[1];
 }
 
 /** The content types of a collection and how many items have each, for the summary. */
@@ -789,101 +753,4 @@ export function genesisChecksV2(field: Record<string, unknown> | null, profile: 
     pass: same,
     detail: same ? `${COLLECTION_SCHEMA_V2}, seven keys in order, no sale, root ${profile.root}` : `keys ${keys}, schema ${String(field.schema)}, root ${String(field.root)}`,
   }];
-}
-
-/**
- * Every reveal of the plan rebuilt from the folder, byte for byte, and every item envelope read back as an
- * indexer reads it (PINS-5 §9.1): field 1 once and not empty, no field 9 or 11, and the §5.4 leaf of what is
- * written equal to its place in the leaf list.
- */
-export function contentChecksV2(plan: MintPlan, collection: CollectionV2): Check[] {
-  const issuer = Buffer.from(plan.issuerPublic, "hex");
-  const problems: string[] = [];
-  const groupCount = collection.batches.length + 1;
-  if (groupCount !== plan.reveals.length) problems.push(`the plan has ${plan.reveals.length} reveals, the folder makes ${groupCount}`);
-  // One reveal at a time: the genesis, then each batch read from its files and dropped once it is compared.
-  const stub = { body: new Uint8Array(), leafList: new Uint8Array() };
-  for (let index = 0; index < groupCount; index++) {
-    const reveal = plan.reveals[index];
-    if (!reveal) break;
-    const group: PlanGroup = index === 0
-      ? revealGroups({ genesis: genesisContentV2(collection, plan.issuerPublic), batches: [] })[0]
-      : revealGroups({ genesis: stub, batches: [batchContentV2(collection, index - 1)] })[1];
-    if (reveal.name !== group.name) problems.push(`reveal ${index} is ${reveal.name}, the folder makes ${group.name}`);
-    if (Buffer.from(groupLeaf(issuer, group)).toString("hex") !== reveal.leaf) problems.push(`${reveal.name} leaf is not the leaf of the folder`);
-  }
-  let items = 0;
-  const first = collection.profile.first;
-  plan.reveals.slice(1).forEach((reveal) => {
-    for (const envelope of parseEnvelopes(Buffer.from(reveal.leaf, "hex"))) {
-      const types = envelope.fields.filter((field) => field.tag === 1);
-      const meta = envelope.fields.filter((field) => field.tag === 5);
-      const name = meta.length === 1 ? (decodeCbor(meta[0].value) as { meta?: { name?: string } }).meta?.name : undefined;
-      const number = typeof name === "string" && name.startsWith(collection.profile.namePrefix) ? Number(name.slice(collection.profile.namePrefix.length)) : NaN;
-      if (types.length !== 1 || types[0].value.length === 0) problems.push(`${reveal.name}: an item has field 1 ${types.length} times`);
-      else if (envelope.fields.some((field) => field.tag === 9 || field.tag === 11)) problems.push(`${reveal.name}: an item carries content_encoding or delegate`);
-      else if (!Number.isSafeInteger(number) || number < first || number >= first + collection.profile.supply) problems.push(`${reveal.name}: an item is named ${String(name)}`);
-      else {
-        const leaf = leafHashV2(number, types[0].value, envelope.body, meta[0].value);
-        if (Buffer.compare(leaf, Buffer.from(collection.leaves[number - first])) !== 0) problems.push(`item ${number}: what is written is not its leaf`);
-        else items += 1;
-      }
-    }
-  });
-  if (items !== collection.profile.supply && problems.length === 0) problems.push(`${items} items read back, not ${collection.profile.supply}`);
-  return [{
-    name: "collection content",
-    pass: problems.length === 0,
-    detail: problems.length === 0 ? `${items} items rebuilt from the folder and read back (${typeSummary(collection.items)})` : problems.slice(0, 5).join("; "),
-  }];
-}
-
-/**
- * The plan run, offline, through the reference indexer: the fan-out and every reveal in one block of a
- * private chain, then the collection view of the genesis with the `pins-collection/2` schema. Every piece
- * must be authentic, with the content type of its file. An unsigned plan gets a placeholder signature: the
- * indexer reads the leaf, not the signature, so the answer is the same.
- */
-export async function indexerCheckV2(plan: MintPlan, collection: CollectionV2): Promise<Check> {
-  try {
-    const genesisId = `${plan.reveals[0].txid}i0`;
-    const witness = (leaf: string, control: string) => ["00".repeat(64), leaf, control];
-    const tx = (raw: string, leaf: string, control: string) => {
-      const parsed = parseTransaction(hexToBytes(raw));
-      return {
-        txid: "",
-        hex: raw,
-        vin: parsed.inputs.map((input) => ({ txid: input.prevTxid, vout: input.prevVout, txinwitness: witness(leaf, control) })),
-        vout: parsed.outputs.map((output) => ({ scriptPubKey: { hex: Buffer.from(output.script).toString("hex") } })),
-      };
-    };
-    const txs = [
-      { ...tx(plan.fanout.raw, plan.fanout.leaf, plan.fanout.control), txid: plan.fanout.txid },
-      ...plan.reveals.map((reveal) => ({ ...tx(reveal.raw, reveal.leaf, reveal.control), txid: reveal.txid })),
-    ];
-    const network: MintNetwork = plan.network;
-    const height = 1200;
-    const block = toChainBlock(
-      { hash: "11".repeat(32), height, tx: txs } as never,
-      (txid, vout) => (txid === parseTransaction(hexToBytes(plan.fanout.raw)).inputs[0].prevTxid && vout === parseTransaction(hexToBytes(plan.fanout.raw)).inputs[0].prevVout ? BigInt(plan.fanout.spentValue) : undefined),
-      network,
-      () => true,
-    );
-    block.txs.unshift({ txid: "ee".repeat(32), inputs: [{ coinbase: true, value: 0n }], outputs: [{ value: block.subsidy, script: Uint8Array.from([0x52, 0x20, ...new Uint8Array(32).fill(7)]) }] });
-    const indexer = new Indexer(network, { schema: COLLECTION_SCHEMA_V2, genesisId });
-    indexer.applyBlock(block);
-    const view = await collectionView(indexer, { tipHeight: height, blockHash: () => null });
-    const pieces = view.pieces ?? [];
-    const authentic = pieces.filter((piece) => piece.authentic);
-    const typesMatch = authentic.every((piece) => piece.contentType === collection.items[piece.number - collection.profile.first]?.contentType);
-    const pass = view.status === "present" && view.genesisId === genesisId && view.schema === COLLECTION_SCHEMA_V2 && view.root === collection.root
-      && view.leafListId === `${plan.reveals[0].txid}i1` && authentic.length === collection.profile.supply && typesMatch;
-    return {
-      name: "reference indexer",
-      pass,
-      detail: pass ? `${authentic.length} of ${collection.profile.supply} items authentic under genesis ${genesisId}` : `status ${view.status}, ${authentic.length} of ${collection.profile.supply} authentic${typesMatch ? "" : ", content types differ"}`,
-    };
-  } catch (error) {
-    return { name: "reference indexer", pass: false, detail: error instanceof Error ? error.message : "the offline indexer run failed" };
-  }
 }

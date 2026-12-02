@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -13,15 +14,13 @@ import { leafHashV2, merkleRoot } from "../protocol/merkle.mjs";
 import {
   batchesV2,
   collectionJsonV2,
-  contentChecksV2,
   contentTypeForItem,
   detectContentType,
   genesisChecksV2,
   genesisFieldV2,
-  indexerCheckV2,
+  groupV2,
   loadCollectionV2,
   maxItemBody,
-  MAX_PLAN_CHARS,
   parseContentTypes,
   parseProfileV2,
   REVEAL_MARGIN,
@@ -33,7 +32,8 @@ import { writeKeyfile, zeroSecrets } from "./keyfile.ts";
 import { fastKeyfile } from "./keyfile-test-support.ts";
 import { genesisFieldFromLeaf } from "./preflight.ts";
 import { recoveryFor } from "./reveal.ts";
-import type { MintPlan } from "./plan.ts";
+import { buildPlan } from "./plan.ts";
+import { broadcastPlanDir, buildPlanDir, indexerReplayV2, manifestDifference, readBackV2, readPlanDir, requiredBitsDir, signedReplay, signPlanDir, txidOfRaw, unsignedReplay, weightChecksDir, writePlanDir } from "./plan-dir.ts";
 
 // Small files of three image types, 2 by 2 pixels, the same bytes as scripts/vectors-collection-v2.ts.
 const PNG = Buffer.from("89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082", "hex");
@@ -304,7 +304,6 @@ test("the loader keeps no file bytes: a 2,000-item folder loads, every step read
   }));
   assert.equal(collection.root, independent);
   assert.equal(collection.batches.reduce((sum, batch) => sum + batch.count, 0), 2_000);
-  assert.ok(collection.planChars > 0 && collection.planChars < MAX_PLAN_CHARS);
   // The same bytes come back through bodyOf; a file with other bytes, or another size, is refused.
   assert.deepEqual(Buffer.from(collection.bodyOf(collection.items[0])), readFileSync(join(dir, collection.items[0].file)));
   const target = join(dir, collection.items[1].file);
@@ -313,16 +312,13 @@ test("the loader keeps no file bytes: a 2,000-item folder loads, every step read
   assert.throws(() => collection.bodyOf(collection.items[1]), /changed while the command was running/);
   writeFileSync(target, Buffer.concat([original, Buffer.of(0)]));
   assert.throws(() => collection.bodyOf(collection.items[1]), /changed while the command was running: it had \d+ bytes and now has \d+/);
-  // A collection whose signed plan would not fit in the plan file is refused before anything is planned.
-  assert.throws(() => loadCollectionV2(dir, profile, { maxPlanChars: 1_000_000 }, false), /plan file can have at most 1000000/);
-  assert.throws(() => loadCollectionV2(folder({ "1.png": PNG }), profileOf("00".repeat(32), { supply: 1 }), { maxPlanChars: 300 }, false), /the items add up to|the signed plan would have about/);
 });
 
 function cli(args: string[], cwd: string) {
   return spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(process.cwd(), "packages/inscriber/cli.ts"), ...args], { cwd, encoding: "utf8", env: { ...process.env, PINS_KEY_PASSPHRASE: PASS } });
 }
 
-test("root, plan and sign from a folder; the signed plan reads back and the reference indexer finds every item", async () => {
+test("root, plan and sign from a folder into plan folders; the signed plan reads back and the reference indexer finds every item", async () => {
   await init();
   const dir = folder(SAMPLE);
   const work = mkdtempSync(join(tmpdir(), "pins-v2-run-"));
@@ -341,38 +337,260 @@ test("root, plan and sign from a folder; the signed plan reads back and the refe
   assert.equal(printed, expectedRoot());
   writeFileSync(join(work, "profile.json"), JSON.stringify(profileOf(printed)));
   const common = ["--dir", dir, "--collection", "profile.json", "--utxo", "utxo.json", "--creator", creator, "--change", change, "--cover", "2"];
-  const plan = cli(["plan", ...common, "--pub", "issuer.key.pub.json", "--fee-rate", "1", "--network", "regtest", "--out", "plan.json"], work);
+  const plan = cli(["plan", ...common, "--pub", "issuer.key.pub.json", "--fee-rate", "1", "--network", "regtest", "--out", "plan"], work);
   assert.equal(plan.status, 0, plan.stderr);
   assert.match(plan.stdout, /reference indexer: 4 of 4 items authentic/);
   assert.match(plan.stdout, /content types 1 image\/gif, 1 image\/webp, 1 image\/png, 1 application\/json/);
   assert.match(plan.stdout, /cover item 2/);
+  assert.deepEqual(readdirSync(join(work, "plan")), ["plan.json"]);
+  // A plan is written into a new or empty folder only.
+  assert.match(cli(["plan", ...common, "--pub", "issuer.key.pub.json", "--fee-rate", "1", "--network", "regtest", "--out", "plan"], work).stderr, /must be a new or empty folder/);
   // Flags of the zip and the sale are refused with --dir.
   assert.match(cli(["plan", ...common, "--zip", "x.zip"], work).stderr, /--zip is not used with --dir/);
   assert.match(cli(["assign", "--dir", dir], work).stderr, /--dir applies to root, plan, sign and preflight/);
-  // sign needs the same cover: another collection.json is another genesis leaf.
-  const signArgs = ["sign", "--dir", dir, "--collection", "profile.json", "--utxo", "utxo.json", "--creator", creator, "--change", change, "--key", "issuer.key", "--plan", "plan.json", "--out", "plan.signed.json"];
-  assert.match(cli(signArgs, work).stderr, /genesis leaf does not match/);
+  // sign needs the same cover: another collection.json is another genesis leaf, so another plan.
+  const signArgs = ["sign", "--dir", dir, "--collection", "profile.json", "--utxo", "utxo.json", "--creator", creator, "--change", change, "--key", "issuer.key", "--plan", "plan", "--out", "signed", "--jobs", "2"];
+  assert.match(cli(signArgs, work).stderr, /is not what the folder, the keyfile and the funding make/);
+  assert.equal(existsSync(join(work, "signed")), false);
   const signed = cli([...signArgs, "--cover", "2"], work);
   assert.equal(signed.status, 0, signed.stderr);
-  const unsignedPlan = JSON.parse(readFileSync(join(work, "plan.json"), "utf8")) as MintPlan;
-  const signedPlan = JSON.parse(readFileSync(join(work, "plan.signed.json"), "utf8")) as MintPlan;
+  assert.match(signed.stdout, /signed 3 transactions/);
+  assert.deepEqual(readdirSync(join(work, "signed")).sort(), ["plan.json", "tx"]);
+  assert.deepEqual(readdirSync(join(work, "signed", "tx")).sort(), ["fanout-0000.tx", "reveal-00000.tx", "reveal-00001.tx"]);
+  const unsignedPlan = readPlanDir(join(work, "plan"));
+  const signedPlan = readPlanDir(join(work, "signed"));
+  assert.equal(signedPlan.signed, true);
+  assert.equal(manifestDifference(unsignedPlan, signedPlan), null);
   const profile = profileOf(printed);
   const collection = loadCollectionV2(dir, profile, { cover: 2 });
-  assert.deepEqual(contentChecksV2(signedPlan, collection).map((check) => [check.name, check.pass]), [["collection content", true]]);
-  assert.deepEqual(genesisChecksV2(genesisFieldFromLeaf(signedPlan.reveals[0].leaf, signedPlan.marker), profile, keys.secrets.issuerPublic).map((check) => check.pass), [true]);
-  const indexed = await indexerCheckV2(signedPlan, collection);
+  // The preflight reading: every file checked, the genesis identity, every item read back, and the indexer.
+  const problems: string[] = [];
+  const readBack = readBackV2(collection);
+  let genesisLeaf = "";
+  const indexed = await indexerReplayV2(signedPlan, collection, (function* () {
+    for (const tx of signedReplay(join(work, "signed"), signedPlan, problems)) {
+      if (tx.kind === "reveal" && tx.index === 0) genesisLeaf = Buffer.from(tx.leaf).toString("hex");
+      else if (tx.kind === "reveal") readBack.reveal(signedPlan.reveals[tx.index].name, tx.leaf);
+      yield tx;
+    }
+  })());
+  assert.deepEqual(problems, []);
   assert.equal(indexed.pass, true, indexed.detail);
+  assert.equal(readBack.check().pass, true, readBack.check().detail);
+  assert.deepEqual(genesisChecksV2(genesisFieldFromLeaf(genesisLeaf, signedPlan.marker), profile, keys.secrets.issuerPublic).map((check) => check.pass), [true]);
   assert.equal(unsignedPlan.noSale, true);
   assert.deepEqual(unsignedPlan.reveals.map((reveal) => reveal.name), ["genesis", "batch-0"]);
   // Every item goes to the creator; the change of each reveal goes to the change address.
   assert.deepEqual(unsignedPlan.reveals[1].outputs.map((output) => [output.item, output.address]), [[1, creator], [2, creator], [3, creator], [4, creator], [null, change]]);
+  // A tampered signed file is found.
+  const tampered = join(work, "signed", "tx", "reveal-00001.tx");
+  const good = readFileSync(tampered);
+  writeFileSync(tampered, Buffer.concat([good.subarray(0, 200), Buffer.of(good[200] ^ 1), good.subarray(201)]));
+  const found: string[] = [];
+  for (const _ of signedReplay(join(work, "signed"), signedPlan, found)) void _;
+  assert.match(found.join(";"), /reveal-00001.tx is not the file the signed manifest names/);
+  writeFileSync(tampered, good);
   // A file changed after the plan is refused at sign.
   writeFileSync(join(dir, "3.png"), Buffer.concat([PNG, Buffer.of(0)]));
-  assert.match(cli([...signArgs, "--cover", "2"], work).stderr, /is not the collection root/);
-  // The folder check still finds the change when the profile follows it: the plan's leaf is not the folder's.
-  const changed = loadCollectionV2(dir, profile, { cover: 2 }, false);
-  assert.equal(contentChecksV2(signedPlan, changed)[0].pass, false);
+  assert.match(cli([...signArgs, "--cover", "2", "--out", "signed2"], work).stderr, /is not the collection root/);
   zeroSecrets(keys.secrets);
+});
+
+/** The plan of a collection the way the single plan file is built, for comparing bytes. */
+function singleFilePlan(collection: ReturnType<typeof loadCollectionV2>, input: Omit<Parameters<typeof buildPlanDir>[0], "collection">) {
+  const issuerHex = Buffer.from(input.issuerPublic).toString("hex");
+  const groups = Array.from({ length: collection.batches.length + 1 }, (_, index) => groupV2(collection, issuerHex, index));
+  const [genesis, ...batches] = groups;
+  return buildPlan({
+    ...input,
+    sale: null,
+    root: collection.root,
+    reserve: new Set(),
+    genesis: { body: genesis.items[0].body, leafList: genesis.items[1].body, field5: genesis.items[0].metadata },
+    batches: batches.map((batch) => ({ name: batch.name, items: batch.items as never })),
+  });
+}
+
+function planInput(issuer: Uint8Array, value = 100_000_000n) {
+  return {
+    network: "regtest" as const,
+    feeRate: 1,
+    issuerPublic: issuer,
+    recoveryPublic: Buffer.alloc(32, 9),
+    creator: p2mrAddressFromPubkey(Buffer.alloc(32, 2), "regtest"),
+    change: p2mrAddressFromPubkey(Buffer.alloc(32, 3), "regtest"),
+    utxo: { txid: "11".repeat(32), vout: 1, value, script: p2mrScriptPubKey(p2mrLeafHash(P2MR_LEAF_VERSION_V1, recoveryFor(issuer))) },
+  };
+}
+
+test("a plan folder with one fan-out has the bytes of the single plan file", () => {
+  const issuer = Buffer.alloc(32, 5);
+  const collection = loadCollectionV2(folder(SAMPLE), profileOf("00".repeat(32)), {}, false);
+  const dirPlan = buildPlanDir({ ...planInput(issuer), collection });
+  const filePlan = singleFilePlan(collection, planInput(issuer));
+  assert.equal(dirPlan.fanouts.length, 1);
+  assert.equal(dirPlan.fanouts[0].raw, filePlan.fanout.raw);
+  assert.equal(dirPlan.fanouts[0].txid, filePlan.fanout.txid);
+  assert.equal(dirPlan.fanouts[0].fee, filePlan.fanout.fee);
+  assert.deepEqual(dirPlan.reveals.map((reveal) => [reveal.txid, reveal.raw, reveal.weight, reveal.fee, reveal.commitValue, reveal.control]), filePlan.reveals.map((reveal) => [reveal.txid, reveal.raw, reveal.weight, reveal.fee, reveal.commitValue, reveal.control]));
+  assert.deepEqual(dirPlan.reveals.map((reveal) => reveal.leafSha256), filePlan.reveals.map((reveal) => createHash("sha256").update(Buffer.from(reveal.leaf, "hex")).digest("hex")));
+  assert.equal(requiredBitsDir(dirPlan), filePlan.reveals.reduce((sum, reveal) => sum + BigInt(reveal.commitValue), 0n) + BigInt(filePlan.fanout.fee));
+  // Too little funding is refused, as in the single file.
+  assert.throws(() => buildPlanDir({ ...planInput(issuer, 1_000n), collection }), /funding utxo cannot cover the fan-out/);
+});
+
+test("reveals near the item limit chain their fan-outs, each within the descendant limit, and the indexer finds every item", async () => {
+  // 240 items of 391,000 bytes: one reveal each, and one fan-out for all would pass the descendant limit.
+  const files: Record<string, Uint8Array> = {};
+  for (let number = 1; number <= 240; number++) {
+    const body = Buffer.alloc(391_000, number);
+    PNG.copy(body, 0, 0, 16);
+    files[`${number}.png`] = body;
+  }
+  const dir = folder(files);
+  const collection = loadCollectionV2(dir, profileOf("00".repeat(32), { supply: 240 }), {}, false);
+  const issuer = Buffer.alloc(32, 5);
+  const plan = buildPlanDir({ ...planInput(issuer, 10_000_000_000n), collection });
+  assert.equal(plan.reveals.length, 241);
+  assert.ok(plan.fanouts.length >= 2, `${plan.fanouts.length} fan-outs`);
+  // Each fan-out after the first spends the last output of the one before, at the funding script.
+  for (let k = 1; k < plan.fanouts.length; k++) {
+    assert.equal(plan.fanouts[k].spentTxid, plan.fanouts[k - 1].txid);
+    assert.equal(plan.fanouts[k].spentVout, plan.fanouts[k - 1].revealCount);
+  }
+  const bound = (k: number) => plan.fanouts[k].raw.length / 2 + 3_800;
+  assert.deepEqual(weightChecksDir(plan, bound).map((check) => [check.name, check.pass]), [["reveal weight", true], ["descendant limit", true]]);
+  // A single fan-out would not pass.
+  const one = { ...plan, fanouts: [{ ...plan.fanouts[0], firstReveal: 0, revealCount: 241 }], reveals: plan.reveals.map((reveal, index) => ({ ...reveal, fanout: 0, vout: index })) };
+  assert.equal(weightChecksDir(one, () => 3_800 + 60 + 43 * 242)[1].pass, false);
+  // The funding pays every commit and fan-out fee, and the rest is the change of the last fan-out.
+  const lastRaw = Buffer.from(plan.fanouts[plan.fanouts.length - 1].raw, "hex");
+  assert.ok(requiredBitsDir(plan) < 10_000_000_000n && lastRaw.length > 0);
+  const indexed = await indexerReplayV2(plan, collection, unsignedReplay(plan, collection));
+  assert.equal(indexed.pass, true, indexed.detail);
+  assert.match(indexed.detail, /240 of 240 items authentic/);
+});
+
+test("sign into a plan folder resumes after a stop, keeps what is signed, and stops on a file that is not this plan's", async () => {
+  await init();
+  const keys = fastKeyfile(Buffer.from(PASS), undefined, false);
+  const issuer = Buffer.from(keys.secrets.issuerPublic, "hex");
+  const collection = loadCollectionV2(folder(SAMPLE), profileOf(expectedRoot()), {}, true);
+  const work = mkdtempSync(join(tmpdir(), "pins-v2-resume-"));
+  const input = { ...planInput(issuer), recoveryPublic: Buffer.from(keys.secrets.recoveryPublic, "hex") };
+  writePlanDir(join(work, "plan"), buildPlanDir({ ...input, collection }));
+  assert.throws(() => writePlanDir(join(work, "plan"), buildPlanDir({ ...input, collection })), /is not empty/);
+  const options = {
+    issuerSecret: keys.secrets.issuerSecret,
+    issuerPublic: keys.secrets.issuerPublic,
+    recoveryPublic: keys.secrets.recoveryPublic,
+    expected: { fundingTxid: input.utxo.txid, fundingVout: input.utxo.vout, creator: input.creator, sale: null, holder: null, change: input.change },
+    jobs: 2,
+  };
+  // The funding of --utxo, the creator and the change must be the plan's.
+  await assert.rejects(signPlanDir(join(work, "plan"), join(work, "x"), collection, { ...options, expected: { ...options.expected, fundingVout: 0 } }), /does not spend the funding output/);
+  await assert.rejects(signPlanDir(join(work, "plan"), join(work, "x"), collection, { ...options, expected: { ...options.expected, change: input.creator } }), /change is not --change/);
+  const out = join(work, "signed");
+  const first = await signPlanDir(join(work, "plan"), out, collection, options);
+  assert.deepEqual([first.signed, first.kept], [3, 0]);
+  const reveal1 = readFileSync(join(out, "tx", "reveal-00001.tx"));
+  // A stop before the manifest: the signing record is there, one reveal is missing, one was being written.
+  rmSync(join(out, "plan.json"));
+  writeFileSync(join(out, "signing.json"), `${JSON.stringify({ plan: createHash("sha256").update(readFileSync(join(work, "plan", "plan.json"))).digest("hex") })}\n`);
+  rmSync(join(out, "tx", "reveal-00001.tx"));
+  writeFileSync(join(out, "tx", "reveal-00001.tx.tmp"), "partial");
+  const second = await signPlanDir(join(work, "plan"), out, collection, options);
+  assert.deepEqual([second.signed, second.kept], [1, 2]);
+  assert.deepEqual(readdirSync(join(out, "tx")).sort(), ["fanout-0000.tx", "reveal-00000.tx", "reveal-00001.tx"]);
+  assert.equal(readFileSync(join(out, "tx", "reveal-00001.tx")).length, reveal1.length);
+  assert.equal(existsSync(join(out, "signing.json")), false);
+  const problems: string[] = [];
+  for (const _ of signedReplay(out, readPlanDir(out), problems)) void _;
+  assert.deepEqual(problems, []);
+  // A finished signed plan is not signed over.
+  await assert.rejects(signPlanDir(join(work, "plan"), out, collection, options), /already holds a plan/);
+  // A stopped signing with a file that is not what this plan signs stops the run and names the file.
+  rmSync(join(out, "plan.json"));
+  writeFileSync(join(out, "signing.json"), `${JSON.stringify({ plan: createHash("sha256").update(readFileSync(join(work, "plan", "plan.json"))).digest("hex") })}\n`);
+  writeFileSync(join(out, "tx", "reveal-00000.tx"), reveal1);
+  await assert.rejects(signPlanDir(join(work, "plan"), out, collection, options), /reveal-00000.tx is in the way: it is not the planned transaction/);
+  // The folder of another plan's signing, or any other folder that is not empty, is refused.
+  writeFileSync(join(out, "signing.json"), `${JSON.stringify({ plan: "00".repeat(32) })}\n`);
+  await assert.rejects(signPlanDir(join(work, "plan"), out, collection, options), /the signing of another plan/);
+  mkdirSync(join(work, "other"));
+  writeFileSync(join(work, "other", "notes.txt"), "x");
+  await assert.rejects(signPlanDir(join(work, "plan"), join(work, "other"), collection, options), /is not empty and is not the signing of this plan/);
+  zeroSecrets(keys.secrets);
+});
+
+test("broadcast of a plan folder skips what is confirmed, never sends twice, and stops on a spent input or a wrong file", async () => {
+  await init();
+  const keys = fastKeyfile(Buffer.from(PASS), undefined, false);
+  const issuer = Buffer.from(keys.secrets.issuerPublic, "hex");
+  const collection = loadCollectionV2(folder(SAMPLE), profileOf(expectedRoot()), {}, true);
+  const work = mkdtempSync(join(tmpdir(), "pins-v2-broadcast-"));
+  const input = { ...planInput(issuer), recoveryPublic: Buffer.from(keys.secrets.recoveryPublic, "hex") };
+  writePlanDir(join(work, "plan"), buildPlanDir({ ...input, collection }));
+  const out = join(work, "signed");
+  const { plan } = await signPlanDir(join(work, "plan"), out, collection, {
+    issuerSecret: keys.secrets.issuerSecret,
+    issuerPublic: keys.secrets.issuerPublic,
+    recoveryPublic: keys.secrets.recoveryPublic,
+    expected: { fundingTxid: input.utxo.txid, fundingVout: input.utxo.vout, creator: input.creator, sale: null, holder: null, change: input.change },
+    jobs: 1,
+  });
+  zeroSecrets(keys.secrets);
+  // A node: what is confirmed, what is sent, and which outputs are spent.
+  const node = (confirmed: Set<string>, spent: Set<string> = new Set(), rename?: string) => {
+    const sent: string[] = [];
+    const rpc = {
+      async call<T>(method: string, params: unknown[] = []): Promise<T> {
+        if (method === "getblockchaininfo") return { chain: "regtest" } as T;
+        if (method === "getrawtransaction") {
+          if (confirmed.has(params[0] as string)) return { blockhash: "aa" } as T;
+          throw new Error("No such mempool or blockchain transaction");
+        }
+        if (method === "gettxout") return (spent.has(`${params[0]}:${params[1]}`) ? null : { value: 1 }) as T;
+        if (method === "testmempoolaccept") return [{ allowed: true }] as T;
+        if (method === "sendrawtransaction") {
+          const txid = rename ?? txidOfRaw(Buffer.from(params[0] as string, "hex"));
+          sent.push(txid);
+          confirmed.add(txid);
+          return txid as T;
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+    };
+    return { rpc: rpc as never, sent };
+  };
+  const quiet = { network: "regtest" as const, confirmPollMs: 1, sleep: async () => {}, log: () => {} };
+  const all = [plan.fanouts[0].txid, ...plan.reveals.map((reveal) => reveal.txid)];
+  // A first run that stopped after the fan-out and the genesis: the rerun sends only the rest.
+  const partial = node(new Set(all.slice(0, 2)));
+  const result = await broadcastPlanDir(out, partial.rpc, quiet);
+  assert.deepEqual(partial.sent, all.slice(2));
+  assert.equal(result.skipped, 2);
+  // Run again when everything is confirmed: nothing is sent.
+  const done = node(new Set(all));
+  await broadcastPlanDir(out, done.rpc, quiet);
+  assert.deepEqual(done.sent, []);
+  // The output a reveal spends is spent by something else: stop, send nothing more.
+  const conflict = node(new Set(all.slice(0, 1)), new Set([`${plan.fanouts[0].txid}:0`]));
+  await assert.rejects(broadcastPlanDir(out, conflict.rpc, quiet), /genesis: the output it spends, .* is spent by another transaction/);
+  assert.deepEqual(conflict.sent, []);
+  // The node answers with another txid: stop.
+  await assert.rejects(broadcastPlanDir(out, node(new Set(), new Set(), "ff".repeat(32)).rpc, quiet), /the node took it as f+, not/);
+  // A file that is not the one the manifest names is never sent.
+  const file = join(out, "tx", "reveal-00001.tx");
+  const good = readFileSync(file);
+  writeFileSync(file, Buffer.concat([good, Buffer.of(0)]));
+  const wrong = node(new Set(all.slice(0, 2)));
+  await assert.rejects(broadcastPlanDir(out, wrong.rpc, quiet), /reveal-00001.tx is not the file the signed manifest names/);
+  assert.deepEqual(wrong.sent, []);
+  writeFileSync(file, good);
+  // An unsigned plan folder, or a plan of another network, is refused.
+  await assert.rejects(broadcastPlanDir(join(work, "plan"), done.rpc, quiet), /is not a signed plan/);
+  await assert.rejects(broadcastPlanDir(out, done.rpc, { ...quiet, network: "mainnet" }), /the plan is for regtest, not mainnet/);
 });
 
 test("close takes a pins-collection/2 profile, and the records of a sale refuse it", () => {

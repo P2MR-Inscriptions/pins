@@ -2,8 +2,9 @@
 
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-02
 
+- A piece of a `pins-collection/2` collection is shown by its own content type, like any P2MR Inscription.
 - A failed indexer read is no longer reported as "not found". No answer, a timeout or an HTTP 5xx from the indexer is `503` with `Retry-After: 5`; an unexpected answer is `502`. Only the indexer's own `404` is `404`. Indexer reads without a deadline now give up after `CONTENT_TIMEOUT_MS`. A static file error other than a missing file is `500`, not `404`.
 - A client on this machine is not rate-limited when it connects directly: the socket peer is loopback and no forwarding header is present. Forwarded requests stay limited. `RATE_LIMIT_LOOPBACK=1` turns the exemption off.
 - `TRUST_PROXY=1` also works for a proxy that connects over `::1` or `::ffff:127.0.0.1`.

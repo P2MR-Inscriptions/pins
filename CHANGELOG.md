@@ -4,10 +4,14 @@
 
 This file records the reference tools and the repository layout. Specification edits are in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md).
 
-## Unreleased
+## 1.1.0 - 2026-12-02
+
+Tools and explorer 1.1.0. The specifications are 1.1.0 too: PINS-4 and PINS-5 changed, the others did not (`docs/specs/CHANGELOG.md`). The protocol, the `stateHash` and every existing collection read as before.
 
 - Indexer: reads a `pins-collection/2` genesis (PINS-5 §3.1) when it is started with `--schema pins-collection/2`, on every network. Each piece of such a collection reports its own `contentType`, and the collection reports `schema` in place of `itemType`. With the default schema nothing changes, and `/collection` answers as before. `leafHashV2` and `leafFromDigestsV2` in `packages/protocol/merkle.mjs` compute the leaf of PINS-5 §5.4.
 - Explorer: a piece of a `pins-collection/2` collection is shown by its own content type, like any P2MR Inscription.
+- Indexer, inscriber: `indexer-run` and `price` accept `--schema pins-collection/2` on mainnet, as the `--help` of the indexer already said. Any other schema is a rehearsal mask, and mainnet still refuses it. `isMainnetCollectionSchema` in `packages/inscriber/price.ts` names the two.
+- Documents: the README, `SECURITY.md`, the launch guide, the specifications README and the `/status` example say that the specifications are 1.1.0. `SECURITY.md` lists `1.1.x` as supported.
 - Documents: a guide from a clone to a first P2MR Inscription, on regtest and then on mainnet, seen in the reference explorer (`docs/guides/FIRST-INSCRIPTION.md`). The pinned versions are read again: `@qbit-oss/protocol` 0.1.2, Qbit Wallet v1.0.12, qbit-explorer v1.2.1 and the PINS button on `mempool.qbit.org`, with what Qbit Wallet v1.0.12 can and cannot do with a P2MR Inscription. Qbit Wallet signs `0x83` from v1.0.10 on, which the sale and regtest guides now say.
 
 ## 1.0.1 - 2026-11-16

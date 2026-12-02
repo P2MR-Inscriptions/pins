@@ -685,9 +685,19 @@ export async function indexerReplayV2(plan: PlanDir, collection: CollectionV2, t
       };
       const block = toChainBlock({ hash: height.toString(16).padStart(64, "0"), height, tx: [rpcTx] } as never, (txid, vout) => values.get(`${txid}:${vout}`), plan.network, () => true);
       block.txs.unshift({ txid: (height + 1).toString(16).padStart(64, "e"), inputs: [{ coinbase: true, value: 0n }], outputs: [{ value: block.subsidy, script: Uint8Array.from([0x52, 0x20, ...new Uint8Array(32).fill(7)]) }] });
+      // The indexer keeps the output scripts (an owner's location) and the metadata of what it reads. Both are
+      // views into the transaction bytes, so copies are given and kept, and the bytes of each reveal can be freed.
+      for (const chainTx of block.txs) for (const output of chainTx.outputs) output.script = Uint8Array.from(output.script);
       indexer.applyBlock(block);
       if (tx.kind === "fanout") parsed.outputs.forEach((output, vout) => values.set(`${tx.txid}:${vout}`, output.value));
-      else if (tx.txid !== genesisTxid) for (let n = 0; n < parsed.outputs.length; n++) indexer.releaseBody(`${tx.txid}i${n}`);
+      else if (tx.txid !== genesisTxid) {
+        for (let n = 0; n < parsed.outputs.length; n++) {
+          const id = `${tx.txid}i${n}`;
+          indexer.releaseBody(id);
+          const item = indexer.get(id);
+          if (item?.metadata) item.metadata = Uint8Array.from(item.metadata);
+        }
+      }
       height += 1;
     }
     const view = await collectionView(indexer, { tipHeight: height, blockHash: () => null });

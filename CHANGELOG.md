@@ -20,6 +20,8 @@ Tools 1.3.0. The specifications are 1.2.0: PINS-1 1.1.0, PINS-5 1.2.0 and PINS-6
 - Inscriber: the read-back of a plan folder reports an item whose metadata is not valid CBOR as a failed check that names the reveal, instead of throwing.
 - Inscriber: `unsold-transfer --fee-rate` takes the bounds of `plan` and `preflight`, a whole number of bits per vbyte from 1 to 200.
 - Explorer: `/api/block/<hash>` answers `404` for a hash the node does not know, instead of `500`.
+- Indexer: one function reads a collection genesis of either schema (`genesisOf` in `packages/indexer/collection.ts`); before, `pins-collection/2` had its own copy. No behavior change: the vectors and a mainnet replay to block 171486 give the same state hash and the same record of every P2MR Inscription.
+- Code layout, no behavior change: `packages/inscriber/cli.ts` is split into `cli-*.ts`, `packages/inscriber/plan-dir.ts` into `plan-dir-*.ts` (it still exports the same names), and `explorer/public/app.js` into `app-*.js`. Code is moved as it is; only imports and export keywords change.
 - Documents: the README says the tools are tested on Linux and run on Windows in WSL 2, and `docs/IMPLEMENTING.md` says that the reference code is today the only implementation.
 
 ## 1.2.0 - 2026-12-03

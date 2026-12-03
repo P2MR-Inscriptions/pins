@@ -15,6 +15,8 @@ Tools 1.2.0: the inscriber writes `pins-collection/2` collections. The specifica
 - Explorer: the development mock indexer (`explorer/dev/mock-indexer.ts`) reports the same standard versions as the reference indexer (PINS-1 1.0.1, PINS-4 and PINS-5 1.1.0, PINS-2 and PINS-3 1.0.0), read from `packages/protocol/index.mjs`. The explorer package stays 1.1.0.
 - Documents: the collision record (`docs/specs/collision-check.md`), `CONTRIBUTING.md` and the terminology check name the other envelope format on Qbit by its items, qscriptions, and its marker by its bytes. Wording only: no scan result changes.
 - Specifications 1.1.1: PINS-1 1.0.1 describes its field numbers without citing another envelope format; wording only, no rule or vector changes. `STANDARDS` in `packages/protocol/index.mjs`, the `/status` example in `docs/indexer/API.md`, the README and the launch guide name the new versions.
+- Inscriber sample: `npm run example:collection -- --help` prints the usage and exits 0. A missing `--out` prints the same usage after the error.
+- Documents: `CITATION.cff` records `date-released: 2026-12-03` for version 1.2.0. The explorer changelog notes that the package stays 1.1.0 and that the mock reports the same standard versions as the reference indexer.
 
 ## 1.1.0 - 2026-12-02
 

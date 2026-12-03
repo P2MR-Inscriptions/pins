@@ -163,7 +163,7 @@ export const COMMANDS: CommandHelp[] = [
   },
   {
     name: "price",
-    summary: "Build the plan of the price P2MR Inscription that opens a sale. Offline; it does not broadcast.",
+    summary: "Build the plan of the price P2MR Inscription of a sale. Offline; it does not broadcast.",
     network: "offline",
     options: [
       PUB,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { COMMANDS, commandText, overviewText } from "./help.ts";
 
@@ -14,7 +14,9 @@ function run(...args: string[]) {
 /** Every flag name that the command line reads. */
 function flagsInCode(): Set<string> {
   const found = new Set<string>();
-  for (const file of ["cli.ts", "single.ts"]) {
+  // cli.ts and its modules (cli-*.ts), and single.ts.
+  const cliFiles = readdirSync(new URL(".", import.meta.url)).filter((name) => /^cli(-[a-z-]+)?\.ts$/.test(name));
+  for (const file of [...cliFiles, "single.ts"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
     for (const match of source.matchAll(/\bflag\.([a-z]+)\b|\bflag\["([a-z-]+)"\]|\btext\(flag, "([a-z-]+)"\)/g)) found.add(match[1] ?? match[2] ?? match[3]);
   }

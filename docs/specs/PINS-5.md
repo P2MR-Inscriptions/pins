@@ -5,7 +5,7 @@
 |---|---|
 | Standard | PINS-5 |
 | Title | Collections and Provenance |
-| Version | 1.2.0. The construction below is the format. A collection's root, supply, and reserve groups are inputs, not constants of this document. |
+| Version | 1.2.1. The construction below is the format. A collection's root, supply, and reserve groups are inputs, not constants of this document. |
 | Type | Protocol, normative |
 | License | CC0-1.0 |
 | Requires | PINS-1, PINS-3, PINS-4 |
@@ -83,7 +83,8 @@ separate consensus limit, and it stays far under the 2^30 limit of SLH-DSA bound
   issuer are not items of `G` either way (section 9, rule 3).
 - The genesis map MUST NOT contain `price_bits`, `price_sources`, or `price_time`. There is no public
   market price for native QBT to freeze at launch. The price is a separate P2MR Inscription (PINS-6 §5.1),
-  published when the sale opens. A genesis that includes any of those three keys is not valid.
+  published after the genesis and before the sale opens. A genesis that includes any of those three keys is
+  not valid.
 
 ### 3.1 Genesis with a content type per item (`pins-collection/2`)
 

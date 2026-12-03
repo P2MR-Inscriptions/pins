@@ -183,7 +183,7 @@ test("every JSON answer names the tip it was computed for", async () => {
 test("/status lists the standards the indexer implements and the schema texts it reads", async () => {
   await withApi(async (api) => {
     const { body } = await json<{ standards: { id: string; status: string }[]; schemas: Record<string, string>; height: number }>(`${api.url}/status`);
-    assert.deepEqual(body.standards, [1, 2, 3, 4, 5].map((n) => ({ id: `PINS-${n}`, version: n === 5 ? "1.2.0" : n === 1 || n === 4 ? "1.1.0" : "1.0.0" })));
+    assert.deepEqual(body.standards, [1, 2, 3, 4, 5].map((n) => ({ id: `PINS-${n}`, version: n === 5 ? "1.2.1" : n === 1 || n === 4 ? "1.1.0" : "1.0.0" })));
     assert.deepEqual(body.schemas, {
       collection: "pins-collection/1",
       price: "pins-price/1",

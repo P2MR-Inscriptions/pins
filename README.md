@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Specifications 1.2.0" src="https://img.shields.io/badge/specifications-1.2.0-1ab552">
+  <img alt="Specifications 1.2.1" src="https://img.shields.io/badge/specifications-1.2.1-1ab552">
   <img alt="Code Apache-2.0" src="https://img.shields.io/badge/code-Apache--2.0-blue">
   <img alt="Specifications CC0-1.0" src="https://img.shields.io/badge/specifications-CC0--1.0-lightgrey">
   <img alt="Node.js 22.13 to 24" src="https://img.shields.io/badge/node-22.13%20to%2024-339933">
@@ -38,7 +38,7 @@ PINS is not a consensus change, and Qbit Core does not know about it. Indexers a
 
 | | |
 |---|---|
-| **Specifications** | [PINS-1 to PINS-6](docs/specs/README.md), version 1.2.0 (PINS-5 is 1.2.0, PINS-1, PINS-4 and PINS-6 are 1.1.0, PINS-2 and PINS-3 are 1.0.0), CC0-1.0, with [test vectors](docs/specs/vectors/README.md) |
+| **Specifications** | [PINS-1 to PINS-6](docs/specs/README.md), version 1.2.1 (PINS-5 is 1.2.1, PINS-6 is 1.1.1, PINS-1 and PINS-4 are 1.1.0, PINS-2 and PINS-3 are 1.0.0), CC0-1.0, with [test vectors](docs/specs/vectors/README.md) |
 | **Reference tools** | indexer, inscriber, sale library and a local explorer, TypeScript on Node.js 22.13 to 24, Apache-2.0 |
 | **Verified against** | Qbit Core v1.0.1 (`0439a7e5`), on regtest and by replaying mainnet |
 | **On mainnet** | first envelope at block 161,948. The public example is the collection [Flatbits](docs/examples/flatbits.md): 10,002 P2MR Inscriptions at block 171,486 |
@@ -66,7 +66,7 @@ Each row is built with the tools of this repository and nothing else.
 | A single P2MR Inscription | One body with a content type and optional metadata. No collection, no genesis, no sale. Inscribed with `--single`. | [Single P2MR Inscriptions](docs/guides/SINGLE-INSCRIPTION.md) |
 | A collection without a sale commitment | A genesis P2MR Inscription and its items, all going to the creator (or a holder address). The profile says `"sale": false`: no reserve, no sale secret, no price. | [Launch guide](docs/guides/COLLECTION-LAUNCH.md#a-collection-with-no-sale) |
 | A collection of any file type | A `pins-collection/2` collection from a folder of files: GIF, WebP, PNG, text, audio or any other type, each item with its exact bytes and its own content type. No sale. Inscribed with `--dir`. | [Inscriber](docs/inscriber/README.md#collection-of-any-file-type-pins-collection2) |
-| A collection with a sale commitment | The same, with a reserve, a sale holding address, the sale commitment in the genesis (the SHA-256 of a sale secret) and a price P2MR Inscription that opens the sale. | [Launch guide](docs/guides/COLLECTION-LAUNCH.md#order-of-commands) |
+| A collection with a sale commitment | The same, with a reserve, a sale holding address, the sale commitment in the genesis (the SHA-256 of a sale secret) and a price P2MR Inscription, published before the sale opens. | [Launch guide](docs/guides/COLLECTION-LAUNCH.md#order-of-commands) |
 | A trade of any of the above | A buyer pays and receives a P2MR Inscription in one transaction (a PSBT signed with `0x83`). | [Sell and trade](docs/guides/SALE-AND-TRADE.md) |
 
 ## How it works
@@ -173,7 +173,7 @@ This part is a library in [packages/sale](packages/sale/README.md). `packages/sa
 | [PINS-5](docs/specs/PINS-5.md) | Collections: issuer key, Merkle root, one content type or one per item, reserve, sale order |
 | [PINS-6](docs/specs/PINS-6.md) | PSBT trades: templates and signature types |
 
-- **Version 1.2.0.** The specifications describe what the reference code does and what has been measured on regtest and mainnet. PINS-1 1.1.0 defines the key a reveal leaf binds (§4.5), and PINS-5 1.2.0 and PINS-6 1.1.0 use it for every record a key signs. PINS-5 1.1.0 added `pins-collection/2`, a collection whose items each have their own content type. PINS-5 is 1.2.0, PINS-1, PINS-4 and PINS-6 are 1.1.0, and PINS-2 and PINS-3 stay 1.0.0. Changes to them are recorded in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md). The marker `pins` is fixed because it is in use on mainnet.
+- **Version 1.2.1.** The specifications describe what the reference code does and what has been measured on regtest and mainnet. PINS-1 1.1.0 defines the key a reveal leaf binds (§4.5), and PINS-5 1.2.0 and PINS-6 1.1.0 use it for every record a key signs. PINS-5 1.1.0 added `pins-collection/2`, a collection whose items each have their own content type. PINS-5 is 1.2.1 and PINS-6 is 1.1.1 (wording only), PINS-1 and PINS-4 are 1.1.0, and PINS-2 and PINS-3 stay 1.0.0. Changes to them are recorded in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md). The marker `pins` is fixed because it is in use on mainnet.
 - **Test vectors.** Every vector has a file in [docs/specs/vectors](docs/specs/vectors/README.md), a run on a regtest node recorded in `docs/specs/vectors/regtest/runs.json`, or both. A test recomputes the files on every run. The list is in [docs/specs/README.md](docs/specs/README.md#test-vectors).
 - **Collision scan.** The scan for the marker covers mainnet up to height 171,486 ([collision-check.md](docs/specs/collision-check.md)). Blocks 160,951 to 161,947 hold no envelope.
 - **Worked example.** Flatbits is the first collection inscribed on Qbit mainnet. [docs/examples/flatbits.md](docs/examples/flatbits.md) records its genesis id, Merkle root, heights and the indexer result, and shows how to check them against the public chain. Its 10,002 P2MR Inscriptions are numbered 0 to 10,001 (the global P2MR Inscription number), and its 10,000 items also carry a collection number from 1 to 10,000. The two series are separate, as the example explains. It is not a default of any tool. This repository holds none of its art, keys, seed, price, profile or plan, and a copy of its images can never be an authentic Flatbits item: authenticity is bound to the original genesis and issuer key (PINS-5 §9).

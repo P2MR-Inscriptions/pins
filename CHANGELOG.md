@@ -6,13 +6,14 @@ This file records the reference tools and the repository layout. Specification e
 
 ## Unreleased
 
-Documents, tests and CI only. No code a release runs changes, so the tools stay 1.3.0, the explorer 1.1.1 and the specifications 1.2.0. Every P2MR Inscription, every `stateHash` and every collection read as before.
+Documents, tests and CI, plus the two version numbers that `STANDARDS` reports. No logic a release runs changes, so the tools stay 1.3.0 and the explorer 1.1.1. The specifications are 1.2.1: PINS-5 is 1.2.1 and PINS-6 is 1.1.1, wording only (`docs/specs/CHANGELOG.md`). Every P2MR Inscription, every `stateHash` and every collection read as before.
 
 - `SECURITY.md`: 1.2.x, 1.1.x and 1.0.x are no longer listed as supported. They are affected by GHSA-7m6v-622m-vm78, fixed in 1.3.0, and get no backport.
 - Spelling: the documents, comments, test names and test vector descriptions use US English (for example "reorganization", "neighbor", "canceled"). The node RPC name `prioritisetransaction` and the wallet text "Unrecognised" are quoted as the software writes them. Only description strings of the vectors change; their data is identical.
 - CI: the `check` job also runs the four test vector generators in check mode. `npm test` already compared the files of `scripts/vectors.ts`; the collection and chain files are now compared too.
 - Tests: the RPC test uses the documentation address `192.0.2.20` (RFC 5737) for a node on another machine.
 - README: the explorer is version 1.1.1.
+- Price timing: the specifications and the guides said the price P2MR Inscription is published when the sale opens. It can be published any time after the genesis and before the sale opens (PINS-5 §3, PINS-6 §5.1). The indexer never checked the time, so nothing it reads changes. `/status` reports PINS-5 1.2.1.
 
 ## 1.3.0 - 2026-12-03
 

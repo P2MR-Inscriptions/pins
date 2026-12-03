@@ -5,7 +5,7 @@
 |---|---|
 | Standard | PINS-6 |
 | Title | PSBT Trades (atomic swaps) |
-| Version | 1.1.0 |
+| Version | 1.1.1 |
 | Type | Application, normative for marketplaces and wallets |
 | License | CC0-1.0 |
 | Requires | PINS-1, PINS-3 |
@@ -120,7 +120,8 @@ Native QBT has no public market price that a genesis P2MR Inscription can freeze
 and a ticker search is not a price for this asset. The genesis map MUST NOT carry `price_bits`,
 `price_sources`, or `price_time`.
 
-The issuer publishes one price P2MR Inscription when the sale opens. It is authenticated the same way as
+The issuer publishes one price P2MR Inscription at any time after the genesis and before the sale opens. The
+collection decides when the sale opens. It is authenticated the same way as
 the sale-secret reveal: the reveal leaf binds `K_iss` (PINS-1 §4.5), and the key it binds (the leaf issuer) MUST
 equal the genesis `issuer`. A leaf that binds no key has no leaf issuer. A price P2MR Inscription signed by any other key is ignored.
 
@@ -137,8 +138,8 @@ equal the genesis `issuer`. A leaf that binds no key has no leaf issuer. A price
 
 The protocol fixes no price and no way to set one. A collection that ties its price to a market can
 record, as `price_sources`, one entry per market and the price it listed, and derive `price_bits`
-from them by a rule it publishes to its buyers (for example the median of the listed prices).
-That rule is not part of this specification.
+from them by a rule it publishes to its buyers (for example a fixed USD amount per item, converted at the
+median of the listed prices). That rule is not part of this specification.
 
 No tool and no indexer computes a price or checks `price_bits` against `price_sources`. The issuer
 fills the three fields, and a reader checks only that they are well formed (below).

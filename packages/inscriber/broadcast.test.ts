@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { broadcastPlan, confirmTimeoutMs, PUBLIC_CONFIRM_TIMEOUT_MS, REGTEST_CONFIRM_TIMEOUT_MS } from "./broadcast.ts";
+import { broadcastPlan, confirmTimeoutMs, GENESIS_DEPTH, PUBLIC_CONFIRM_TIMEOUT_MS, REGTEST_CONFIRM_TIMEOUT_MS } from "./broadcast.ts";
 import type { MintPlan } from "./plan.ts";
 import type { Rpc } from "../indexer/follow.ts";
 
@@ -37,17 +37,23 @@ function plan(network: MintPlan["network"], marker = "70696e73"): MintPlan {
   };
 }
 
-function node(chain: string, mode: "confirm-on-send" | "mine"): { rpc: Rpc; events: string[] } {
+function node(chain: string, mode: "confirm-on-send" | "mine", grow = false): { rpc: Rpc; events: string[] } {
   const mempool = new Set<string>();
   const confirmed = new Set<string>();
   const events: string[] = [];
+  const reads = new Map<string, number>();
   const rpc: Rpc = {
     call: async <T>(method: string, params?: unknown[]): Promise<T> => {
       const first = String(params?.[0] ?? "");
       events.push(`${method}:${first}`);
       if (method === "getblockchaininfo") return { chain } as T;
       if (method === "getrawtransaction") {
-        if (confirmed.has(first)) return { blockhash: "bb" } as T;
+        // With `grow`, each read of a confirmed transaction sees one more block on top of it.
+        if (confirmed.has(first)) {
+          const seen = grow ? (reads.get(first) ?? 0) + 1 : 6;
+          reads.set(first, seen);
+          return { blockhash: "bb", confirmations: seen } as T;
+        }
         if (mempool.has(first)) return {} as T;
         throw new Error("No such mempool transaction");
       }
@@ -148,4 +154,16 @@ test("testnet4 takes the launch marker pins, as the indexer and PINS-2 (activati
   assert.equal(events.filter((event) => event.startsWith("sendrawtransaction")).length, 0);
   await broadcastPlan(plan("testnet4", "70696e73"), rpc, { network: "testnet4", typed: "testnet4", log: () => undefined });
   assert.ok(events.includes("sendrawtransaction:genesis"));
+});
+
+test("a public broadcast sends no item before the genesis has GENESIS_DEPTH confirmations", async () => {
+  const { rpc, events } = node("testnet4", "confirm-on-send", true);
+  const slept: number[] = [];
+  await broadcastPlan(plan("testnet4", "70696e73"), rpc, { network: "testnet4", typed: "testnet4", confirmPollMs: 1, sleep: async (ms) => { slept.push(ms); }, log: () => undefined });
+  const genesisReads = events.filter((event) => event === "getrawtransaction:genesis").length;
+  const batchSent = events.indexOf("sendrawtransaction:batch");
+  const sixth = events.reduce((at, event, index) => (event === "getrawtransaction:genesis" ? [...at, index] : at), [] as number[])[GENESIS_DEPTH.testnet4 - 1];
+  assert.ok(genesisReads >= GENESIS_DEPTH.testnet4);
+  assert.ok(batchSent > sixth, "the batch was sent before the genesis had its confirmations");
+  assert.ok(slept.length >= GENESIS_DEPTH.testnet4 - 2);
 });

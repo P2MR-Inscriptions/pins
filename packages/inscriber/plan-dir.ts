@@ -44,7 +44,7 @@ import { itemAddress } from "./destination.ts";
 import { revealWeight, STANDARD_WEIGHT } from "./weight.ts";
 import { parseEnvelopes } from "./script.ts";
 import { COLLECTION_SCHEMA_V2, groupV2, typeSummary, type CollectionV2 } from "./collection-v2.ts";
-import { confirmPollMs, confirmTimeoutMs, lookup, REVEAL_PRIORITY_STEP } from "./broadcast.ts";
+import { confirmationsOf, confirmPollMs, confirmTimeoutMs, GENESIS_DEPTH, lookup, REVEAL_PRIORITY_STEP } from "./broadcast.ts";
 import { assertBroadcastNetwork, rpcChainName, type MintNetwork } from "./network.ts";
 import { nonWitnessSerialization, type Check } from "./preflight.ts";
 
@@ -890,6 +890,9 @@ export async function broadcastPlanDir(dir: string, rpc: Rpc, options: Broadcast
   };
 
   let height = await rpc.call<number>("getblockcount");
+  let tipHash = await rpc.call<string>("getblockhash", [height]);
+  const depth = GENESIS_DEPTH[options.network];
+  let genesisDeep = false;
   let blocks = 0;
   let nextItem = 1;
   let idle = 0;
@@ -901,7 +904,12 @@ export async function broadcastPlanDir(dir: string, rpc: Rpc, options: Broadcast
       if (k === 0 || confirmed.has(plan.fanouts[k - 1].txid)) await ensure("fanout", k);
     }
     if (confirmed.has(plan.fanouts[0].txid)) await ensure("reveal", 0);
-    if (confirmed.has(genesis)) {
+    if (confirmed.has(genesis) && !genesisDeep) {
+      const have = await confirmationsOf(rpc, genesis);
+      genesisDeep = have >= depth;
+      if (!genesisDeep) log(`waiting for ${depth} confirmations of the genesis reveal before the items (${have})`);
+    }
+    if (genesisDeep) {
       while (nextItem < plan.reveals.length && confirmed.has(plan.fanouts[plan.reveals[nextItem].fanout].txid)) {
         const reveal = plan.reveals[nextItem];
         if (pendingBytes > 0 && pendingBytes + reveal.weight > windowBytes && !confirmed.has(reveal.txid)) break;
@@ -910,7 +918,8 @@ export async function broadcastPlanDir(dir: string, rpc: Rpc, options: Broadcast
       }
     }
     if (confirmed.size === ours.size) break;
-    if (pending.size === 0) throw new Error("nothing of this plan is waiting in the mempool, but it is not all confirmed");
+    const deepening = confirmed.has(genesis) && !genesisDeep;
+    if (pending.size === 0 && !deepening) throw new Error("nothing of this plan is waiting in the mempool, but it is not all confirmed");
     // Wait for the next block: mine it on regtest with --mine, or poll the node.
     if (options.mine) {
       const address = String(await rpc.call("getnewaddress", ["inscribe"]));
@@ -919,9 +928,15 @@ export async function broadcastPlanDir(dir: string, rpc: Rpc, options: Broadcast
       await sleep(pollMs);
     }
     const tip = await rpc.call<number>("getblockcount");
+    // A block already read that is no longer on the active chain: what this run knows may be wrong. Stop; a new
+    // run reads the chain afresh.
+    if (tip < height || (await rpc.call<string>("getblockhash", [height])) !== tipHash) {
+      throw new Error(`the chain reorganized: block ${height} is no longer ${tipHash}. Stopped; nothing more was sent. Run broadcast again once the node has settled: it reads what is confirmed afresh`);
+    }
     let progress = false;
     for (let at = height + 1; at <= tip; at++) {
       const hash = await rpc.call<string>("getblockhash", [at]);
+      tipHash = hash;
       const block = await rpc.call<{ tx: string[] }>("getblock", [hash, 1]);
       for (const txid of block.tx) {
         if (!ours.has(txid) || confirmed.has(txid)) continue;
@@ -932,8 +947,9 @@ export async function broadcastPlanDir(dir: string, rpc: Rpc, options: Broadcast
       }
       blocks += 1;
     }
+    const advanced = tip > height;
     height = tip;
-    if (progress) {
+    if (progress || (deepening && advanced)) {
       idle = 0;
       log(`block ${tip}: ${confirmed.size} of ${ours.size} confirmed, ${pending.size} in the mempool`);
     } else {

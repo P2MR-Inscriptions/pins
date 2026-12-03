@@ -45,7 +45,19 @@ The reference inscriber has fourteen commands: `keygen`, `address`, `utxo`, `roo
    makes the regtest miner take the genesis reveal first and the batches in number order.
    That extra priority is not a fee. Without `--mine`, each reveal is confirmed before
    the next one is sent, so a public miner cannot place an item before the genesis.
+   On testnet4 and mainnet no item is sent before the genesis reveal has 6 confirmations
+   (`GENESIS_DEPTH`): if a reorganization took the genesis block away after items were sent,
+   the genesis and the items would go back to the mempool together, a miner could put an
+   item first, and that item would not be an item of the collection (PINS-5 §4, PINS-2 §4.1).
    Running the command again skips a transaction that is already confirmed.
+
+   **Reorganizations.** Every transaction is signed in advance, so a run never sends one that
+   conflicts with another. The broadcast of a plan folder stops with "the chain reorganized"
+   when a block it has read leaves the active chain; wait for the node to settle and run
+   `broadcast` again: it reads what is confirmed afresh and sends nothing twice. After the
+   last reveal, wait 6 confirmations and check `/pieces` on the indexer: every piece must be
+   authentic. A piece that is not (an item placed before the genesis by a deeper
+   reorganization) has to be inscribed again with a new plan for that item.
 
 Qbit Wallet can pay the funding address. It cannot sign the reveal leaves: v1.0.12 does not use the `allowDataBranches` option of `@qbit-oss/protocol` 0.1.2 ([Pinned versions](../PINNED_VERSIONS.md#qbit-wallet-v1012-and-p2mr-inscriptions)).
 

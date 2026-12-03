@@ -34,6 +34,7 @@ import { genesisFieldFromLeaf } from "./preflight.ts";
 import { recoveryFor } from "./reveal.ts";
 import { buildPlan } from "./plan.ts";
 import { parseTransaction } from "../indexer/chain.ts";
+import { GENESIS_DEPTH } from "./broadcast.ts";
 import { broadcastPlanDir, buildPlanDir, indexerReplayV2, manifestDifference, readBackV2, readPlanDir, requiredBitsDir, signedReplay, signPlanDir, txidOfRaw, unsignedReplay, weightChecksDir, writePlanDir } from "./plan-dir.ts";
 
 // Small files of three image types, 2 by 2 pixels, the same bytes as scripts/vectors-collection-v2.ts.
@@ -524,6 +525,17 @@ function fakeNode(chain: string, options: { perBlock?: number; spentByOther?: st
   const spent = new Map<string, string>((options.spentByOther ?? []).map((outpoint) => [outpoint, "ee".repeat(32)]));
   const confirmed = new Set<string>();
   const sent: string[] = [];
+  let forkFrom = Number.POSITIVE_INFINITY;
+  let forks = 0;
+  /** The last block leaves the active chain: its transactions go back to the mempool, and a new block takes its place. */
+  const reorg = () => {
+    const dropped = blocks.pop() ?? [];
+    dropped.forEach((txid) => confirmed.delete(txid));
+    mempool.unshift(...dropped);
+    forkFrom = blocks.length;
+    forks += 1;
+    blocks.push([]);
+  };
   const mine = () => {
     const take = mempool.splice(0, options.perBlock ?? 1_000);
     take.forEach((txid) => confirmed.add(txid));
@@ -536,7 +548,7 @@ function fakeNode(chain: string, options: { perBlock?: number; spentByOther?: st
         case "gettxout": return (spent.has(`${params[0]}:${params[1]}`) ? null : { value: 1 }) as T;
         case "getrawtransaction": {
           const txid = params[0] as string;
-          if (confirmed.has(txid)) return { blockhash: "aa" } as T;
+          if (confirmed.has(txid)) return { blockhash: "aa", confirmations: blocks.length - blocks.findIndex((block) => block.includes(txid)) } as T;
           if (mempool.includes(txid)) return {} as T;
           throw new Error("No such mempool or blockchain transaction");
         }
@@ -556,13 +568,13 @@ function fakeNode(chain: string, options: { perBlock?: number; spentByOther?: st
         case "getnewaddress": return "addr" as T;
         case "generatetoaddress": mine(); return [] as T;
         case "getblockcount": return (blocks.length - 1) as T;
-        case "getblockhash": return `h${params[0]}` as T;
-        case "getblock": return { tx: blocks[Number(String(params[0]).slice(1))] } as T;
+        case "getblockhash": return `h${params[0]}${Number(params[0]) >= forkFrom ? `x${forks}` : ""}` as T;
+        case "getblock": return { tx: blocks[Number.parseInt(String(params[0]).slice(1), 10)] } as T;
         default: throw new Error(`unexpected ${method}`);
       }
     },
   };
-  return { rpc: rpc as never, sent, blocks, mine, confirmed, setStop: (n: number | undefined) => { options.stopAfterSends = n; } };
+  return { rpc: rpc as never, sent, blocks, mine, reorg, confirmed, setStop: (n: number | undefined) => { options.stopAfterSends = n; } };
 }
 
 /** A signed plan folder of the sample, one item per reveal: a fan-out, the genesis and four item reveals. */
@@ -646,6 +658,20 @@ test("broadcast of a plan folder puts many reveals in a block, the genesis first
   await assert.rejects(broadcastPlanDir(out, fresh.rpc, { ...quiet, network: "mainnet", typed: "mainnet" }), /the plan is for regtest, not mainnet/);
 });
 
+test("broadcast of a plan folder stops when a block it read leaves the active chain, and a new run finishes", async () => {
+  const { out, plan } = await signedSample("regtest");
+  const node = fakeNode("regtest");
+  let sleeps = 0;
+  const quiet = { network: "regtest" as const, confirmPollMs: 1, log: () => {} };
+  // The fan-out is mined, then the block that holds the genesis is replaced by an empty one.
+  await assert.rejects(broadcastPlanDir(out, node.rpc, { ...quiet, sleep: async () => { sleeps += 1; if (sleeps === 3) node.reorg(); else node.mine(); } }), /the chain reorganized: block 2 is no longer h2\. Stopped/);
+  assert.equal(node.sent.length, 2 + plan.reveals.length - 1);
+  const again = await broadcastPlanDir(out, node.rpc, { ...quiet, sleep: async () => node.mine() });
+  assert.equal(new Set(node.sent).size, node.sent.length, "nothing was sent twice");
+  assert.equal(again.reveals.length, plan.reveals.length);
+  assert.equal(node.confirmed.size, 1 + plan.reveals.length);
+});
+
 test("a pins-collection/2 plan folder broadcasts on testnet4 with the pins marker, once the network name is typed", async () => {
   const { out, plan } = await signedSample("testnet4");
   assert.equal(plan.marker, "70696e73");
@@ -656,6 +682,10 @@ test("a pins-collection/2 plan folder broadcasts on testnet4 with the pins marke
   assert.deepEqual(node.sent, []);
   await broadcastPlanDir(out, node.rpc, { ...quiet, typed: "testnet4" });
   assert.equal(node.sent.length, 6);
+  // On a public network the items wait until the genesis has GENESIS_DEPTH confirmations.
+  const genesisBlock = node.blocks.findIndex((block) => block.includes(plan.reveals[0].txid));
+  const firstItemBlock = node.blocks.findIndex((block) => block.includes(plan.reveals[1].txid));
+  assert.equal(firstItemBlock - genesisBlock, GENESIS_DEPTH.testnet4);
   // Mining from the tool stays regtest only.
   await assert.rejects(broadcastPlanDir(out, fakeNode("testnet4").rpc, { ...quiet, typed: "testnet4", mine: true }), /regtest only/);
 });

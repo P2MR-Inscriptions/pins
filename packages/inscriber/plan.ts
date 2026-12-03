@@ -14,6 +14,32 @@ import { assertHolder, assertPostage, assertRevealWeight, assertSeparateChange }
 import { itemAddress } from "./destination.ts";
 import type { MintNetwork } from "./network.ts";
 
+
+/** The fee rates a plan accepts, in bits per vbyte: the same range as the `fee rate` row of `preflight`. */
+export const MIN_FEE_RATE = 1;
+/** Above the 10 bit/vB planning example. A larger number is treated as a typo. */
+export const MAX_FEE_RATE = 200;
+
+/**
+ * Dust threshold of a P2MR output in bits (PINS-1 F14): Qbit Core v1.0.1 `GetDustThreshold`, (43 + 3,763) bytes at the
+ * dust relay fee of 750 bits/kvB, rounded up. Every output these plans write is P2MR (restricted-output mode, F15).
+ */
+export const DUST_BITS = 2_855n;
+
+/** Refuse a change output the node would refuse as dust at broadcast, with what is missing. */
+export function assertChangeAboveDust(change: bigint, what: string): void {
+  if (change < DUST_BITS) {
+    throw new Error(`${what} would be ${change} bits, below the P2MR dust threshold of 2,855 bits (PINS-1 F14), so the node would refuse it: fund the plan with at least ${DUST_BITS - change} more bits`);
+  }
+}
+
+/** Refuse, before any plan is written, a fee rate that `preflight` would refuse later. */
+export function assertFeeRate(rate: number): void {
+  if (!Number.isInteger(rate) || rate < MIN_FEE_RATE || rate > MAX_FEE_RATE) {
+    throw new Error(`--fee-rate must be a whole number of bits per vbyte from ${MIN_FEE_RATE} to ${MAX_FEE_RATE}, not ${rate}`);
+  }
+}
+
 export type Utxo = { txid: string; vout: number; value: bigint; script: Uint8Array };
 
 export type PlanOutput = { item: number | null; address: string; value: string };
@@ -172,7 +198,7 @@ export function buildSinglePlan(input: {
 }
 
 function assemble(input: AssembleInput, groups: PlanGroup[], extra: { single?: true }): MintPlan {
-  if (!Number.isFinite(input.feeRate) || input.feeRate <= 0) throw new Error("fee rate must be a positive finite number");
+  assertFeeRate(input.feeRate);
   assertSeparateChange(input.creator, input.sale, input.change);
   assertHolder(input.creator, input.sale, input.holder, input.change);
   if (input.sale === null && input.reserve.size > 0) throw new Error("a collection with no sale has no reserve");
@@ -272,6 +298,7 @@ function fanoutTransaction(input: { network: MintNetwork; feeRate: number; utxo:
   const fee = feeFor(draft.length + 3_800, input.feeRate);
   const change = input.utxo.value - total - fee;
   if (change < 0n) throw new Error("funding utxo cannot cover the fan-out");
+  assertChangeAboveDust(change, "the change of the fan-out");
   const tx: P2mrTransaction = {
     version: 2,
     locktime: 0,

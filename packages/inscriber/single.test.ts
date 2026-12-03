@@ -224,6 +224,8 @@ test("the command line plans and signs a single inscription offline, and refuses
     [["plan", "--single", "--content-type", "text/plain", ...common, "--pub", pub, "--fee-rate", "1", "--out", join(dir, "b.json")], /missing --body/],
     [["plan", "--body", body, ...common, "--pub", pub, "--fee-rate", "1", "--out", join(dir, "c.json")], /add --single/],
     [["assign", "--single"], /not assign/],
+    [["plan", "--single", ...files, ...common, "--pub", pub, "--fee-rate", "0.5", "--out", join(dir, "e.json")], /whole number of bits per vbyte from 1 to 200, not 0.5/],
+    [["plan", "--single", ...files, ...common, "--pub", pub, "--fee-rate", "201", "--out", join(dir, "f.json")], /from 1 to 200, not 201/],
   ] as const) {
     const run = cli([...args]);
     assert.notEqual(run.status, 0, pattern.source);

@@ -36,7 +36,7 @@ import { Indexer } from "../indexer/pins.ts";
 import type { Rpc } from "../indexer/follow.ts";
 import { leafHashV2 } from "../protocol/merkle.mjs";
 import { commitTree, rawWitnessTransaction, recoveryFor, revealWitness, POSTAGE } from "./reveal.ts";
-import { groupLeaf, type PlanOutput, type Utxo } from "./plan.ts";
+import { assertChangeAboveDust, assertFeeRate, groupLeaf, type PlanOutput, type Utxo } from "./plan.ts";
 import { asTransaction, type SignExpectations } from "./sign.ts";
 import { assertMarkerForNetwork, markerHex, PINS_MARKER } from "./marker.ts";
 import { assertHolder, assertPostage, assertRevealWeight, assertSeparateChange } from "./verify.ts";
@@ -156,7 +156,7 @@ type Pass = Omit<DirReveal, "txid" | "raw" | "fanout" | "vout"> & { commitScript
  * dropped. Then the fan-outs and the reveals are built. Nothing but the manifest is held.
  */
 export function buildPlanDir(input: PlanDirInput): PlanDir {
-  if (!Number.isFinite(input.feeRate) || input.feeRate <= 0) throw new Error("fee rate must be a positive finite number");
+  assertFeeRate(input.feeRate);
   assertSeparateChange(input.creator, null, input.change);
   assertHolder(input.creator, null, input.holder, input.change);
   const marker = PINS_MARKER;
@@ -238,6 +238,7 @@ export function buildPlanDir(input: PlanDirInput): PlanDir {
     const rest = spent.value - total - fee;
     if (rest < 0n) throw new Error("funding utxo cannot cover the fan-out");
     if (!last && rest === 0n) throw new Error("funding utxo cannot cover the fan-outs");
+    assertChangeAboveDust(rest, last ? "the change of the last fan-out" : `the output of fan-out ${k + 1} that pays the next one`);
     const raw = rawWitnessTransaction({ version: 2, locktime: 0, inputs: [txInput], outputs: [...outputs, { value: rest, scriptPubKey: tailScript }] }, [[]]);
     const txid = txidOf(raw);
     fanouts.push({

@@ -19,10 +19,9 @@ export { LAUNCH_COLLECTION_SCHEMA, LAUNCH_PRICE_SCHEMA, PRICE_BODY, priceBody, p
 
 export type Check = { name: string; pass: boolean; detail: string };
 
-/** Above the 250 bits/kvB minimum relay. Not a consensus rule. */
-export const MIN_FEE_RATE = 1;
-/** Above the 10 bit/vB planning example. A larger number is treated as a typo. */
-export const MAX_FEE_RATE = 200;
+/** The range of `assertFeeRate` in plan.ts, so a plan and its preflight agree. Above the 250 bits/kvB minimum relay; not a consensus rule. */
+export { MAX_FEE_RATE, MIN_FEE_RATE } from "./plan.ts";
+import { MAX_FEE_RATE, MIN_FEE_RATE } from "./plan.ts";
 /** Standard transaction weight. WITNESS_SCALE_FACTOR is 1, so this is bytes. */
 export const STANDARD_TX_BYTES = 400_000;
 /**

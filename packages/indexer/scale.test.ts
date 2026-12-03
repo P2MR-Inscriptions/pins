@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { startApi } from "./api.ts";
-import { Store } from "./store.ts";
+import { LEAF_ISSUER_RULE, Store } from "./store.ts";
 
 const COUNT = 1_000_000;
 const here = fileURLToPath(import.meta.url);
@@ -43,6 +43,7 @@ function fill(path: string, count: number): void {
     CREATE INDEX inscriptions_location ON inscriptions (loc_txid, loc_vout);
   `);
   db.prepare("INSERT INTO meta (key, value) VALUES ('schema', '1')").run();
+  db.prepare("INSERT INTO meta (key, value) VALUES ('leaf_issuer_rule', ?)").run(LEAF_ISSUER_RULE);
   const insert = db.prepare(`
     INSERT INTO inscriptions (id, number, payload, body, owner_address, loc_state, loc_txid, loc_vout, loc_offset, content_type, created_height, created_index, n, state_line)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)

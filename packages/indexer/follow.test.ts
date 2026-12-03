@@ -465,6 +465,41 @@ test("prefetch may finish out of order, but blocks are applied in height order",
   }
 });
 
+test("a prefetched block that fails before its turn is an error of follow, not of the process", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pins-prefetch-fail-"));
+  const store = new Store(join(dir, "index.sqlite"));
+  const hashes = ["11".repeat(32), "22".repeat(32), "33".repeat(32)];
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  const rpc: Rpc = {
+    call: async <T>(method: string, params?: unknown[]): Promise<T> => {
+      if (method === "getblockchaininfo") return { chain: "regtest", blocks: 2, bestblockhash: hashes[2] } as T;
+      if (method === "getblockcount") return 2 as T;
+      if (method === "getblockhash") return hashes[Number(params?.[0])] as T;
+      if (method === "getblock") {
+        const at = hashes.indexOf(String(params?.[0]));
+        if (at === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          throw new Error("node restarting at 0");
+        }
+        throw new Error(`node restarting at ${at}`);
+      }
+      throw new Error(method);
+    },
+  };
+  try {
+    await assert.rejects(() => follow(store, rpc, 0, "regtest", { prefetch: 8 }), /node restarting at 0/);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(unhandled, []);
+    assert.equal(store.tip(), null);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a reorg during prefetch discards the prefetched window", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pins-reorg-pref-"));
   const store = new Store(join(dir, "index.sqlite"));

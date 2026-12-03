@@ -123,7 +123,7 @@ test("the reference indexer reads the sale reveal and the closing the writers ma
   indexer.inscriptions.set("close", row({ id: "close", contentType: closing.contentType, ...bodyFacts(closing.body), metadata: closing.metadata ?? null, createdHeight: 13 }));
   const view = await collectionView(indexer, cursor);
   assert.equal(view.closingId, "close");
-  assert.notEqual(view.orderStatus, "pending", "the sale reveal was not recognised");
+  assert.notEqual(view.orderStatus, "pending", "the sale reveal was not recognized");
   assert.equal(view.pieces?.filter((piece) => piece.authentic).length, 3);
 });
 

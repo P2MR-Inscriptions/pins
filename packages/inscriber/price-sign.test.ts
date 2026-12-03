@@ -70,7 +70,7 @@ function plan(f: Fixture, over: { price?: boolean; withItems?: boolean } = {}): 
   }));
 }
 
-test("a plan that inscribes only a price is recognised, and no other plan is", async () => {
+test("a plan that inscribes only a price is recognized, and no other plan is", async () => {
   const f = await fixture();
   const price = await plan(f);
   const field = pricePlanField(price);

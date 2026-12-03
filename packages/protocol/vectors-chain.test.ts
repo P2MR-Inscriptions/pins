@@ -84,7 +84,7 @@ test("ownership and numbering vectors: the rules engine reproduces the table and
   }
 });
 
-test("TV2-2: a reorganisation of depth 2 ends in the state of a fresh run, and numbers are reused", () => {
+test("TV2-2: a reorganization of depth 2 ends in the state of a fresh run, and numbers are reused", () => {
   const vector = read("chain.json").reorg;
   const block = (label: string) => chainBlock(vector.blocks[label]);
   const indexer = new Indexer("mainnet");

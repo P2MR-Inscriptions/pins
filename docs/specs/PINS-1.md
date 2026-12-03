@@ -195,7 +195,7 @@ Even tags are **critical**; odd tags are **informational**.
 
 ### 5.1.1 Field values are raw bytes
 
-The value of every field is the byte string of its push. No field value is trimmed, normalised or
+The value of every field is the byte string of its push. No field value is trimmed, normalized or
 validated before it is stored, and no value makes an envelope invalid. Writers SHOULD write an
 ASCII MIME type in field 1. Readers MUST accept any byte string there.
 
@@ -232,7 +232,7 @@ MUST NOT assign a different meaning to any of these numbers.
 - Unknown **odd** tags MUST be ignored.
 - An unknown **even** tag makes the P2MR Inscription **opaque**: it is still recognized, identified,
   numbered and tracked (PINS-2, PINS-3), but its content and fields MUST NOT be interpreted or
-  rendered, because the writer signalled a rule this reader does not know.
+  rendered, because the writer signaled a rule this reader does not know.
 
 ### 5.5 Frozen location rule
 

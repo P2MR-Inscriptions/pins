@@ -107,7 +107,7 @@ section 3 is the same for both.
 - `content_type` MUST be `image/png`. The body MUST be the canonical PNG defined below.
 - `content_encoding` MUST NOT be used.
 - Review renders are not part of the inscribed item and MUST NOT be inscribed.
-- Renderers SHOULD display the image scaled by an integer factor with nearest-neighbour sampling
+- Renderers SHOULD display the image scaled by an integer factor with nearest-neighbor sampling
   (CSS `image-rendering: pixelated`).
 
 ### 5.1 Canonical PNG
@@ -170,7 +170,7 @@ newline. PINS data about the collection
 | Vector | Content | Result |
 |---|---|---|
 | TV4-1 | Canonical CBOR of one item, hashed as PINS-5 §5.1 | `vectors/metadata.json`, `vectors/merkle-leaf.json` |
-| TV4-2 | Canonical PNG of one item, hashed as PINS-5 §5.1 | `vectors/png.json`: a 24×24 image of four opaque colours in 4×4 blocks, its pixels, the canonical file (an indexed PNG of bit depth 2), the SHA-256 of its inflated scanlines (the same for every conforming encoder), the SHA-256 of the file, the canonical metadata of item 1 and the leaf |
+| TV4-2 | Canonical PNG of one item, hashed as PINS-5 §5.1 | `vectors/png.json`: a 24×24 image of four opaque colors in 4×4 blocks, its pixels, the canonical file (an indexed PNG of bit depth 2), the SHA-256 of its inflated scanlines (the same for every conforming encoder), the SHA-256 of the file, the canonical metadata of item 1 and the leaf |
 | TV4-3 | Re-encoded metadata (keys reordered) fails the PINS-5 leaf check | `vectors/authenticity.json`: item 2 with `attributes` before `name`, and item 2 with `value` before `trait_type`, are valid CBOR but not the canonical bytes, so their leaf is not in the leaf list and the piece stays empty. The same item with canonical metadata is authentic |
 
 ## 8. Copyright

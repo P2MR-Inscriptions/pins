@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Backoff for failed explorer content loads (images and text frames).
- * Honours Retry-After when the server sent one (429 and 503 do). Does not use
+ * Honors Retry-After when the server sent one (429 and 503 do). Does not use
  * blob: object URLs, so the page CSP can keep img-src as 'self'.
  */
 
@@ -59,7 +59,7 @@ export async function fetchWithRetry(url, init, opts = {}) {
 }
 
 /**
- * After an <img> error, probe the same URL so Retry-After can be honoured,
+ * After an <img> error, probe the same URL so Retry-After can be honored,
  * then point `img.src` at the URL again (with a cache-busting query). Call
  * `onGiveUp` when retries are exhausted or the status is not 429/503.
  * A cache-busting query is ignored by the content route.

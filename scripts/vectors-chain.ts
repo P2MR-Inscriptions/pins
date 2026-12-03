@@ -2,7 +2,7 @@
 
 /**
  * Vectors that run the reference rules engine over small synthetic chains: ownership (TV3),
- * numbering and flags (TV2-3), reorganisation (TV2-2), a missing witness (TV2-4), the state hash
+ * numbering and flags (TV2-3), reorganization (TV2-2), a missing witness (TV2-4), the state hash
  * (PINS-2 §4.4) and the FIFO outcome of the two trade templates (TV6-2).
  * A synthetic chain is a list of blocks. A transaction lists its inputs (the spent outpoint, its
  * value, and the leaf script when the input is a reveal) and its outputs (value and script).
@@ -273,7 +273,7 @@ function numberingVectors(): Json {
   };
 }
 
-// ---------------------------------------------------------------- TV2-2 and TV2-4: reorganisation, missing witness
+// ---------------------------------------------------------------- TV2-2 and TV2-4: reorganization, missing witness
 
 function chainVectors(): Json {
   const common: Block = { height: 700, label: "tv2-2 common", coinbase: cbFor(0n, p2mr(0xc0)), txs: [reveal("tv2-2 p", 10_000n, [envelope("P")], [out(10_000n, p2mr(0xa1))])] };
@@ -310,7 +310,7 @@ function chainVectors(): Json {
     { id: id("tv2-2 v", 0), location: at("tv2-2 v", 0, 0) },
   ]);
   const fresh = runBlocks([common, b1, b2, b3]);
-  if (hashOf(fresh, b3) !== hashOf(indexer, b3)) throw new Error("TV2-2: the reorganised state differs from a fresh run of branch B");
+  if (hashOf(fresh, b3) !== hashOf(indexer, b3)) throw new Error("TV2-2: the reorganized state differs from a fresh run of branch B");
 
   // TV2-4: a P2MR spend with no witness.
   const pruned: Block = { height: 800, label: "tv2-4 pruned", coinbase: cbFor(0n, p2mr(0xc0)), txs: [reveal("tv2-4 reveal", 10_000n, [envelope("pruned")], [out(10_000n, p2mr(0xa1))])] };
@@ -331,10 +331,10 @@ function chainVectors(): Json {
   strippedJson.txs[1].inputs.forEach((input) => { delete input.leaf_script_hex; input.witness_items = 0; });
 
   return {
-    description: "TV2-2 reorganisation and TV2-4 missing witness, PINS-2 §5 and §6. TV2-2 connects a common block and branch A (two blocks), disconnects branch A tip first, connects branch B (three blocks) and ends in the same state as a fresh run of the common block plus branch B: numbers are reused and the state hash matches. TV2-4 feeds a block whose P2MR spend carries no witness: the engine refuses it and its state does not change.",
+    description: "TV2-2 reorganization and TV2-4 missing witness, PINS-2 §5 and §6. TV2-2 connects a common block and branch A (two blocks), disconnects branch A tip first, connects branch B (three blocks) and ends in the same state as a fresh run of the common block plus branch B: numbers are reused and the state hash matches. TV2-4 feeds a block whose P2MR spend carries no witness: the engine refuses it and its state does not change.",
     spec: "PINS-2 §5, §6",
     reorg: {
-      name: "TV2-2 reorganisation of depth 2",
+      name: "TV2-2 reorganization of depth 2",
       blocks: Object.fromEntries([common, a1, a2, b1, b2, b3].map((block) => [block.label, blockJson(block)])),
       steps,
       fresh_state_hash_equals_final: true,

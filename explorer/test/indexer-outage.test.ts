@@ -160,7 +160,7 @@ test("the snapshot keeps serving what it holds while the indexer is down, and li
   const held = await get(`/api/inscription/${cachedId}`);
   assert.equal(held.status, 200);
   assert.equal(held.body.id, cachedId);
-  // A neighbour read that fails drops the link and does not fail the page.
+  // A neighbor read that fails drops the link and does not fail the page.
   assert.equal((await get("/api/number/0")).status, 200);
   mode = "ok";
   const live = await get(`/api/inscription/${liveId}`);

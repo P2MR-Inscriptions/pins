@@ -32,7 +32,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 
 ## Test vectors
 
-[vectors/](vectors/README.md) holds JSON test vectors that another implementation can check itself against: the Merkle leaf, root and proof, the leaf list, the field 5 reader, canonical metadata, the canonical PNG, the genesis, reveal leaf envelopes, ownership, numbering and reorganisation over synthetic chains, the state hash, authenticity, the trade templates, and the reserve and sale order. They were produced by the reference code, and a test of the repository recomputes them. [vectors/regtest/runs.json](vectors/regtest/runs.json) records runs on a private regtest node. The vectors are examples of the rules above, not rules.
+[vectors/](vectors/README.md) holds JSON test vectors that another implementation can check itself against: the Merkle leaf, root and proof, the leaf list, the field 5 reader, canonical metadata, the canonical PNG, the genesis, reveal leaf envelopes, ownership, numbering and reorganization over synthetic chains, the state hash, authenticity, the trade templates, and the reserve and sale order. They were produced by the reference code, and a test of the repository recomputes them. [vectors/regtest/runs.json](vectors/regtest/runs.json) records runs on a private regtest node. The vectors are examples of the rules above, not rules.
 
 Not defined by PINS 1.2.0: recursion endpoints, delegation details, parent/child (tag 3 stays reserved), and a trustless launch with `OP_CHECKTEMPLATEVERIFY`. No field or rule above depends on them.
 
@@ -74,8 +74,8 @@ Each row is a question about Qbit Core that the specifications depend on, and wh
 | Q6 | Does `p2mrSighash` of `@qbit-oss/protocol` match Core for the custom leaf? | Yes. Every reveal of the runs was signed with it and accepted, and the hand-assembled witness is the one recorded in `raw_hex` | PINS-1 §9.1 |
 | Q7 | Are non-minimal pushes inside an unexecuted branch standard? | Yes: the reveal was accepted and mined, and the indexer read the P2MR Inscription. Indexers accept them (PINS-1 §4.3) | PINS-1 §9.2 |
 | Q8 | Reveal overhead, items per reveal, transactions for one image set | 3,855 bytes of fixed overhead, 625 items per reveal, 18 transactions for the 10,000-item example (PINS-1 §9.5.1) | PINS-1, PINS-4 |
-| Q9 | Genesis and leaf list in one reveal, items in later reveals recognised after the genesis | Done on regtest (the 326,064-byte reveal) and on mainnet: the replay of blocks 161,948 to 171,486 finds the genesis, the leaf list and 10,000 authentic items (PINS-5 §6.2, PINS-2 §4.4) | PINS-5 |
-| Q10 | Reorganisation rollback, and a block without witnesses | A reorganisation of depth 2 on regtest: numbers were reused and the final state hash equals that of a fresh run (TV2-2). A block whose P2MR spend has no witness item is refused and changes nothing (TV2-4) | PINS-2 |
+| Q9 | Genesis and leaf list in one reveal, items in later reveals recognized after the genesis | Done on regtest (the 326,064-byte reveal) and on mainnet: the replay of blocks 161,948 to 171,486 finds the genesis, the leaf list and 10,000 authentic items (PINS-5 §6.2, PINS-2 §4.4) | PINS-5 |
+| Q10 | Reorganization rollback, and a block without witnesses | A reorganization of depth 2 on regtest: numbers were reused and the final state hash equals that of a fresh run (TV2-2). A block whose P2MR spend has no witness item is refused and changes nothing (TV2-4) | PINS-2 |
 | Q11 | Two readings of the rules agree on a chain that covers every edge case | The reference indexer and a second reading of PINS-2 §4.4 give the same state hash on every case of the synthetic vectors and on the mainnet replay (TV2-3, TV3-1 to TV3-5, state hash) | PINS-2, PINS-3 |
 | Q12 | A `0x83` listing completed end to end | TV6-1: a listing signed `SIGHASH_SINGLE\|ANYONECANPAY`, completed with the clean template, mined, and the indexer shows the buyer as owner. TV6-3: the listing is rejected once the seller spends the P2MR Inscription. | PINS-6 |
 | Q13 | Real dust and fee numbers | An output of 2,855 bits is accepted and 2,854 is rejected `dust`. At 3,883 bytes a fee of 970 bits is rejected `min relay fee not met` and 971 is accepted (250 bits/kvB) | PINS-1, PINS-6 |
@@ -89,7 +89,7 @@ Where each vector is. A file in `vectors/` is a check of the reference code agai
 | TV1-1 to TV1-7 | PINS-1 §11 | `vectors/envelope.json` (script level) and `vectors/regtest/runs.json` (regtest runs) |
 | TV1-8 | PINS-1 §4.5, §11 | `vectors/leaf-key.json` (script level) |
 | TV2-1 | PINS-2 §6 | computed in the table of PINS-2 §6 |
-| TV2-2 | PINS-2 §6 | `vectors/chain.json` (synthetic) and `vectors/regtest/runs.json` (regtest reorganisation) |
+| TV2-2 | PINS-2 §6 | `vectors/chain.json` (synthetic) and `vectors/regtest/runs.json` (regtest reorganization) |
 | TV2-3 | PINS-2 §6 | `vectors/numbering.json` |
 | TV2-4 | PINS-2 §6 | `vectors/chain.json` |
 | State hash | PINS-2 §4.4 | `vectors/state-hash.json` |

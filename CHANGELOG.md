@@ -4,6 +4,16 @@
 
 This file records the reference tools and the repository layout. Specification edits are in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md).
 
+## Unreleased
+
+Documents, tests and CI only. No code a release runs changes, so the tools stay 1.3.0, the explorer 1.1.1 and the specifications 1.2.0. Every P2MR Inscription, every `stateHash` and every collection read as before.
+
+- `SECURITY.md`: 1.2.x, 1.1.x and 1.0.x are no longer listed as supported. They are affected by GHSA-7m6v-622m-vm78, fixed in 1.3.0, and get no backport.
+- Spelling: the documents, comments, test names and test vector descriptions use US English (for example "reorganization", "neighbor", "canceled"). The node RPC name `prioritisetransaction` and the wallet text "Unrecognised" are quoted as the software writes them. Only description strings of the vectors change; their data is identical.
+- CI: the `check` job also runs the four test vector generators in check mode. `npm test` already compared the files of `scripts/vectors.ts`; the collection and chain files are now compared too.
+- Tests: the RPC test uses the documentation address `192.0.2.20` (RFC 5737) for a node on another machine.
+- README: the explorer is version 1.1.1.
+
 ## 1.3.0 - 2026-12-03
 
 Tools 1.3.0. The specifications are 1.2.0: PINS-1 1.1.0, PINS-5 1.2.0 and PINS-6 1.1.0 define and use the key a reveal leaf binds (`docs/specs/CHANGELOG.md`). The explorer is 1.1.1, a bug fix and an internal split with no new feature (`explorer/CHANGELOG.md`). Every P2MR Inscription on mainnet, the `stateHash` of every block and every existing collection read as before.
@@ -50,13 +60,13 @@ Tools and explorer 1.1.0. The specifications are 1.1.0 too: PINS-4 and PINS-5 ch
 
 ## 1.0.1 - 2026-11-16
 
-- Indexer: lists, owner and output queries, and the collection records read from a SQLite index (number, owner, location, issuer, created height). The in-memory map holds only the working set of a reorganisation. Bodies stay in the database and are read on demand. The state hash is still the PINS-2 SHA-256 of the whole preimage at every block; unchanged line bytes are reused so the text is not re-encoded. That full digest is a known per-block cost and cannot be bounded without changing the digest. Answers for the existing routes are unchanged when the optional query keys (`sort=latest`, `txid`, `locTxid`, `createdHeight`, `number`) are omitted.
+- Indexer: lists, owner and output queries, and the collection records read from a SQLite index (number, owner, location, issuer, created height). The in-memory map holds only the working set of a reorganization. Bodies stay in the database and are read on demand. The state hash is still the PINS-2 SHA-256 of the whole preimage at every block; unchanged line bytes are reused so the text is not re-encoded. That full digest is a known per-block cost and cannot be bounded without changing the digest. Answers for the existing routes are unchanged when the optional query keys (`sort=latest`, `txid`, `locTxid`, `createdHeight`, `number`) are omitted.
 - Explorer: a preview of the latest 1000 P2MR Inscriptions is kept, not a snapshot of the whole list. Detail, content, address, transaction and block views query the indexer as they are requested. `MAX_INSCRIPTIONS` still caps the collection piece list.
 
 - Indexer: first sync fetches `getblock` verbosity 0 (raw bytes) and reads prevouts from outputs already stored; a block that spends an unknown output is fetched again at verbosity 3 (exact 8-decimal amounts, no float, no `getrawtransaction` fallback). A bounded window of later blocks is prefetched (default 8, `--prefetch` / `PINS_PREFETCH`) and applied in height order. Catch-up writes blocks in bounded SQLite transactions (default 64, atomic per batch, resumes from the last committed tip after a crash). A throttled progress line on stderr reports the catch-up percent from the start height, not from height 0. The state hash of each committed block is still the PINS-2 digest and is still stored per block; unchanged P2MR Inscription lines are reused as bytes so catch-up does not re-encode the whole set. A pruned node may not have undo data.
 
 - Documents: a complete mainnet indexer example with a cookie login, a first-sync note (the HTTP API does not listen until catch-up finishes), the Node SQLite warning, how to copy a Qbit data directory, and a deploy guide (`docs/guides/DEPLOY.md`) with systemd units, a reverse-proxy example, LAN firewall advice, and an SSH tunnel.
-- Explorer: default `RATE_PER_MINUTE` is 2000 and `MAX_CONCURRENCY` is 128, so a 104-image gallery page stays under the limits. Failed content previews are retried with backoff and honour `Retry-After`.
+- Explorer: default `RATE_PER_MINUTE` is 2000 and `MAX_CONCURRENCY` is 128, so a 104-image gallery page stays under the limits. Failed content previews are retried with backoff and honor `Retry-After`.
 - Indexer, inscriber and sale tools: an amount that Qbit Core returns (`value`, `amount`, `fee`) is read as exact bits. The 8-decimal text is kept as text, and a JSON number is accepted only when it names exactly one 8-decimal amount. Funding preflight and the regtest trade no longer round through a float.
 - Explorer: the search box takes the global P2MR Inscription number (`7`, `#7`, `10,001`, `Pins #7`, `P2MR Inscription #7`), an id, a transaction id, an address, or a block. It no longer searches by a collection's own item number.
 - Documents: the indexer does not need `-txindex`. It reads blocks with `getblock` and needs a node that is not pruned. The inscriber and the explorer's transaction page read a confirmed transaction with `getrawtransaction`, which needs `-txindex`. "Private test chain" is now "local test chain", and the Flatbits example, the explorer README and the explorer guide describe the two number series and the search.
@@ -66,7 +76,7 @@ Tools and explorer 1.1.0. The specifications are 1.1.0 too: PINS-4 and PINS-5 ch
 First public release of the PINS reference tools and specifications.
 
 - Specifications PINS-1 to PINS-6 under `docs/specs/` (CC0-1.0), version 1.0.0, with test vectors and a record of regtest runs.
-- Indexer (`packages/indexer`): follows a local Qbit Core v1.0.1 node, applies PINS-1 to PINS-3, serves a read-only API on `127.0.0.1`, and publishes a `stateHash` (PINS-2 §4.4) per tip. Bodies are read from SQLite on demand. Blocks apply atomically and reorganisations are undone from the stored undo log.
+- Indexer (`packages/indexer`): follows a local Qbit Core v1.0.1 node, applies PINS-1 to PINS-3, serves a read-only API on `127.0.0.1`, and publishes a `stateHash` (PINS-2 §4.4) per tip. Bodies are read from SQLite on demand. Blocks apply atomically and reorganizations are undone from the stored undo log.
 - Inscriber (`packages/inscriber`): fourteen commands (`keygen`, `address`, `utxo`, `root`, `assign`, `plan`, `sign`, `broadcast`, `preflight`, `price`, `unsold-address`, `sale-reveal`, `unsold-transfer`, `close`) with full `--help`. The last four close a sale and a collection (PINS-5 §7 and §8.5): the unsold-address commitment, the sale reveal, the transfer of the unsold items as unsigned PSBTs, and the closing P2MR Inscription. `preflight --record` checks the three records before `broadcast`. The sale guide shows how to pay the plain fee coins of the transfer and how to confirm with the indexer that none carries a P2MR Inscription. Single P2MR Inscriptions (`--single`), collections with and without a sale commitment, an offline signer, encrypted keyfiles (scrypt N=2^17).
 - Node login: cookie or user and password, read for every call, in the indexer, the inscriber, the trade example and the explorer (`docs/guides/NODE-LOGIN.md`).
 - Sale library (`packages/sale`): builds and checks `0x83` PSBT trades (PINS-6).

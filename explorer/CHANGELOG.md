@@ -2,7 +2,15 @@
 
 # Changelog
 
-The package version is 1.1.0. The 1.2.0 and 1.3.0 tools releases leave it there. The development mock indexer (`dev/mock-indexer.ts`) now reports the same standard versions as the reference indexer; the root [CHANGELOG.md](../CHANGELOG.md) records that wording.
+The package version is 1.1.1, released with tools 1.3.0. The 1.2.0 tools release left it at 1.1.0. The development mock indexer (`dev/mock-indexer.ts`) now reports the same standard versions as the reference indexer; the root [CHANGELOG.md](../CHANGELOG.md) records that wording.
+
+## 1.1.1 - 2026-12-03
+
+A bug fix and an internal change. No new feature, and nothing changes in what the pages show.
+
+- `/api/block/<hash>` answers `404` for a block hash the node does not know (node RPC error -5), instead of `500`. Any other node error is still `500`.
+- `public/app.js` is split into modules: `app-dom.js`, `app-labels.js`, `app-media.js`, `app-home.js`, `app-pages.js` and `app-status.js`. The code is moved as it is. A deployment that copies `public/` file by file must copy the new files too.
+- The tests that read the page script read `app.js` and its modules (`test/app-source.ts`).
 
 ## 1.1.0 - 2026-12-02
 

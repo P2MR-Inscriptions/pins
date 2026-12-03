@@ -16,7 +16,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 | Output type | P2MR, witness v2, leaf version `0xc0` |
 | Signatures | SLH-DSA-SHA2-128s-bounded30 (`OP_CHECKSIGPQC`) |
 | Specification license | CC0-1.0 |
-| Version | 1.1.1. PINS-1 through PINS-6 are one release: PINS-4 and PINS-5 are 1.1.0, PINS-1 is 1.0.1, the others 1.0.0. The verification record and the test vectors are listed below. |
+| Version | 1.2.0. PINS-1 through PINS-6 are one release: PINS-5 is 1.2.0, PINS-1, PINS-4 and PINS-6 are 1.1.0, PINS-2 and PINS-3 are 1.0.0. The verification record and the test vectors are listed below. |
 | Verified against | Qbit Core v1.0.1 (`Qbit-Org/qbit`, `0439a7e5`), reviewed 15 November 2026; `@qbit-oss/protocol`, `@qbit-oss/pqc`, `@qbit-oss/api` 0.1.1 |
 
 ## Standards
@@ -34,7 +34,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 
 [vectors/](vectors/README.md) holds JSON test vectors that another implementation can check itself against: the Merkle leaf, root and proof, the leaf list, the field 5 reader, canonical metadata, the canonical PNG, the genesis, reveal leaf envelopes, ownership, numbering and reorganisation over synthetic chains, the state hash, authenticity, the trade templates, and the reserve and sale order. They were produced by the reference code, and a test of the repository recomputes them. [vectors/regtest/runs.json](vectors/regtest/runs.json) records runs on a private regtest node. The vectors are examples of the rules above, not rules.
 
-Not defined by PINS 1.1.1: recursion endpoints, delegation details, parent/child (tag 3 stays reserved), and a trustless launch with `OP_CHECKTEMPLATEVERIFY`. No field or rule above depends on them.
+Not defined by PINS 1.2.0: recursion endpoints, delegation details, parent/child (tag 3 stays reserved), and a trustless launch with `OP_CHECKTEMPLATEVERIFY`. No field or rule above depends on them.
 
 ## Two dimensions
 
@@ -87,6 +87,7 @@ Where each vector is. A file in `vectors/` is a check of the reference code agai
 | Vector | Standard | Where |
 |---|---|---|
 | TV1-1 to TV1-7 | PINS-1 §11 | `vectors/envelope.json` (script level) and `vectors/regtest/runs.json` (regtest runs) |
+| TV1-8 | PINS-1 §4.5, §11 | `vectors/leaf-key.json` (script level) |
 | TV2-1 | PINS-2 §6 | computed in the table of PINS-2 §6 |
 | TV2-2 | PINS-2 §6 | `vectors/chain.json` (synthetic) and `vectors/regtest/runs.json` (regtest reorganisation) |
 | TV2-3 | PINS-2 §6 | `vectors/numbering.json` |

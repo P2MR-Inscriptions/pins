@@ -190,6 +190,28 @@ function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
   return true;
 }
 
+/**
+ * PINS-1 §4.5: the key a reveal leaf binds, as lowercase hex, or "" when the leaf binds none. A leaf binds a key only
+ * when it is exactly `<key:32> OP_CHECKSIGPQC` (`20 <32 bytes> b3`) followed by zero or more unexecuted data branches
+ * `OP_FALSE OP_IF <push>* OP_ENDIF`, with `OP_FALSE` the single byte `0x00` and only push instructions inside. Such a
+ * leaf can be spent only with a valid signature of that key. Any other code after the key check (`OP_DROP OP_1`,
+ * `OP_NOT`, an `OP_ELSE` branch, an OP_SUCCESS opcode, a second key) could make the leaf spendable without it.
+ */
+export function leafSigningKey(script: Uint8Array | undefined): string {
+  if (!script || script.length < 34 || script[0] !== 32 || script[33] !== OP_CHECKSIGPQC) return "";
+  const program = decodeScript(script.subarray(34));
+  if (!program) return "";
+  let i = 0;
+  while (i < program.length) {
+    if (program[i].opcode !== OP_FALSE || program[i + 1]?.opcode !== OP_IF) return "";
+    i += 2;
+    while (i < program.length && program[i].data !== null) i += 1;
+    if (program[i]?.opcode !== OP_ENDIF) return "";
+    i += 1;
+  }
+  return Array.from(script.subarray(1, 33), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** PINS-1 §4. Walk every candidate. A failed candidate resumes one instruction later. */
 export function parseEnvelopes(script: Uint8Array, expectedMarker: Uint8Array = MARKER): ParsedEnvelope[] {
   const program = decodeScript(script);

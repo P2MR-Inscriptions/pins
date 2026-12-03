@@ -6,7 +6,7 @@ This repository is the protocol. It does not name a collection, a Merkle root, o
 
 This guide is for anyone who wants to launch their own collection: your own images, your own profile, your own issuer key, your own addresses. Rehearse on regtest first. The public example, [Flatbits](../examples/flatbits.md), shows what a finished mainnet collection looks like on chain and what an indexer reports for it, so you can check your own result against the same kind of record. It is not a template that this repository ships: its art, keys, profile and plan are not here. To inscribe a single P2MR Inscription with no collection, use `--single` (see [Single P2MR Inscriptions](SINGLE-INSCRIPTION.md)).
 
-The specifications are PINS-1 to PINS-6, version 1.1.1, with their test vectors ([list](../specs/README.md#test-vectors)). Read them before a mainnet launch, and do the launch on a network you control first.
+The specifications are PINS-1 to PINS-6, version 1.2.0, with their test vectors ([list](../specs/README.md#test-vectors)). Read them before a mainnet launch, and do the launch on a network you control first.
 
 ## Profile
 
@@ -143,7 +143,7 @@ The tools inscribe, index and check. Some things around a launch are outside the
 - **It holds no collection.** No name, root, supply, reserve, price, art or key of any collection is in the tools. [Flatbits](../examples/flatbits.md) is a record of public chain data, not a default.
 - **It does not choose for you.** The sale length, the price, the reserve groups and the address for unsold items are terms of your collection, and the protocol fixes none of them.
 - **It is not a hosted service.** The indexer and the explorer run on your machine and listen on `127.0.0.1` only. Nothing here broadcasts for you except `broadcast`, and nothing undoes what it broadcast.
-- **It does not read what PINS 1.1.1 leaves undefined:** recursion endpoints, delegation details and parent and child links ([docs/specs/README.md](../specs/README.md)). The indexer does not act on a field you write for them.
+- **It does not read what PINS 1.2.0 leaves undefined:** recursion endpoints, delegation details and parent and child links ([docs/specs/README.md](../specs/README.md)). The indexer does not act on a field you write for them.
 - **It is not published to npm.** Run it from a checkout.
 
 Before a launch on mainnet, go through [the mainnet launch checklist](MAINNET-CHECKLIST.md).

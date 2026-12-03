@@ -43,7 +43,7 @@ curl -s "$INDEXER/inscriptions?limit=5&offset=0"        # all of them, by number
 - `owner` is an address of the network the indexer follows (`qbrt1…` on regtest). It matches the address of the output where the P2MR Inscription is now, so it follows a trade.
 - `/inscription/{id}` answers `404` while the reveal is not confirmed or indexed. `/status` has `height` and `inscriptions`, to see that the indexer has caught up with your node.
 - `location.state` is `located` (with `txid`, `vout` and `offset`) while the P2MR Inscription sits in an output, and another value (for example `burned`, `unbound` or `lost`) when it does not. `/output/{txid}:{vout}` lists what an output holds and says whether the indexer knows the output ([Output](#output)).
-- On a chain with more than one collection, `/collection` and `/pieces` answer for the genesis given with `--genesis` only. Everything else is not limited by it.
+- On a chain with more than one collection, `/collection` and `/pieces` answer for the genesis given with `--genesis` only. Everything else is not limited by it. Without `--genesis` they use the first valid genesis in chain order, which anyone can inscribe, so set it in production.
 
 The explorer shows the same: [regtest guide, section 8](../guides/REGTEST.md#8-find-what-you-inscribed).
 
@@ -92,10 +92,12 @@ paths:
           description: Optional. latest lists by created height, created index, n and number, descending. Omitted, the list is by number.
         - in: query
           name: txid
-          schema: { type: string }
+          schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+          description: Optional. The P2MR Inscriptions created by this transaction. 64 lowercase hex digits.
         - in: query
           name: locTxid
-          schema: { type: string }
+          schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+          description: Optional. The P2MR Inscriptions that sit in an output of this transaction. 64 lowercase hex digits.
         - in: query
           name: createdHeight
           schema: { type: integer }
@@ -104,7 +106,7 @@ paths:
           schema: { type: integer }
       responses:
         "200": { description: "List with total, offset and limit" }
-        "400": { description: Bad offset or limit }
+        "400": { description: Bad offset, limit, createdHeight or number, or a txid or locTxid that is not 64 lowercase hex digits }
   /output/{outpoint}:
     get:
       summary: What the indexer knows about one output, and the P2MR Inscriptions at it, by number. Every row unless limit is given.
@@ -184,7 +186,7 @@ Three endpoints return lists: `/inscriptions` (the path is fixed; it lists P2MR 
 
 - **Digits only.** `1e1`, `0x10`, `-1`, `1.5`, ` 5` and an empty value are refused with `400` and `{ "error": "offset must be a whole number from 0 and limit a whole number from 1 to 1000" }`. A `limit` of 1001 or more is refused too: it is never cut down to 1000 without saying so.
 - **The answer says what it holds.** Every list answer has `total` (the rows of the whole list, after the `owner` or `authentic` filter, or the other `/inscriptions` filters when they are set), `offset`, and `limit` (the limit that applied, or `null` when the request set none). The rows are under `inscriptions` (`/inscriptions`, `/output/{outpoint}`) or `pieces` (`/pieces`). An `offset` at or past `total` gives an empty list and the same `total`.
-- **Order.** `/inscriptions` and `/output/{outpoint}` list by P2MR Inscription number, `/pieces` by piece number. The order does not change between two pages read at the same tip. `/inscriptions` also accepts `sort=latest` (created height, created index, n, then number, all descending). When that key and the optional filters `txid`, `locTxid`, `createdHeight` and `number` are omitted, the list is the same as before.
+- **Order.** `/inscriptions` and `/output/{outpoint}` list by P2MR Inscription number, `/pieces` by piece number. The order does not change between two pages read at the same tip. `/inscriptions` also accepts `sort=latest` (created height, created index, n, then number, all descending). When that key and the optional filters `txid`, `locTxid`, `createdHeight` and `number` are omitted, the list is the same as before. `txid` and `locTxid` must be exactly 64 lowercase hex digits; anything else is `400` with `{ "error": "txid and locTxid must be 64 lowercase hex digits" }`, so a filter never matches more than one txid.
 - **With no `limit`.** `/pieces` gives 100 rows. `/inscriptions` and `/output/{outpoint}` give every row. A list is never cut short without a `total` to say so. The whole list is not bounded: for the public example (10,002 P2MR Inscriptions) it is 14.7 MB, and it grows with the chain. New code should always send `limit`. `limit=1000` is a good page.
 - **Keys.** The existing keys are unchanged. `total`, `offset` and `limit` were added to `/inscriptions` and `/output/{outpoint}`; `/pieces` had them. `/output/{outpoint}` also has `known` and `spent` ([Output](#output)).
 
@@ -259,7 +261,7 @@ GET /output/<txid>:0?limit=1000
 | `schemas` | The `schema` texts of the records it reads from field 5. |
 
 ```
-"standards": [ { "id": "PINS-1", "version": "1.0.1" }, { "id": "PINS-2", "version": "1.0.0" }, { "id": "PINS-3", "version": "1.0.0" }, { "id": "PINS-4", "version": "1.1.0" }, { "id": "PINS-5", "version": "1.1.0" } ],
+"standards": [ { "id": "PINS-1", "version": "1.1.0" }, { "id": "PINS-2", "version": "1.0.0" }, { "id": "PINS-3", "version": "1.0.0" }, { "id": "PINS-4", "version": "1.1.0" }, { "id": "PINS-5", "version": "1.2.0" } ],
 "schemas": { "collection": "pins-collection/1", "price": "pins-price/1", "leafList": "pins-leaflist/1", "saleReveal": "pins-sale-reveal/1", "close": "pins-close/1" }
 ```
 

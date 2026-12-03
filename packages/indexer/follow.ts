@@ -80,14 +80,18 @@ export async function follow(store: Store, rpc: Rpc, activationHeight = 0, netwo
     const last = Math.min(from + prefetch - 1, tipHeight);
     for (let height = from; height <= last; height += 1) {
       if (inflight.has(height)) continue;
-      inflight.set(height, (async () => {
+      const fetched = (async () => {
         const hash = await rpc.call<string>("getblockhash", [height]);
         hashAt.set(height, hash);
         if (byHex.has(hash) || byVerbose.has(hash)) return;
         const got = await rpc.call<string | RpcBlock>("getblock", [hash, 0]);
         if (typeof got === "string") byHex.set(hash, got);
         else byVerbose.set(hash, got);
-      })());
+      })();
+      // A block fetched ahead may fail before the loop waits for it, or after its window was dropped.
+      // The loop sees the error when it reaches that height; it must not end the process before then.
+      fetched.catch(() => undefined);
+      inflight.set(height, fetched);
     }
   };
   store.startCommitBatch(commitBatch);

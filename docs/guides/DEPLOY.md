@@ -72,7 +72,9 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-`--genesis` is the Flatbits genesis, the public example. Point it at your own genesis id when you feature another collection, or drop the flag if you are not following one collection. The same command as a foreground run, with the default data directory, is in [the Flatbits example](../examples/flatbits.md#verify-the-example).
+`--genesis` is the Flatbits genesis, the public example. Point it at your own genesis id when you feature another collection. Always set it in production: without it, `/collection` and `/pieces` use the first valid genesis in chain order, and anyone can inscribe a genesis. Drop it only when you do not serve a collection at all; the indexer then prints a note at start on testnet4 and mainnet. The same command as a foreground run, with the default data directory, is in [the Flatbits example](../examples/flatbits.md#verify-the-example).
+
+**Upgrading from 1.2.0 or earlier.** Index again into a new database file. The leaf issuer of a P2MR Inscription is computed once, when its reveal is indexed, and stored. Before 1.3.0 it was the key at the start of the reveal leaf, even when the leaf does not bind that key (PINS-1 §4.5), so an older database may keep an issuer that 1.3.0 would not give. The `stateHash` does not include the leaf issuer, so it cannot show the difference. 1.3.0 refuses to open a database written by an older version that holds any P2MR Inscription, and says so. Start the new version with another `--db` path, wait until `/status` reports the node's height, switch the service to it, then delete the old file. On mainnet the first catch-up from the activation height takes hours.
 
 ## Explorer
 

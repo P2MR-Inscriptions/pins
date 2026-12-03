@@ -241,13 +241,24 @@ const GENESIS_KEYS = ["schema", "name", "supply", "first", "name_prefix", "root"
 const GENESIS_KEYS_WITH_SALE = [...GENESIS_KEYS, "sale_commitment"];
 
 
+/** The keys of a pins-collection/2 genesis, in order (PINS-5 §3.1): those of pins-collection/1 without `item_type`. */
+const GENESIS_KEYS_V2 = ["schema", "name", "supply", "first", "name_prefix", "root", "issuer"];
+const GENESIS_KEYS_V2_WITH_SALE = [...GENESIS_KEYS_V2, "sale_commitment"];
+
 /**
  * Genesis parameters come only from field 5. A JSON body, earlier or not, is not a source.
- * The eight base keys come first, in order. `sale_commitment` is optional, and so is `reserve`,
+ * The base keys come first, in order. `sale_commitment` is optional, and so is `reserve`,
  * which comes last. A genesis without `sale_commitment` declares no sale. The issuer text must
  * be the reveal key.
+ *
+ * pins-collection/1 (and a rehearsal schema): eight base keys, ending with a non-empty `item_type`.
+ * pins-collection/2 (PINS-5 §3.1): the seven base keys without `item_type`; a map with one is not a
+ * pins-collection/2 genesis, and a pins-collection/1 genesis is never read under that schema.
  */
 function genesisOf(indexer: Indexer): Genesis | null {
+  const v2 = indexer.collectionSchema === COLLECTION_SCHEMA_V2;
+  const baseKeys = v2 ? GENESIS_KEYS_V2 : GENESIS_KEYS;
+  const saleKeys = v2 ? GENESIS_KEYS_V2_WITH_SALE : GENESIS_KEYS_WITH_SALE;
   const found = indexer.select({ hasMetadata: true, contentType: "application/json", order: "created" })
     .filter((item) => hasContentType(item, "application/json"));
   for (const item of found) {
@@ -264,82 +275,17 @@ function genesisOf(indexer: Indexer): Genesis | null {
     if (field.schema !== indexer.collectionSchema || carriesPrice(field)) continue;
     const keys = Object.keys(field);
     const withoutReserve = keys.filter((key) => key !== "reserve").join(",");
-    const declaresSale = withoutReserve === GENESIS_KEYS_WITH_SALE.join(",");
-    if (!declaresSale && withoutReserve !== GENESIS_KEYS.join(",")) continue;
+    const declaresSale = withoutReserve === saleKeys.join(",");
+    if (!declaresSale && withoutReserve !== baseKeys.join(",")) continue;
     if (field.reserve !== undefined && keys[keys.length - 1] !== "reserve") continue;
     const { name, supply, first, root, issuer } = field;
     const namePrefix = field.name_prefix;
-    const itemType = field.item_type;
-    if (typeof name !== "string" || name.length === 0) continue;
-    if (typeof supply !== "number" || !Number.isSafeInteger(supply) || supply < 1 || !Number.isSafeInteger(supply * 32)) continue;
-    if (typeof first !== "number" || !Number.isSafeInteger(first) || first < 0) continue;
-    if (typeof namePrefix !== "string" || typeof itemType !== "string" || itemType.length === 0) continue;
-    if (typeof root !== "string" || !HEX32.test(root)) continue;
-    if (typeof issuer !== "string" || !HEX32.test(issuer) || issuer !== item.leafIssuer) continue;
-    let saleCommitment = "";
-    if (declaresSale) {
-      if (typeof field.sale_commitment !== "string" || !HEX32.test(field.sale_commitment)) continue;
-      saleCommitment = field.sale_commitment;
-    }
-    let reserve: ReserveDecl | undefined;
-    if (field.reserve !== undefined) {
-      try {
-        reserve = readReserve(field.reserve);
-      } catch {
-        continue;
-      }
-    }
-    return {
-      inscription: item,
-      name,
-      supply,
-      first,
-      namePrefix,
-      root,
-      issuer,
-      itemType,
-      saleCommitment,
-      reserve,
-    };
-  }
-  return null;
-}
-
-/** The keys of a pins-collection/2 genesis, in order (PINS-5 §3.1): those of pins-collection/1 without `item_type`. */
-const GENESIS_KEYS_V2 = ["schema", "name", "supply", "first", "name_prefix", "root", "issuer"];
-const GENESIS_KEYS_V2_WITH_SALE = [...GENESIS_KEYS_V2, "sale_commitment"];
-
-/**
- * PINS-5 §3.1. The same reading as `genesisOf`, for the schema `pins-collection/2`: seven base keys in
- * order, then `sale_commitment` and `reserve`, each optional. There is no `item_type`. A map with one
- * is not a pins-collection/2 genesis. A pins-collection/1 genesis is never read here.
- */
-function genesisOfV2(indexer: Indexer): Genesis | null {
-  const found = indexer.select({ hasMetadata: true, contentType: "application/json", order: "created" })
-    .filter((item) => hasContentType(item, "application/json"));
-  for (const item of found) {
-    if (indexer.genesisId && item.id !== indexer.genesisId) continue;
-    if (item.flags.includes("reinscription") || item.flags.includes("opaque") || !item.metadata) continue;
-    let field: Record<string, unknown>;
-    try {
-      const decoded = decodeCbor(item.metadata);
-      if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) continue;
-      field = decoded as Record<string, unknown>;
-    } catch {
-      continue;
-    }
-    if (field.schema !== COLLECTION_SCHEMA_V2 || carriesPrice(field)) continue;
-    const keys = Object.keys(field);
-    const withoutReserve = keys.filter((key) => key !== "reserve").join(",");
-    const declaresSale = withoutReserve === GENESIS_KEYS_V2_WITH_SALE.join(",");
-    if (!declaresSale && withoutReserve !== GENESIS_KEYS_V2.join(",")) continue;
-    if (field.reserve !== undefined && keys[keys.length - 1] !== "reserve") continue;
-    const { name, supply, first, root, issuer } = field;
-    const namePrefix = field.name_prefix;
+    const itemType = v2 ? "" : field.item_type;
     if (typeof name !== "string" || name.length === 0) continue;
     if (typeof supply !== "number" || !Number.isSafeInteger(supply) || supply < 1 || !Number.isSafeInteger(supply * 32)) continue;
     if (typeof first !== "number" || !Number.isSafeInteger(first) || first < 0) continue;
     if (typeof namePrefix !== "string") continue;
+    if (!v2 && (typeof itemType !== "string" || itemType.length === 0)) continue;
     if (typeof root !== "string" || !HEX32.test(root)) continue;
     if (typeof issuer !== "string" || !HEX32.test(issuer) || issuer !== item.leafIssuer) continue;
     let saleCommitment = "";
@@ -363,10 +309,10 @@ function genesisOfV2(indexer: Indexer): Genesis | null {
       namePrefix,
       root,
       issuer,
-      itemType: "",
+      itemType: itemType as string,
       saleCommitment,
       reserve,
-      version: 2,
+      ...(v2 ? { version: 2 as const } : {}),
     };
   }
   return null;
@@ -498,7 +444,7 @@ function metaOf(item: Inscription): { name?: string; attributes?: { trait_type: 
 
 export async function collectionView(indexer: Indexer, cursor: ChainCursor, profile?: CollectionProfile | null): Promise<CollectionView> {
   const base = { sale: "waiting_for_wallet" as const, saleNote: SALE_NOTE };
-  const genesis = indexer.collectionSchema === COLLECTION_SCHEMA_V2 ? genesisOfV2(indexer) : genesisOf(indexer);
+  const genesis = genesisOf(indexer);
   if (!genesis) return { status: "absent", ...base };
   const leafList = leafListOf(indexer, genesis);
   const seed = saleRevealOf(indexer, genesis);

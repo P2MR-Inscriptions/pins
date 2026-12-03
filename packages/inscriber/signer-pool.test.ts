@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+// A signing thread that stops without answering must fail the run, not leave it waiting forever.
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import test from "node:test";
+import { SignerPool } from "./plan-dir.ts";
+
+function workerScript(body: string): URL {
+  const path = join(mkdtempSync(join(tmpdir(), "pins-signer-")), "worker.mjs");
+  writeFileSync(path, `import { parentPort } from "node:worker_threads";\n${body}\n`);
+  return pathToFileURL(path);
+}
+
+/** Settles with the outcome, or with "hang" when nothing happens within `ms`. */
+function within<T>(promise: Promise<T>, ms: number): Promise<{ value?: T; error?: Error } | "hang"> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise.then((value) => ({ value }), (error: Error) => ({ error })),
+    new Promise<"hang">((done) => { timer = setTimeout(() => done("hang"), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+const DIGEST = new Uint8Array(32);
+
+test("a signing thread that exits while it holds a digest fails the signature, and the ones still waiting", async () => {
+  const pool = new SignerPool(new Uint8Array(32), 1, workerScript('parentPort.on("message", () => process.exit(3));'));
+  try {
+    const first = within(pool.sign(DIGEST), 5000);
+    const second = within(pool.sign(DIGEST), 5000);
+    for (const outcome of [await first, await second]) {
+      assert.notEqual(outcome, "hang", "the pool waited forever");
+      assert.match((outcome as { error: Error }).error.message, /a signing thread stopped \(exit code 3\) before it returned a signature/);
+    }
+    const later = await within(pool.sign(DIGEST), 5000);
+    assert.notEqual(later, "hang");
+    assert.match((later as { error: Error }).error.message, /a signing thread stopped/);
+  } finally {
+    await pool.close();
+  }
+});
+
+test("a signing thread that exits before its first digest fails the signature instead of waiting", async () => {
+  const pool = new SignerPool(new Uint8Array(32), 2, workerScript("process.exit(0);"));
+  try {
+    await new Promise((done) => setTimeout(done, 300));
+    const outcome = await within(pool.sign(DIGEST), 5000);
+    assert.notEqual(outcome, "hang", "the pool waited forever");
+    assert.match((outcome as { error: Error }).error.message, /a signing thread stopped \(exit code 0\)/);
+  } finally {
+    await pool.close();
+  }
+});
+
+test("a signing thread that throws fails the signature with that error", async () => {
+  const pool = new SignerPool(new Uint8Array(32), 1, workerScript('parentPort.on("message", () => { throw new Error("boom in the thread"); });'));
+  try {
+    const outcome = await within(pool.sign(DIGEST), 5000);
+    assert.notEqual(outcome, "hang");
+    assert.match((outcome as { error: Error }).error.message, /boom in the thread/);
+  } finally {
+    await pool.close();
+  }
+});
+
+test("a pool whose threads answer still signs", async () => {
+  const pool = new SignerPool(new Uint8Array(32), 2, workerScript('parentPort.on("message", (m) => parentPort.postMessage({ signature: new Uint8Array([m.digest.length]) }));'));
+  try {
+    const signatures = await Promise.all([pool.sign(DIGEST), pool.sign(DIGEST), pool.sign(DIGEST)]);
+    assert.deepEqual(signatures.map((s) => [...s]), [[32], [32], [32]]);
+  } finally {
+    await pool.close();
+  }
+});

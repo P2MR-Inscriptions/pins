@@ -33,10 +33,10 @@ export const CONFIRMATIONS_FINAL = 6;
  * implements in `/status`.
  */
 export const STANDARDS = Object.freeze([
-  Object.freeze({ id: "PINS-1", version: "1.0.1" }),
+  Object.freeze({ id: "PINS-1", version: "1.1.0" }),
   Object.freeze({ id: "PINS-2", version: "1.0.0" }),
   Object.freeze({ id: "PINS-3", version: "1.0.0" }),
   Object.freeze({ id: "PINS-4", version: "1.1.0" }),
-  Object.freeze({ id: "PINS-5", version: "1.1.0" }),
-  Object.freeze({ id: "PINS-6", version: "1.0.0" }),
+  Object.freeze({ id: "PINS-5", version: "1.2.0" }),
+  Object.freeze({ id: "PINS-6", version: "1.1.0" }),
 ]);

@@ -123,7 +123,7 @@ inscribe broadcast --plan sale-reveal.signed.json --network regtest --mine --rpc
 
 When it is confirmed and has 6 confirmations, `/collection` shows `orderStatus` `ready` and the `order` of the sale, and anyone can compare the sale transactions with it, as PINS-5 §8.5 says.
 
-**3. Move the unsold items.** The unsold items are the sale items still at the sale address. `unsold-transfer` takes them as a list of outputs, and a list of fee coins, one for each transaction, and writes unsigned PSBTs. The list of items is the `listunspent` of the wallet that holds the sale key, for the sale address, as it is; the sale address must hold nothing but sale items. Count them against the indexer before you go on: `/inscriptions?owner=SALE_ADDRESS` must show the same number.
+**3. Move the unsold items.** The unsold items are the sale items still at the sale address. `unsold-transfer` takes them as a list of outputs, and a list of fee coins, one for each transaction, and writes unsigned PSBTs. The list of items is the `listunspent` of the wallet that holds the sale key, for the sale address, as it is; the sale address must hold nothing but sale items. Count them against the indexer before you go on: `/inscriptions?owner=SALE_ADDRESS` must show the same number. Its `--fee-rate` has the bounds of `plan`: a whole number of bits per vbyte from 1 to 200.
 
 ```bash
 qw holder listunspent 1 9999999 "[\"$SALE\"]" > sale-coins.json
@@ -176,7 +176,7 @@ q sendrawtransaction "$HEX"
 
 Repeat for every PSBT, then mine or wait for the confirmations. The indexer then shows each of those P2MR Inscriptions with `ownerAddress` the unsold address.
 
-**4. Close the collection.** The closing (PINS-5 §7) is independent of the sale: it works for a collection with a sale and for one without. After it is confirmed, no new P2MR Inscription can become an authentic item, even one signed by the issuer key. PINS-5 §7 says it SHOULD be inscribed right after the last item batch is confirmed, so the sale does not have to be over. Its `count` is the supply of the profile.
+**4. Close the collection.** The closing (PINS-5 §7) is independent of the sale: it works for a collection with a sale and for one without. After it is confirmed, no new P2MR Inscription can become an authentic item, even one signed by the issuer key. PINS-5 §7 says it SHOULD be inscribed right after the last item batch is confirmed, so the sale does not have to be over. Anything after the closing in chain order is not an item, so on testnet4 and mainnet send it only after `broadcast` of the items has returned: since tools 1.3.0 it returns once every item has 6 confirmations, and a reorganization can then no longer put the closing before an item. Its `count` is the supply of the profile.
 
 ```bash
 inscribe close --key issuer.key --pub issuer.key.pub.json --collection profile.sale.json --utxo utxo-close.json --creator "$CREATOR" --change "$CHANGE" --fee-rate 1 --network regtest --out close.signed.json

@@ -20,7 +20,7 @@ A Qbit Core node that has no `rpcuser` and `rpcpassword` writes a new cookie, `.
 
 - On mainnet the file is `<datadir>/.cookie`. On the other networks it is in a subdirectory named for the network: `<datadir>/regtest/.cookie`, `<datadir>/testnet4/.cookie`. `--rpc-datadir` adds that subdirectory for you, from `--network` (regtest when you give none). `--rpc-cookie-file` takes the path as it is.
 - The file is read again for every call, so a node that restarts, and writes a new cookie, needs no restart of the indexer or the inscriber. While the node is starting and has not written the file yet, the indexer waits and tries again.
-- A cookie is accepted only when `--rpc` is on your own machine (`127.0.0.1`, `::1` or `localhost`). The cookie is a password for a node you can read the files of, and it does not go over a network.
+- A cookie is accepted only when `--rpc` is on your own machine (`127.0.0.0/8`, `::1`, `::ffff:127.0.0.1` or `localhost`). The cookie is a password for a node you can read the files of, and it does not go over a network.
 - A file that is missing, larger than 1 KiB, or not `user:password` on one line is an error that gives the cause (`ENOENT`, `ETOOBIG`, `EMALFORMED`, `EACCES`) and never the content.
 
 A complete copy of a node's data directory can be moved to another machine. Stop the node first, copy the directory, then start the node on the new machine with that directory. The chain data is kept, so the node does not resync. Adjust `qbit.conf` bind addresses if the new machine needs different ones. The cookie file is written again when the node starts; an indexer or explorer that logs in with `--rpc-datadir` or `QBIT_RPC_DATADIR` reads the new cookie on the next call.
@@ -39,6 +39,10 @@ npm run indexer:serve -- --db index.sqlite --rpc http://127.0.0.1:8352/ --rpc-da
 ## User and password
 
 `--rpc-user` and `--rpc-password` write the words on this process's own command line, so they can show in the process list and in shell history. The environment variables do not. The login goes to the node in the `Authorization` header only. It is never put in the URL (a URL with credentials is refused), in a log line or in an error message. A user cannot contain `:`, and neither part can be empty or have a control character.
+
+Prefer the cookie (`--rpc-datadir`) or the environment variables to `--rpc-password`: anyone on the machine who can list processes can read a command line.
+
+A user and a password over plain `http://` to a node on another machine would cross the network unencrypted, so they are refused there. Run the tools on the node's machine, reach the node through `https://` (a TLS proxy) or an SSH tunnel to `127.0.0.1`, or, on a network you trust, pass `--rpc-allow-insecure-http` (or set `QBIT_RPC_ALLOW_INSECURE_HTTP=1`). A URL on this machine (`127.0.0.0/8`, `::1`, `::ffff:127.0.0.1` or `localhost`) and any `https://` URL need nothing. The explorer accepts only an RPC URL on this machine.
 
 ## What the client does
 

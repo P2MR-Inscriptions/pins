@@ -14,6 +14,7 @@ const LOGIN: Option[] = [
   { flag: "--rpc-password", value: "<password>", text: "RPC password. Or the variable QBIT_RPC_PASSWORD, which keeps it off the command line" },
   { flag: "--rpc-cookie-file", value: "<path>", text: "The node's .cookie file instead of a user and password. Or the variable QBIT_RPC_COOKIE_FILE" },
   { flag: "--rpc-datadir", value: "<dir>", text: "The node's data directory instead of a user and password; the cookie of --network is read from it. Or the variable QBIT_RPC_DATADIR" },
+  { flag: "--rpc-allow-insecure-http", text: "Send the user and password over plain http:// to a node on another machine. Refused by default. Or QBIT_RPC_ALLOW_INSECURE_HTTP=1" },
 ];
 
 const NETWORK: Option = { flag: "--network", value: "regtest|testnet4|mainnet", text: "The chain. Default regtest" };
@@ -134,6 +135,7 @@ export const COMMANDS: CommandHelp[] = [
     ],
     notes: [
       "Running it again skips a transaction that is already confirmed.",
+      "On testnet4 and mainnet no item is sent before the genesis reveal has 6 confirmations, and it returns only once every item has 6 (about 6 minutes each time). Send the closing only after it has returned. A plan of one reveal does not wait.",
       "A plan folder is sent as fast as blocks allow: fan-out 0, then the genesis reveal alone, then the item reveals in number order, many per block, each once its fan-out is confirmed. Before each is sent its file must be the one the manifest names, with the planned txid, and the output it spends must be unspent; anything else stops the run. Running it again resumes.",
     ],
   },

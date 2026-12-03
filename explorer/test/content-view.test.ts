@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { mediaKind, normalizeType } from "../public/content-view.js";
+import { appSource } from "./app-source.ts";
 
 test("content kinds stay inside the supported set", () => {
   const cases: [unknown, string][] = [
@@ -37,7 +38,7 @@ test("content kinds stay inside the supported set", () => {
 });
 
 test("the page does not give an inscribed page the parent origin or fullscreen", () => {
-  const app = readFileSync("public/app.js", "utf8");
+  const app = appSource();
   const css = readFileSync("public/style.css", "utf8");
   const guide = readFileSync("public/guide.js", "utf8");
   assert.match(app, /sandbox: "allow-scripts"/);

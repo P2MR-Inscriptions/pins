@@ -5,7 +5,7 @@
 |---|---|
 | Standard | PINS-5 |
 | Title | Collections and Provenance |
-| Version | 1.1.0. The construction below is the format. A collection's root, supply, and reserve groups are inputs, not constants of this document. |
+| Version | 1.2.0. The construction below is the format. A collection's root, supply, and reserve groups are inputs, not constants of this document. |
 | Type | Protocol, normative |
 | License | CC0-1.0 |
 | Requires | PINS-1, PINS-3, PINS-4 |
@@ -59,7 +59,7 @@ separate consensus limit, and it stays far under the 2^30 limit of SLH-DSA bound
 
 `root`, `issuer`, and `sale_commitment` are text. Each is 64 lowercase hexadecimal characters (the 32-byte value written in hex). The reference encoder does not wrap them as CBOR byte strings. Readers compare the text.
 
-- The genesis reveal leaf MUST start with `<K_iss> OP_CHECKSIGPQC` (PINS-1 §9.1).
+- The genesis reveal leaf MUST bind `K_iss` (PINS-1 §4.5): it is `<K_iss> OP_CHECKSIGPQC` followed only by data branches (PINS-1 §9.1).
 - Its P2MR Inscription ID `G` identifies the collection.
 - A reader accepts the map only when its keys are the eight keys from `schema` to `item_type`, in
   that order, then `sale_commitment` if the genesis declares a sale, then `reserve` if it declares
@@ -125,7 +125,7 @@ Item `n` (`first ≤ n < first + supply`) is one P2MR Inscription whose:
 - body is the canonical image (PINS-4 §5), `content_type` = `item_type`;
 - field 5 is a `pins-item/1` map (PINS-4 §3) whose `meta.name` is `name_prefix` followed by the
   decimal number `n` with no leading zeros (for example `Item#1`);
-- reveal leaf starts with `<K_iss> OP_CHECKSIGPQC`.
+- reveal leaf binds `K_iss` (PINS-1 §4.5).
 
 For a `pins-collection/2` genesis (section 3.1) the first rule is different. The body is any bytes,
 exactly as inscribed, and nothing is canonicalized. `content_type` is any value the issuer writes in
@@ -203,14 +203,14 @@ item cannot be shown as another type than the one fixed at launch. Reference: `l
   `root`. The leaf list on mainnet has no field 5: its envelope carries `content_type`
   (`application/octet-stream`) and `pointer` (PINS-3) and nothing else. The reference inscriber
   writes no field 5, and writers SHOULD follow it.
-- Reveal leaf starts with `<K_iss> OP_CHECKSIGPQC`. It is inscribed in the reveal transaction of the
+- Reveal leaf binds `K_iss` (PINS-1 §4.5). It is inscribed in the reveal transaction of the
   genesis, after it (genesis first). On mainnet the genesis is `i0` and the leaf list is `i1`.
 - Lets anyone check any item with one lookup (offset `32 × (n - first)`), without Merkle proofs.
 
 The reference indexer takes as the leaf list of `G` the first P2MR Inscription, in chain order, that is not
 `G` and that:
 
-1. is in the same transaction as `G`, and its reveal leaf starts with `<issuer> OP_CHECKSIGPQC`
+1. is in the same transaction as `G`, and its reveal leaf binds `issuer` (PINS-1 §4.5)
    (`issuer` from `G`);
 2. has `content_type` `application/octet-stream` and a body of exactly `32 × supply` bytes;
 3. is not a `reinscription` and not `opaque`;
@@ -283,13 +283,13 @@ blocks in a span of 24 (161948 to 161971).
 ## 7. Closing P2MR Inscription
 
 - Body: empty or a short text; field 5: `{ "schema": "pins-close/1", "root": bytes(32), "count": supply }`.
-- Reveal leaf starts with `<K_iss> OP_CHECKSIGPQC`.
+- Reveal leaf binds `K_iss` (PINS-1 §4.5).
 - SHOULD be inscribed right after the last item batch is confirmed. After it is confirmed, no new
   P2MR Inscription can become an authentic item, even one signed by `K_iss`.
 - It MUST NOT contain `sale_secret` (that would reveal the sale order before the sale; see §8).
 
 The reference indexer takes as the closing of `G` the first P2MR Inscription, in chain order (PINS-2 §4.1),
-that comes after `G`, whose reveal leaf starts with `<issuer> OP_CHECKSIGPQC`, that is not a
+that comes after `G`, whose reveal leaf binds `issuer` (PINS-1 §4.5), that is not a
 `reinscription` and not `opaque`, and whose field 5 has exactly the keys `schema`, `root` and `count`,
 in that order. `schema` is `pins-close/1`, `root` is a 32-byte byte string equal to the `root` of `G`,
 and `count` is an unsigned integer equal to `supply`. It sets no condition on the content type or the
@@ -399,11 +399,11 @@ The sale ends when the issuer closes it, and the sale reveal below is the public
 
 At close the issuer publishes a separate P2MR Inscription. Field 5 is
 `{ "schema": "pins-sale-reveal/1", "root": bytes(32), "sale_secret": bytes(32) }`.
-The reveal leaf starts with `<K_iss> OP_CHECKSIGPQC`. Anyone checks `SHA256(sale_secret)` against
+The reveal leaf binds `K_iss` (PINS-1 §4.5). Anyone checks `SHA256(sale_secret)` against
 `sale_commitment`, rebuilds the reserve and `order`, and compares `order` with the sale transactions.
 
 The reference indexer takes as the sale reveal of `G` the first P2MR Inscription, in chain order, that
-comes after `G`, whose reveal leaf starts with `<issuer> OP_CHECKSIGPQC`, that is not a `reinscription`
+comes after `G`, whose reveal leaf binds `issuer` (PINS-1 §4.5), that is not a `reinscription`
 and not `opaque`, and whose field 5 has exactly the keys `schema`, `root` and `sale_secret`, in that
 order. `schema` is `pins-sale-reveal/1`, `root` is a 32-byte byte string equal to the `root` of `G`, and
 `sale_secret` is a 32-byte byte string whose SHA-256 equals `sale_commitment`. A P2MR Inscription whose
@@ -413,13 +413,13 @@ Unsold sale items are then transferred to `unsold_address`, a P2MR address used 
 The address is an input of the collection, and this document names none. Before close, the issuer MUST commit it in
 another P2MR Inscription, field 5
 `{ "schema": "pins-unsold-address/1", "root": bytes(32), "address": text }`.
-That P2MR Inscription is the commitment. The issuer key signs it: its reveal leaf starts with
-`<K_iss> OP_CHECKSIGPQC`. Its field 5 has exactly the keys `schema`, `root` and `address`, in that order.
+That P2MR Inscription is the commitment. The issuer key signs it: its reveal leaf binds
+`K_iss` (PINS-1 §4.5). Its field 5 has exactly the keys `schema`, `root` and `address`, in that order.
 `schema` is `pins-unsold-address/1`, `root` is a 32-byte byte string equal to the `root` of `G`, and `address` is
 the bech32m text of a witness-v2 P2MR address of the network of `G`.
 
 The commitment of `G` is the first P2MR Inscription, in chain order (PINS-2 §4.1), that comes after `G`, whose
-reveal leaf starts with `<issuer> OP_CHECKSIGPQC`, that is not a `reinscription` and not `opaque`, and whose field 5
+reveal leaf binds `issuer` (PINS-1 §4.5), that is not a `reinscription` and not `opaque`, and whose field 5
 is such a record. A later one is ignored, so the commitment is never replaced. "Before close" means that the
 commitment is confirmed before the sale reveal, in chain order: a record that comes after the sale reveal is not a
 commitment before close. Reserve items already in the creator's wallet are not part of this transfer.
@@ -436,7 +436,7 @@ A P2MR Inscription `I` is the authentic item `n` of collection `G` if and only i
    map;
 2. `I` is confirmed after `G` in chain order (PINS-2 §4.1) and before the closing P2MR Inscription of `G`,
    if one exists (section 7);
-3. `I`'s reveal leaf starts with `<issuer> OP_CHECKSIGPQC`, `issuer` taken from `G`;
+3. `I`'s reveal leaf binds `issuer` (PINS-1 §4.5), `issuer` taken from `G`;
 4. `I`'s `content_type` equals `item_type`, and `meta.name` is `name_prefix` + decimal `n` with
    `first ≤ n < first + supply`;
 5. `leaf_n` computed from `I` (section 5.1) equals leaf `n` of `root` (via the leaf list or a Merkle

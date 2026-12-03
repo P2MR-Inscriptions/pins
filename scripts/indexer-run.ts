@@ -10,7 +10,8 @@
  * need --network and the same word typed as --confirm-network.
  * Omitted --activation uses 161948 on mainnet and 0 on regtest and testnet4.
  * `--genesis` takes a P2MR Inscription id; the collection view then accepts only that
- * P2MR Inscription as its genesis. Without it, the first valid genesis is used.
+ * P2MR Inscription as its genesis. Without it, the first valid genesis is used, and on testnet4
+ * and mainnet a note on stderr says so: always pass it in production.
  * This process does not broadcast.
  */
 import { readFileSync } from "node:fs";
@@ -52,6 +53,8 @@ Login (one kind; a flag wins over its variable)
   --rpc-user <name> --rpc-password <text>   or QBIT_RPC_USER and QBIT_RPC_PASSWORD (the variables keep them off the command line)
   --rpc-cookie-file <file>                  or QBIT_RPC_COOKIE_FILE (loopback RPC only)
   --rpc-datadir <dir>                       or QBIT_RPC_DATADIR: the node's data directory, its cookie for --network
+  --rpc-allow-insecure-http                 or QBIT_RPC_ALLOW_INSECURE_HTTP=1: allow a user and password over plain http://
+                                            to a node on another machine (refused by default; the password would be readable on the network)
 
 Options
   --network <name>            regtest (default), testnet4 or mainnet.
@@ -62,7 +65,8 @@ Options
   --schema <name>             Collection schema. Default pins-collection/1. Mainnet accepts it and pins-collection/2 only.
   --poll <seconds>            Gap between checks for new blocks. Default 15.
   --collection <file>         A collection profile (JSON). Lets the indexer reproduce the creator reserve.
-  --genesis <id>              Accept only this P2MR Inscription id as the genesis of the collection.
+  --genesis <id>              Accept only this P2MR Inscription id as the genesis of the collection. Without it, the
+                              first valid genesis in chain order is used: always set it in production.
   --allow-host <names>        Comma-separated Host header values the API accepts besides loopback names.
   --prefetch <n>              Blocks to fetch ahead during catch-up. Default 8, from 1 to 32. PINS_PREFETCH is the same.
   --no-follow                 Do one catch-up, keep serving, and do not poll for new blocks.
@@ -110,6 +114,9 @@ async function main(): Promise<void> {
   const store = new Store(text(flag, "db"), { network, marker, schema, profile, genesisId });
   const rpc = httpRpc(text(flag, "rpc"), rpcAuthFromFlags(flag, network));
   const log = (line: string) => process.stderr.write(`${line}\n`);
+  if (genesisId === null && network !== "regtest") {
+    log("note: no --genesis, so /collection and /pieces use the first valid genesis in chain order, which anyone can inscribe. Pass --genesis <id> in production.");
+  }
   const synced = await follow(store, rpc, activation, network, { prefetch, log });
   const allowedHosts = typeof flag["allow-host"] === "string" ? flag["allow-host"].split(",").map((name) => name.trim()).filter((name) => name.length > 0) : [];
   const api = await startApi(store, port, network, { allowedHosts });

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { qbitLinks } from "../public/qbit-page.js";
+import { appSource } from "./app-source.ts";
 
 const allowed = new Set([
   "https://qbit.org",
@@ -19,7 +20,7 @@ const allowed = new Set([
 
 test("the Qbit page links only to checked official pages", () => {
   const page = readFileSync("public/qbit-page.js", "utf8");
-  const app = readFileSync("public/app.js", "utf8");
+  const app = appSource();
   assert.match(app, /rel: "noopener noreferrer"/);
   assert.match(app, /target: "_blank"/);
   for (const link of qbitLinks) {

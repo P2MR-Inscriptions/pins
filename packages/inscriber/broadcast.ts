@@ -51,6 +51,29 @@ async function preferChainOrder(rpc: Rpc, reveals: { txid: string }[]): Promise<
   }
 }
 
+/**
+ * Confirmations the genesis reveal must have before an item reveal is sent. PINS-5 §4 puts every item after the
+ * genesis in chain order (PINS-2 §4.1: height, then position in the block). If a reorganization takes the genesis
+ * block away after items were sent, the genesis and the items go back to the mempool together and a miner may put
+ * an item first; that item is then not an item of the collection. Six blocks make such a reorganization unlikely.
+ * The same depth applies at the other end: broadcast returns only once every item has it, because PINS-5 §7 makes
+ * anything after the closing in chain order not an item, and a closing sent on top of shallow items could be put
+ * before them by a reorganization. Regtest has no other miner.
+ */
+export const GENESIS_DEPTH: Record<MintNetwork, number> = { regtest: 1, testnet4: 6, mainnet: 6 };
+
+/** Confirmations of a transaction: 0 when it is in the mempool or unknown. Needs -txindex once it is confirmed. */
+export async function confirmationsOf(rpc: Rpc, txid: string): Promise<number> {
+  try {
+    const tx = await rpc.call<Found & { confirmations?: number }>("getrawtransaction", [txid, true]);
+    return tx.blockhash ? Math.max(0, tx.confirmations ?? 0) : 0;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes("No such")) return 0;
+    throw error;
+  }
+}
+
 /** Regtest blocks are produced on demand. Public blocks are slower (~70 s on testnet4). */
 export const REGTEST_CONFIRM_TIMEOUT_MS = 30_000;
 export const PUBLIC_CONFIRM_TIMEOUT_MS = 60 * 60 * 1000;
@@ -100,6 +123,22 @@ export async function waitConfirmed(rpc: Rpc, txid: string, options: {
   throw new Error(`${txid} was not confirmed within ${Math.round(options.timeoutMs / 1000)}s`);
 }
 
+/** Wait until `txid` has `depth` confirmations, polling as `waitConfirmed` does. */
+async function waitDepth(rpc: Rpc, txid: string, depth: number, what: { name: string; before: string; unsent: string }, options: { timeoutMs: number; pollMs: number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void }): Promise<void> {
+  const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const log = options.log ?? ((line: string) => process.stdout.write(`${line}\n`));
+  let elapsed = 0;
+  for (;;) {
+    const have = await confirmationsOf(rpc, txid);
+    if (have >= depth) return;
+    if (elapsed >= options.timeoutMs) throw new Error(`${what.name} ${txid} has ${have} of ${depth} confirmations after ${Math.round(elapsed / 1000)}s; ${what.unsent}. Run broadcast again to resume`);
+    log(`waiting for ${depth} confirmations of ${what.name} before ${what.before} (${have})`);
+    const step = Math.min(options.pollMs, Math.max(1, options.timeoutMs - elapsed));
+    await sleep(step);
+    elapsed += step;
+  }
+}
+
 export async function broadcastPlan(plan: MintPlan, rpc: Rpc, options: {
   network: MintNetwork;
   typed?: string;
@@ -133,10 +172,17 @@ export async function broadcastPlan(plan: MintPlan, rpc: Rpc, options: {
   // cannot. Confirm the genesis reveal, then each batch, before the next send.
   if (!options.mine) {
     let waiting = 0;
-    for (const reveal of plan.reveals) {
+    for (const [index, reveal] of plan.reveals.entries()) {
       await submit(rpc, reveal.raw, reveal.txid);
       waiting = (await rpc.call<{ size: number }>("getmempoolinfo")).size;
       await waitConfirmed(rpc, reveal.txid, { ...wait, mine: false });
+      // Only items need the depth: a plan of one reveal (one P2MR Inscription, or a record) has none after it.
+      if (index === 0 && plan.reveals.length > 1) await waitDepth(rpc, reveal.txid, GENESIS_DEPTH[options.network], { name: "the genesis reveal", before: "the items", unsent: "no item was sent" }, wait);
+    }
+    // The last item is the newest: once it has the depth, every item has it, and the closing can follow (PINS-5 §7).
+    if (plan.reveals.length > 1) {
+      const last = plan.reveals[plan.reveals.length - 1].txid;
+      await waitDepth(rpc, last, GENESIS_DEPTH[options.network], { name: "the last item", before: "the closing can be sent", unsent: "every item is sent and confirmed" }, wait);
     }
     return { fanout: plan.fanout.txid, reveals: plan.reveals.map((reveal) => reveal.txid), mempool: waiting };
   }

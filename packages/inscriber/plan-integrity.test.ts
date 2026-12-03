@@ -155,5 +155,34 @@ test("a non-numeric fee rate is rejected", async () => {
     genesis: { body: new TextEncoder().encode("{}"), leafList: new Uint8Array() },
     batches: [],
     reserve: new Set(),
-  }), /positive finite/);
+  }), /whole number of bits per vbyte/);
+});
+
+test("a fan-out change below the P2MR dust threshold is refused when the plan is made", async () => {
+  await init();
+  const made = fastKeyfile(Buffer.from("disposable-passphrase"));
+  const issuer = Buffer.from(made.secrets.issuerPublic, "hex");
+  const recovery = Buffer.from(made.secrets.recoveryPublic, "hex");
+  zeroSecrets(made.secrets);
+  const funding = p2mrScriptPubKey(p2mrLeafHash(P2MR_LEAF_VERSION_V1, recoveryFor(issuer)));
+  const input = (value: bigint) => ({
+    network: "regtest" as const,
+    feeRate: 1,
+    issuerPublic: issuer,
+    recoveryPublic: recovery,
+    creator: p2mrAddressFromPubkey(issuer, "regtest"),
+    sale: p2mrAddressFromPubkey(recovery, "regtest"),
+    change: p2mrAddressFromPubkey(Buffer.alloc(32, 4), "regtest"),
+    root: "ab".repeat(32),
+    utxo: { txid: "11".repeat(32), vout: 0, value, script: funding },
+    marker: MARKER,
+    genesis: { body: new TextEncoder().encode("{}"), leafList: new Uint8Array() },
+    batches: [],
+    reserve: new Set<number>(),
+  });
+  const plan = buildPlan(input(50_000_000_000n));
+  const needed = plan.reveals.reduce((sum, reveal) => sum + BigInt(reveal.commitValue), 0n) + BigInt(plan.fanout.fee);
+  assert.throws(() => buildPlan(input(needed + 2_854n)), /below the P2MR dust threshold of 2,855 bits.*at least 1 more bits/);
+  assert.throws(() => buildPlan(input(needed)), /0 bits, below the P2MR dust threshold/);
+  assert.doesNotThrow(() => buildPlan(input(needed + 2_855n)));
 });

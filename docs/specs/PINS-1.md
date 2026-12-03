@@ -5,7 +5,7 @@
 |---|---|
 | Standard | PINS-1 |
 | Title | Core P2MR Inscription |
-| Version | 1.0.1 |
+| Version | 1.1.0 |
 | Type | Protocol, normative |
 | License | CC0-1.0 |
 | Requires | none |
@@ -65,6 +65,7 @@ that this standard relies on: every consensus fact below holds in Qbit Core v1.0
 | F16 | Annexes are non-standard | `src/policy/policy.cpp:361-363` |
 | F17 | OP_SUCCESS opcodes cause immediate success and are non-standard | `p2mr-v1.md` §8; `src/script/interpreter.cpp:2181-2207`. `OP_CHECKTEMPLATEVERIFY`, `OP_CHECKDATASIGPQC` and `OP_CHECKDATASIGADDPQC` (`0xbb` to `0xbd`) are executed in P2MR and are not OP_SUCCESS |
 | F18 | Qbit Core contains no P2MR Inscription detection or filtering code | grep of `src/` at Qbit Core v1.0.1 for `inscription`, `qscription`, `envelope` and the name of the envelope format that PINS shares field numbers with finds no detection or filtering code (the only hits are an unrelated IPC counter and a comment on leaf version `0xfe`) |
+| F19 | `OP_CHECKSIGPQC` with an empty signature pushes the empty item and the script goes on; a non-empty signature that does not verify fails the script | `src/script/interpreter.cpp:417-450` (`EvalChecksigP2MR`), `:714-731` |
 
 ## 4. Envelope
 
@@ -138,7 +139,8 @@ A leaf script is decoded with the standard push opcodes and these exact bounds:
   consensus rule on the script, not a check the indexer repeats.
 
 P2MR Inscriptions are recognized regardless of whether the leaf script also contains other code,
-including OP_SUCCESS opcodes: consensus has already decided the spend is valid.
+including OP_SUCCESS opcodes: consensus has already decided the spend is valid. Whether the leaf binds a
+key is a separate question, answered by section 4.5.
 
 ### 4.4 Why this location
 
@@ -150,6 +152,37 @@ including OP_SUCCESS opcodes: consensus has already decided the spend is valid.
 | Reserved leaf versions `0xc2..0xfe` | Rejected | Non-standard and reserved for Qbit's own upgrades (F2) |
 | `OP_RETURN` | Rejected | Not bound to a bit; separate data-carrier policy |
 | OP_SUCCESS constructions | Rejected | Non-standard (F17) |
+
+### 4.5 The key a leaf binds
+
+A leaf script **binds** the 32-byte key `K` when it is exactly:
+
+```
+20 <K:32 bytes> b3                        <K> OP_CHECKSIGPQC
+( 00 63 <push>* 68 )*                     zero or more data branches
+```
+
+that is, the key check of section 9.1 followed by zero or more data branches and nothing else. A
+data branch is the single byte `0x00` (`OP_FALSE`), the single byte `0x63` (`OP_IF`), zero or more push
+instructions (section 4.3: `0x00` to `0x4e` with their data, `0x4f`, `0x51` to `0x60`), and the single
+byte `0x68` (`OP_ENDIF`). Every envelope of section 4.1 is a data branch. A data branch of another
+protocol is one too, as long as it holds only pushes.
+
+Such a leaf can be spent only with a valid signature of `K`: `OP_CHECKSIGPQC` leaves `0x01` for a
+valid signature and the empty item for an empty one (F19), and a data branch neither runs code nor
+changes the stack, so an empty signature leaves a false top item and the spend fails. Any other code
+after the key check can make the leaf spendable without `K`'s signature, for example `OP_DROP OP_1`,
+`OP_NOT`, an `OP_ELSE` inside a branch, a second key check, or an OP_SUCCESS opcode anywhere (F17).
+Those leaves are consensus-valid, and the first three are standard.
+
+The **leaf issuer** of a P2MR Inscription is the key its leaf binds. A leaf that binds no key gives
+its P2MR Inscriptions no leaf issuer: they are still P2MR Inscriptions, with the same number, location,
+owner and flags, but no record of PINS-5 or PINS-6 that requires a key can come from them. Where
+another standard says that a reveal leaf binds `K`, or that a key signs a reveal, it means this section.
+
+Readers decode the key push as the single byte `0x20` followed by 32 bytes; a key pushed with
+`OP_PUSHDATA1` binds nothing. The leaf version is `0xc0` (section 4.2). Test vectors:
+`vectors/leaf-key.json`.
 
 ## 5. Fields
 
@@ -312,7 +345,8 @@ Writers:
    inside envelopes, §4.3; regtest accepted and mined such a reveal, Q7 of the verification record in `docs/specs/README.md`).
 3. MUST encode the marker as `04 70696e73` and tags as `01 <tag>` (one-byte direct push).
 4. MUST split the body and chunked fields into pushes of 520 bytes, except the last (F4).
-5. MUST NOT include any OP_SUCCESS opcode (F17) anywhere in the leaf script.
+5. MUST NOT include any OP_SUCCESS opcode (F17) anywhere in the leaf script, and MUST write the reveal
+   leaf in the form of section 4.5, so that it binds the key that signs it.
 6. MUST keep every output at or above the dust threshold (F14) and inside restricted-output mode
    (F15).
 7. SHOULD run the signed reveal through `testmempoolaccept` on a node of the current release
@@ -399,6 +433,9 @@ that shares an unconfirmed ancestor is rejected
 - **Front-running.** Without the key check in `L1`, anyone seeing the reveal in the mempool could
   copy the envelope into their own transaction. The `<pubkey> OP_CHECKSIGPQC` prefix prevents
   this.
+- **Key binding.** A leaf that starts with `<pubkey> OP_CHECKSIGPQC` but carries other code can be
+  spent with an empty signature (section 4.5). Readers attribute a P2MR Inscription to a key only when
+  its leaf binds that key, so nobody can publish a record in the name of a key they do not hold.
 - **Signature usage.** SLH-DSA bounded30 keys are usage-limited (2^30 signatures, F9). Keys used by
   PINS tools MUST track their signature count.
 - **Policy drift.** Qbit Core v1.0.1 tightened P2MR relay policy (F8). Tools SHOULD be tested against the
@@ -418,6 +455,7 @@ Script-level vectors are in `vectors/envelope.json`: they give a whole leaf scri
 | TV1-5 | Not P2MR Inscriptions: wrong marker, non-push inside, missing `OP_ENDIF`, truncated push, reserved leaf version | Regtest. Wrong marker and non-push inside: valid scripts, mined, no P2MR Inscription. Missing `OP_ENDIF`: the node rejects the spend (`Invalid OP_IF construction`). Truncated push: rejected (`Opcode missing or not understood`). Leaf version `0xc2`: the mempool rejects it (`Taproot version reserved for soft-fork upgrades`), consensus accepts it (a block built with `generateblock`), and the indexer finds no P2MR Inscription |
 | TV1-6 | Flags: unknown even tag, duplicate `content_type`, dangling tag, bad pointer | Regtest, all mined: `opaque`; `duplicate_field`; `no_body` and `incomplete_field`; `bad_pointer` for a pointer beyond the output value and for a pointer of 9 bytes; `no_body` for a missing body separator |
 | TV1-7 | Recovery-leaf abort spend | Regtest: accepted and mined (3,849 bytes), no P2MR Inscription |
+| TV1-8 | Key binding (§4.5): the key check followed by data branches only, and leaves with `OP_DROP OP_1`, `OP_NOT`, `OP_ELSE`, a second key check or an OP_SUCCESS opcode | `vectors/leaf-key.json`. Regtest, Qbit Core v1.0.1, empty signature: the leaf of §9.1 is rejected (false top stack item); `OP_DROP OP_1` before or after the envelope and `OP_NOT` are accepted by the mempool and mined; an OP_SUCCESS opcode is rejected by the mempool and accepted in a block built with `generateblock`. The indexer finds the P2MR Inscriptions of every mined leaf, and none of them has a leaf issuer |
 
 ## 12. Copyright
 

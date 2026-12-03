@@ -233,7 +233,7 @@ function recordField(row: IndexerRow): Uint8Array | null {
 
 /**
  * The unsold-address commitment of a collection by the rule of PINS-5 section 8.5: the first P2MR Inscription, in
- * chain order, that comes after the genesis, whose reveal leaf starts with `<issuer> OP_CHECKSIGPQC`, that is not a
+ * chain order, that comes after the genesis, whose reveal leaf binds `issuer` (PINS-1 §4.5), that is not a
  * `reinscription` and not `opaque`, and whose field 5 is `pins-unsold-address/1` with exactly the keys `schema`, `root`
  * and `address`, `root` the root of the genesis and `address` a witness-v2 P2MR address of the network, and that is
  * confirmed before the sale reveal. When no valid sale reveal is in `rows` the sale is not closed, and every

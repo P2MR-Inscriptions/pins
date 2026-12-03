@@ -10,7 +10,8 @@
  * longer be needed, because only a reorg of the spending block would need it.
  *
  * The `meta` table also records what the chain data was built with: network,
- * envelope marker, collection schema, activation height and the pinned genesis.
+ * envelope marker, collection schema, activation height, the pinned genesis and the rule its leaf issuers were
+ * computed with (`leaf_issuer_rule`, from 1.3.0).
  * A database that is opened with other values is refused, because its rows
  * would be read under rules they were not built under.
  */
@@ -22,6 +23,13 @@ import { Indexer, contentTypeText, type ChainBlock, type Inscription, type Inscr
 
 /** PINS-2 §4.3: an indexer SHOULD keep at least 1,000 blocks of undo data. */
 export const DEFAULT_UNDO_DEPTH = 1_000;
+/**
+ * The rule the stored leaf issuers were computed with: the key a leaf binds (PINS-1 1.1.0 §4.5), from tools 1.3.0.
+ * A database without this mark that already holds P2MR Inscriptions was written by 1.2.0 or earlier and is refused.
+ */
+export const LEAF_ISSUER_RULE = "pins-1.1.0-binds-key";
+export const LEAF_ISSUER_RULE_ERROR = "this database was written by indexer 1.2.0 or earlier, which gave a P2MR Inscription the key at the start of its reveal leaf even when the leaf does not bind that key (PINS-1 §4.5). Its stored leaf issuers cannot be trusted. Index again into a new database file (--db <new file>); keep the old file until the new one has caught up.";
+
 /** Blocks written in one SQLite transaction during catch-up. */
 export const DEFAULT_COMMIT_BATCH = 64;
 
@@ -205,8 +213,15 @@ export class Store {
       if (!ready) {
         this.db.exec(SCHEMA);
         this.setMeta("schema", "1");
+        this.setMeta("leaf_issuer_rule", LEAF_ISSUER_RULE);
       } else if (this.meta("schema") !== "1") {
         throw new Error(`unknown indexer schema ${this.meta("schema")}`);
+      } else if (this.meta("leaf_issuer_rule") !== LEAF_ISSUER_RULE) {
+        // The leaf issuer is stored when a reveal is indexed and is never computed again. A database written
+        // before 1.3.0 may hold an issuer for a leaf that does not bind that key (PINS-1 §4.5).
+        const any = this.db.prepare("SELECT 1 AS x FROM inscriptions LIMIT 1").get() as { x: number } | undefined;
+        if (any) throw new Error(LEAF_ISSUER_RULE_ERROR);
+        this.setMeta("leaf_issuer_rule", LEAF_ISSUER_RULE);
       }
       // A database without the output-type column gets it. Those rows stay NULL: unknown.
       const columns = this.db.prepare("PRAGMA table_info(outputs)").all() as { name: string }[];

@@ -5,7 +5,7 @@
 |---|---|
 | Standard | PINS-6 |
 | Title | PSBT Trades (atomic swaps) |
-| Version | 1.0.0 |
+| Version | 1.1.0 |
 | Type | Application, normative for marketplaces and wallets |
 | License | CC0-1.0 |
 | Requires | PINS-1, PINS-3 |
@@ -121,8 +121,8 @@ and a ticker search is not a price for this asset. The genesis map MUST NOT carr
 `price_sources`, or `price_time`.
 
 The issuer publishes one price P2MR Inscription when the sale opens. It is authenticated the same way as
-the sale-secret reveal: the reveal leaf starts with `<K_iss> OP_CHECKSIGPQC`, and the 32-byte key that starts the reveal leaf (the leaf issuer) MUST
-equal the genesis `issuer`. A price P2MR Inscription signed by any other key is ignored.
+the sale-secret reveal: the reveal leaf binds `K_iss` (PINS-1 §4.5), and the key it binds (the leaf issuer) MUST
+equal the genesis `issuer`. A leaf that binds no key has no leaf issuer. A price P2MR Inscription signed by any other key is ignored.
 
 - Body: the UTF-8 text `pins-price/1` and one trailing newline. `content_type` `text/plain`.
 - Field 5 is one CBOR map, keys in this order:

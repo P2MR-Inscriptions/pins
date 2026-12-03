@@ -90,3 +90,17 @@ test("unsold-transfer reads the rows of a wallet's listunspent as they are, and 
   const fraction = cli(common(write("fraction.json", [row(1, SALE_KEY, { amount: -1 })]), fee));
   assert.notEqual(fraction.status, 0);
 });
+
+test("unsold-transfer takes the fee rate bounds of plan and preflight: a whole number from 1 to 200 bit/vB", () => {
+  const f = files(1, 1);
+  for (const rate of ["0", "0.5", "1.5", "201", "abc"]) {
+    const run = cli([...base(f), "--fee-rate", rate, "--dry-run"]);
+    assert.notEqual(run.status, 0, `fee rate ${rate} was accepted`);
+    assert.match(run.out, /--fee-rate must be a whole number of bits per vbyte from 1 to 200/);
+  }
+  writeFileSync(f.funding, JSON.stringify([{ txid: "9".repeat(64), vout: 0, value: "10000000", pub: FEE_KEY }]));
+  for (const rate of ["1", "200"]) {
+    const run = cli([...base(f), "--fee-rate", rate, "--dry-run"]);
+    assert.equal(run.status, 0, run.out);
+  }
+});

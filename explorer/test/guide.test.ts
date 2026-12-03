@@ -4,12 +4,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { guideSections } from "../public/guide.js";
+import { appSource } from "./app-source.ts";
 
 const text = guideSections.map((section) => JSON.stringify(section)).join("\n");
 
 test("How it works is a menu route with a section for each topic", () => {
   const html = readFileSync("public/index.html", "utf8");
-  const app = readFileSync("public/app.js", "utf8");
+  const app = appSource();
   const css = readFileSync("public/style.css", "utf8");
   assert.match(html, /id="nav-guide" href="#\/how-it-works"|href="#\/how-it-works" id="nav-guide"/);
   assert.match(app, /#\/how-it-works/);

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { ChainBlock } from "./pins.ts";
-import { DEFAULT_UNDO_DEPTH, Store } from "./store.ts";
+import { DEFAULT_UNDO_DEPTH, LEAF_ISSUER_RULE, LEAF_ISSUER_RULE_ERROR, Store } from "./store.ts";
 
 const GENESIS_A = `${"aa".repeat(32)}i0`;
 const GENESIS_B = `${"bb".repeat(32)}i0`;
@@ -193,6 +193,29 @@ test("a database that holds blocks and no activation height adopts the first one
     assert.throws(() => store.bindActivation(0), /started at activation height 3, not 0/);
   } finally {
     store.close();
+    done();
+  }
+});
+
+test("a database written before 1.3.0 that holds P2MR Inscriptions is refused; one without any is adopted", () => {
+  const { path, done } = scratch();
+  try {
+    new Store(path).close();
+    assert.equal(metaRows(path).leaf_issuer_rule, LEAF_ISSUER_RULE);
+    const db = new DatabaseSync(path);
+    db.exec("DELETE FROM meta WHERE key = 'leaf_issuer_rule'");
+    db.close();
+    // No P2MR Inscription yet: nothing was attributed, so the database takes the mark.
+    new Store(path).close();
+    assert.equal(metaRows(path).leaf_issuer_rule, LEAF_ISSUER_RULE);
+    const old = new DatabaseSync(path);
+    old.exec("DELETE FROM meta WHERE key = 'leaf_issuer_rule'");
+    old.prepare("INSERT INTO inscriptions (id, number, payload, body) VALUES (?, 0, '{}', x'00')").run(`${"dd".repeat(32)}i0`);
+    old.close();
+    assert.throws(() => new Store(path), { message: LEAF_ISSUER_RULE_ERROR });
+    assert.match(LEAF_ISSUER_RULE_ERROR, /new database file/);
+    assert.equal(metaRows(path).leaf_issuer_rule, undefined);
+  } finally {
     done();
   }
 });

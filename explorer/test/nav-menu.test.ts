@@ -3,11 +3,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { appSource } from "./app-source.ts";
 
 test("the menu button is width-based and stays out of the desktop row", () => {
   const html = readFileSync("public/index.html", "utf8");
   const css = readFileSync("public/style.css", "utf8");
-  const app = readFileSync("public/app.js", "utf8");
+  const app = appSource();
   assert.match(html, /id="nav-toggle"/);
   assert.match(html, /aria-controls="explorer-nav"/);
   assert.match(html, /aria-expanded="false"/);

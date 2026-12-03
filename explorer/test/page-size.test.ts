@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { pageSlice, paging } from "../server/api.ts";
+import { appSource } from "./app-source.ts";
 
 const SIZE = 104;
 const total = 10_000;
@@ -61,7 +62,7 @@ test("paging rejects an unknown range and a direct offset past the end adds noth
 });
 
 test("the explorer page is 104 and the indexer piece read stays 100", () => {
-  const app = readFileSync("public/app.js", "utf8");
+  const app = appSource();
   const cache = readFileSync("server/index-cache.ts", "utf8");
   assert.match(app, /const PAGE_SIZE = 104;/);
   assert.match(app, /const HOME_FETCH = HOME_SIDE \+ 1;/);

@@ -45,7 +45,7 @@ import {
 } from "./preflight.ts";
 import { createKeyfile, openKeyfile, readPassphrase, writeKeyfile, zeroSecrets } from "./keyfile.ts";
 import { assertBroadcastNetwork, parseNetwork, rpcChainName } from "./network.ts";
-import { buildPlan, buildSinglePlan, type MintPlan, type PlanContent } from "./plan.ts";
+import { assertFeeRate, buildPlan, buildSinglePlan, type MintPlan, type PlanContent } from "./plan.ts";
 import { assertSingleFlags, readSingleContent } from "./single.ts";
 import { signPlan } from "./sign.ts";
 import { broadcastPlanDir, buildPlanDir, indexerReplayV2, manifestDifference, readBackV2, readPlanDir, requiredBitsDir, signedReplay, signPlanDir, unsignedReplay, writePlanDir, weightChecksDir, type PlanDir } from "./plan-dir.ts";
@@ -626,6 +626,7 @@ function runUnsoldTransfer(flag: Record<string, string | boolean>): void {
   const unsoldScript = unsoldAddressScript(unsold, network);
   const changeScript = addressToScriptPubKey(text(flag, "change"), network);
   const feeRate = Number(text(flag, "fee-rate"));
+  assertFeeRate(feeRate);
   const perTransaction = typeof flag["per-tx"] === "string" ? Number(flag["per-tx"]) : UNSOLD_MAX_ITEMS;
   if (flag["per-tx"] === true) throw new Error("--per-tx needs a number");
   const items = JSON.parse(readFileSync(text(flag, "items"), "utf8")) as CoinRow[];

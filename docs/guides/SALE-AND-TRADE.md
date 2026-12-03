@@ -123,7 +123,7 @@ inscribe broadcast --plan sale-reveal.signed.json --network regtest --mine --rpc
 
 When it is confirmed and has 6 confirmations, `/collection` shows `orderStatus` `ready` and the `order` of the sale, and anyone can compare the sale transactions with it, as PINS-5 §8.5 says.
 
-**3. Move the unsold items.** The unsold items are the sale items still at the sale address. `unsold-transfer` takes them as a list of outputs, and a list of fee coins, one for each transaction, and writes unsigned PSBTs. The list of items is the `listunspent` of the wallet that holds the sale key, for the sale address, as it is; the sale address must hold nothing but sale items. Count them against the indexer before you go on: `/inscriptions?owner=SALE_ADDRESS` must show the same number.
+**3. Move the unsold items.** The unsold items are the sale items still at the sale address. `unsold-transfer` takes them as a list of outputs, and a list of fee coins, one for each transaction, and writes unsigned PSBTs. The list of items is the `listunspent` of the wallet that holds the sale key, for the sale address, as it is; the sale address must hold nothing but sale items. Count them against the indexer before you go on: `/inscriptions?owner=SALE_ADDRESS` must show the same number. Its `--fee-rate` has the bounds of `plan`: a whole number of bits per vbyte from 1 to 200.
 
 ```bash
 qw holder listunspent 1 9999999 "[\"$SALE\"]" > sale-coins.json

@@ -72,7 +72,7 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-`--genesis` is the Flatbits genesis, the public example. Point it at your own genesis id when you feature another collection, or drop the flag if you are not following one collection. The same command as a foreground run, with the default data directory, is in [the Flatbits example](../examples/flatbits.md#verify-the-example).
+`--genesis` is the Flatbits genesis, the public example. Point it at your own genesis id when you feature another collection. Always set it in production: without it, `/collection` and `/pieces` use the first valid genesis in chain order, and anyone can inscribe a genesis. Drop it only when you do not serve a collection at all; the indexer then prints a note at start on testnet4 and mainnet. The same command as a foreground run, with the default data directory, is in [the Flatbits example](../examples/flatbits.md#verify-the-example).
 
 ## Explorer
 

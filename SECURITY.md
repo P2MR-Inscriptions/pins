@@ -17,7 +17,7 @@ Security fixes go to the latest release and to `main`. Older lines get no backpo
 | Version | Supported |
 |---|---|
 | `main` | Yes |
-| `1.3.x` (tag `v1.3.0`): reference tools; explorer 1.1.1 | Yes |
+| `1.3.x` (tags `v1.3.0` and `v1.3.1`): reference tools; explorer 1.1.1 | Yes. Use 1.3.1 |
 | `1.2.x` (tag `v1.2.0`): reference tools; explorer 1.1.0 | No: affected by [GHSA-7m6v-622m-vm78](https://github.com/P2MR-Inscriptions/pins/security/advisories/GHSA-7m6v-622m-vm78). Upgrade to 1.3.x |
 | `1.1.x` (tag `v1.1.0`): reference tools and explorer | No: affected by GHSA-7m6v-622m-vm78. Upgrade to 1.3.x |
 | `1.0.x` (tags `v1.0.0` and `v1.0.1`): reference tools and explorer | No: affected by GHSA-7m6v-622m-vm78. Upgrade to 1.3.x |

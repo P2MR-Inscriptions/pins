@@ -44,13 +44,16 @@ export async function rpc<T = unknown>(method: string, params: unknown[] = []): 
     throw new Error(redactSecrets(error instanceof Error ? error.message : "node unreachable", secrets) || "node unreachable");
   }
   const text = await response.text();
-  let body: { result?: T; error?: { message?: string } | null };
+  let body: { result?: T; error?: { code?: number; message?: string } | null };
   try {
     body = JSON.parse(text);
   } catch {
     throw new Error(`node answered HTTP ${response.status} without JSON`);
   }
-  if (body.error) throw new Error("node RPC rejected the call");
+  if (body.error) {
+    const code = typeof (body.error as { code?: unknown }).code === "number" ? (body.error as { code: number }).code : null;
+    throw Object.assign(new Error("node RPC rejected the call"), { rpcCode: code });
+  }
   return body.result as T;
 }
 

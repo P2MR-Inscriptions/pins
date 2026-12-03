@@ -250,7 +250,14 @@ async function blockView(param: string) {
   if (/^\d+$/.test(param) && param.length < 16) {
     height = Number(param);
   } else if (HEX64.test(param) && rpcEnabled()) {
-    const h = await rpc<Record<string, any>>("getblockheader", [param, true]);
+    let h: Record<string, any>;
+    try {
+      h = await rpc<Record<string, any>>("getblockheader", [param, true]);
+    } catch (error) {
+      // RPC_INVALID_ADDRESS_OR_KEY (-5): the node has no block with this hash.
+      if ((error as { rpcCode?: unknown } | null)?.rpcCode === -5) throw new HttpError(404, "block not found");
+      throw error;
+    }
     height = Number(h.height);
     hash = param;
   } else {

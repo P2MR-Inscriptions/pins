@@ -21,9 +21,16 @@ function flags(argv: string[]): Record<string, string> {
   return out;
 }
 
+const USAGE = "Usage: npm run example:collection -- --out <empty folder> [--supply <n>] [--batch-size <n>]\nWrites a made-up collection (Example Dots) for trying the tools on regtest. It touches no node and no key.\n";
+
 function main(): void {
-  const flag = flags(process.argv.slice(2));
-  if (!flag.out) throw new Error("missing --out <folder>");
+  const argv = process.argv.slice(2);
+  if (argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write(USAGE);
+    return;
+  }
+  const flag = flags(argv);
+  if (!flag.out) throw new Error(`missing --out <folder>\n${USAGE.trimEnd()}`);
   const out = resolve(flag.out);
   if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`${out} is not empty; give a new or empty folder`);
   const supply = flag.supply === undefined ? 12 : Number(flag.supply);

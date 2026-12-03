@@ -10,6 +10,8 @@ import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { mockBrand } from "./mock-brand.ts";
+// The standard versions come from the protocol package, so /status names the same versions as the reference indexer.
+import { STANDARDS } from "../../packages/protocol/index.mjs";
 
 const sha = (s: string | Uint8Array) => createHash("sha256").update(s).digest("hex");
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -77,7 +79,8 @@ export function startMock(port = 8787): Promise<{ url: string; close: () => Prom
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const json = (code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     const p = url.pathname;
-    if (p === "/status") return json(200, { network: "regtest", chain: "regtest", height: BASE + 12, hash: sha("tip"), stateHash: sha("state"), inscriptions: items.length, mock: true, standards: [1, 2, 3, 4, 5].map((n) => ({ id: `PINS-${n}`, version: "1.0.0" })) });
+    // Like the reference indexer (packages/indexer/api.ts): PINS-1 to PINS-5. PINS-6 is for wallets and marketplaces.
+    if (p === "/status") return json(200, { network: "regtest", chain: "regtest", height: BASE + 12, hash: sha("tip"), stateHash: sha("state"), inscriptions: items.length, mock: true, standards: STANDARDS.filter((standard) => standard.id !== "PINS-6").map((standard) => ({ id: standard.id, version: standard.version })) });
     if (p === "/collection") return json(200, { status: "present", sale: "waiting_for_wallet", genesisId: genesis.id, name: mockBrand.name, supply: SUPPLY, first: 1, namePrefix: mockBrand.prefix, root: "00".repeat(32), issuer: "ab".repeat(32), itemType: "image/png", authentic: INSCRIBED });
     if (p === "/inscriptions") {
       // Like the real indexer: every row unless a limit is given, and the total of the list.

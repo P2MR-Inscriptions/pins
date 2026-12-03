@@ -73,6 +73,13 @@ test("the zip is read by the inscriber's loader and `root` prints the root the p
   }
 });
 
+test("npm run example:collection -- --help prints the usage and exits 0", () => {
+  const help = node([script, "--help"]);
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /Usage: npm run example:collection -- --out <empty folder>/);
+  assert.equal(help.stderr, "");
+});
+
 test("npm run example:collection writes the folder and refuses a folder that is not empty", () => {
   const dir = mkdtempSync(join(tmpdir(), "pins-example-out-"));
   try {

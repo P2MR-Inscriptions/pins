@@ -2,6 +2,8 @@
 
 # Changelog
 
+The package version is 1.1.0. The 1.2.0 tools release leaves it there. The development mock indexer (`dev/mock-indexer.ts`) now reports the same standard versions as the reference indexer; the root [CHANGELOG.md](../CHANGELOG.md) records that wording.
+
 ## 1.1.0 - 2026-12-02
 
 - A piece of a `pins-collection/2` collection is shown by its own content type, like any P2MR Inscription.

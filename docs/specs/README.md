@@ -5,9 +5,9 @@ An independent, open protocol for P2MR Inscriptions on Qbit: content written dir
 transactions, bound to individual bits, tracked and transferred with ordinary Qbit transactions.
 
 > P2MR Inscriptions is not affiliated with, endorsed by, or an official proposal of the Qbit project
-> or Qbit-Org. "Qbit", "QBT" and "P2MR" only name the network and its native output type. The
-> Ordinals protocol (2023) is cited as prior art; PINS reuses its field numbers and its
-> first-in-first-out transfer rule, and is otherwise designed around Qbit's P2MR outputs and
+> or Qbit-Org. "Qbit", "QBT" and "P2MR" only name the network and its native output type. PINS
+> uses envelope field numbers that existing content tooling already reads, and a
+> first-in-first-out transfer rule; the rest is designed around Qbit's P2MR outputs and
 > post-quantum signatures.
 
 | | |
@@ -16,7 +16,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 | Output type | P2MR, witness v2, leaf version `0xc0` |
 | Signatures | SLH-DSA-SHA2-128s-bounded30 (`OP_CHECKSIGPQC`) |
 | Specification license | CC0-1.0 |
-| Version | 1.1.0. PINS-1 through PINS-6 are one release: PINS-4 and PINS-5 are 1.1.0, the others 1.0.0. The verification record and the test vectors are listed below. |
+| Version | 1.1.1. PINS-1 through PINS-6 are one release: PINS-4 and PINS-5 are 1.1.0, PINS-1 is 1.0.1, the others 1.0.0. The verification record and the test vectors are listed below. |
 | Verified against | Qbit Core v1.0.1 (`Qbit-Org/qbit`, `0439a7e5`), reviewed 15 November 2026; `@qbit-oss/protocol`, `@qbit-oss/pqc`, `@qbit-oss/api` 0.1.1 |
 
 ## Standards
@@ -34,7 +34,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 
 [vectors/](vectors/README.md) holds JSON test vectors that another implementation can check itself against: the Merkle leaf, root and proof, the leaf list, the field 5 reader, canonical metadata, the canonical PNG, the genesis, reveal leaf envelopes, ownership, numbering and reorganisation over synthetic chains, the state hash, authenticity, the trade templates, and the reserve and sale order. They were produced by the reference code, and a test of the repository recomputes them. [vectors/regtest/runs.json](vectors/regtest/runs.json) records runs on a private regtest node. The vectors are examples of the rules above, not rules.
 
-Not defined by PINS 1.1.0: recursion endpoints, delegation details, parent/child (tag 3 stays reserved), and a trustless launch with `OP_CHECKTEMPLATEVERIFY`. No field or rule above depends on them.
+Not defined by PINS 1.1.1: recursion endpoints, delegation details, parent/child (tag 3 stays reserved), and a trustless launch with `OP_CHECKTEMPLATEVERIFY`. No field or rule above depends on them.
 
 ## Two dimensions
 

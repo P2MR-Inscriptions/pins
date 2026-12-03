@@ -65,7 +65,7 @@ The documents are tested. `packages/protocol/docs-links.test.ts` fails on a brok
 
 ## Wording
 
-In any text a person reads (documents, specifications, comments, messages, labels, the explorer), write "P2MR Inscription" and never the bare word `inscription`, because an `ord` port exists on Qbit and the bare word does not say which one is meant. Code names, API paths (`/inscription`, `/inscriptions`), JSON keys, protocol field names, file names, flags and tests keep their names. `npm run check:terminology` lists every bare occurrence with the reason it is allowed and fails on any it cannot place. It also runs with `npm test`, and so does a test that every relative link in the Markdown files resolves, to a file and to a heading.
+In any text a person reads (documents, specifications, comments, messages, labels, the explorer), write "P2MR Inscription" and never the bare word `inscription`, because other envelope formats exist on Qbit (qscriptions among them) and the bare word does not say which one is meant. Code names, API paths (`/inscription`, `/inscriptions`), JSON keys, protocol field names, file names, flags and tests keep their names. `npm run check:terminology` lists every bare occurrence with the reason it is allowed and fails on any it cannot place. It also runs with `npm test`, and so does a test that every relative link in the Markdown files resolves, to a file and to a heading.
 
 The verb is "inscribe". Write "inscribe" where you would say that someone puts a P2MR Inscription on the chain, and never the other verb. `npm run check:terminology` fails on it too. A code identifier that merely contains the word (`MintPlan`) is not the word and keeps its name.
 

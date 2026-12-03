@@ -5,7 +5,7 @@
 |---|---|
 | Standard | PINS-1 |
 | Title | Core P2MR Inscription |
-| Version | 1.0.0 |
+| Version | 1.0.1 |
 | Type | Protocol, normative |
 | License | CC0-1.0 |
 | Requires | none |
@@ -64,7 +64,7 @@ that this standard relies on: every consensus fact below holds in Qbit Core v1.0
 | F15 | Restricted-output mode (consensus): every output MUST be P2MR v2/32, `OP_RETURN`, PayToAnchor, or, where the chain activates it, a reserved witness version 3 to 16 output (height 0 on mainnet and testnet4; the default relay policy treats such an output as non-standard) | `src/consensus/restricted_outputs.h:18-45`; `src/script/script.h:178-181,707-713`; `src/kernel/chainparams.cpp:146,159,347`; `src/policy/policy.cpp:156-159` |
 | F16 | Annexes are non-standard | `src/policy/policy.cpp:361-363` |
 | F17 | OP_SUCCESS opcodes cause immediate success and are non-standard | `p2mr-v1.md` §8; `src/script/interpreter.cpp:2181-2207`. `OP_CHECKTEMPLATEVERIFY`, `OP_CHECKDATASIGPQC` and `OP_CHECKDATASIGADDPQC` (`0xbb` to `0xbd`) are executed in P2MR and are not OP_SUCCESS |
-| F18 | Qbit Core contains no P2MR Inscription detection or filtering code | grep of `src/` at Qbit Core v1.0.1 for `inscription`, `qscription`, `ordinal` and `envelope` finds no detection or filtering code (the only hits are an unrelated IPC counter and a comment on leaf version `0xfe`) |
+| F18 | Qbit Core contains no P2MR Inscription detection or filtering code | grep of `src/` at Qbit Core v1.0.1 for `inscription`, `qscription`, `envelope` and the name of the envelope format that PINS shares field numbers with finds no detection or filtering code (the only hits are an unrelated IPC counter and a comment on leaf version `0xfe`) |
 
 ## 4. Envelope
 
@@ -168,8 +168,8 @@ ASCII MIME type in field 1. Readers MUST accept any byte string there.
 
 ### 5.2 Field table
 
-PINS reuses the field numbers of the Ordinals protocol (prior art, 2023) wherever the meaning is the
-same, so existing parsers and renderers can be reused. Only the fields below are defined by PINS-1.
+PINS uses field numbers that existing envelope parsers and renderers already read, with the same
+meaning, so they can be reused. Only the fields below are defined by PINS-1.
 
 | Tag | Name | Parity | Value | Chunked | Defined in |
 |---|---|---|---|---|---|
@@ -181,7 +181,7 @@ same, so existing parsers and renderers can be reused. Only the fields below are
 | 9 | `content_encoding` | odd | ASCII, `br` or `gzip` (HTTP `Content-Encoding`) | no | PINS-1 |
 | 11 | `delegate` | odd | binary P2MR Inscription ID (section 6.1) | no | PINS-1 |
 
-Reserved with their Ordinals meaning, NOT defined by PINS-1 and treated as unknown fields
+Reserved with the meaning their names describe, NOT defined by PINS-1 and treated as unknown fields
 (section 5.4). They have no meaning in this standard: 3 (`parent`), 13, 15 (`note`, no-op),
 17 (`properties`), 19 (`property_encoding`), 66 (`unbound`), 255 (`nop`). Future PINS standards
 MUST NOT assign a different meaning to any of these numbers.

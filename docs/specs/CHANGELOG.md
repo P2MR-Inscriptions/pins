@@ -1,6 +1,14 @@
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 # Specification changelog
 
+## 1.1.1
+
+Wording only. PINS-1 is 1.0.1. PINS-4 and PINS-5 stay 1.1.0, and PINS-2, PINS-3 and PINS-6 stay 1.0.0. No MUST or SHOULD changes, no field number or rule changes, and every test vector is unchanged.
+
+- PINS-1 §5.2: the field numbers are described as the ones existing envelope parsers and renderers already read, and the reserved numbers as reserved with the meaning their names describe. The numbers, their parity and the reservation are unchanged.
+- PINS-1 F18: the list of grep terms is described without naming another envelope format. The finding is unchanged.
+- The specifications README describes the field numbers and the transfer rule the same way.
+
 ## 1.1.0
 
 PINS-5 and PINS-4 are 1.1.0. PINS-1, PINS-2, PINS-3 and PINS-6 stay 1.0.0. One rule is added and none is changed: a collection whose items each carry their own content type.

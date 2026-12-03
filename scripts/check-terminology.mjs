@@ -2,7 +2,7 @@
 
 /**
  * Terminology check. In text a person reads, the word "inscription" is always "P2MR Inscription"
- * (an `ord` port exists on Qbit, so the bare word is ambiguous). This script finds every other
+ * (other envelope formats, such as qscriptions, exist on Qbit, so the bare word is ambiguous). This script finds every other
  * occurrence in the repository and says why it is allowed, or fails.
  *
  *   node scripts/check-terminology.mjs            summary by category, exit 1 if anything is unclassified

@@ -654,7 +654,13 @@ export function readBackV2(collection: CollectionV2): { reveal: (name: string, l
       for (const envelope of parseEnvelopes(leaf)) {
         const types = envelope.fields.filter((field) => field.tag === 1);
         const meta = envelope.fields.filter((field) => field.tag === 5);
-        const itemName = meta.length === 1 ? (decodeCbor(meta[0].value) as { meta?: { name?: string } }).meta?.name : undefined;
+        let itemName: unknown;
+        try {
+          itemName = meta.length === 1 ? (decodeCbor(meta[0].value) as { meta?: { name?: unknown } } | null)?.meta?.name : undefined;
+        } catch (error) {
+          problems.push(`${name}: an item has metadata that is not valid CBOR (${error instanceof Error ? error.message : "unreadable"})`);
+          continue;
+        }
         const number = typeof itemName === "string" && itemName.startsWith(namePrefix) ? Number(itemName.slice(namePrefix.length)) : NaN;
         if (types.length !== 1 || types[0].value.length === 0) problems.push(`${name}: an item has field 1 ${types.length} times`);
         else if (envelope.fields.some((field) => field.tag === 9 || field.tag === 11)) problems.push(`${name}: an item carries content_encoding or delegate`);

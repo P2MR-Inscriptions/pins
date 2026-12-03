@@ -467,7 +467,7 @@ async function main(): Promise<void> {
     process.stdout.write(`${summary(plan, flag["show-marker"] === true)}\nprice schema ${schema}\n`);
     if (flag["dry-run"]) return;
     writeFileSync(text(flag, "out"), `${JSON.stringify(plan)}\n`);
-    process.stdout.write("Wrote the price plan. It is not a launch. Sign it, then broadcast it when the sale opens. The first confirmed valid price P2MR Inscription is the one indexers keep.\n");
+    process.stdout.write("Wrote the price plan. It is not a launch. Sign it, then broadcast it before the sale opens. The first confirmed valid price P2MR Inscription is the one indexers keep.\n");
     return;
   }
   throw new Error(command === undefined ? overviewText().trimEnd() : `unknown command ${command}\n${overviewText().trimEnd()}`);

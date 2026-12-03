@@ -41,7 +41,7 @@ The words of PINS, in the sense the specifications use them. A name in `code typ
 | **Profile** | The JSON file that gives the name, supply, batch size and sale choice of a collection. It is an input, not a default |
 | **Reserve** | The items that the creator keeps, chosen by a draw that anyone can reproduce (PINS-5 §8) |
 | **Sale, sale commitment** | The items that are not reserved, sold in an order that the sale secret fixes. The genesis commits to the SHA-256 of that secret before the sale (PINS-5 §8) |
-| **Price P2MR Inscription** | The `pins-price/1` P2MR Inscription that opens a sale and gives `price_bits` (PINS-6 §5.1) |
+| **Price P2MR Inscription** | The `pins-price/1` P2MR Inscription that gives `price_bits`. It exists before the sale opens (PINS-6 §5.1) |
 | **Sale reveal** | The `pins-sale-reveal/1` P2MR Inscription that publishes the sale secret and ends the sale (PINS-5 §8.5) |
 | **Unsold address** | The P2MR address that receives the sale items nobody bought. The issuer commits it in a `pins-unsold-address/1` P2MR Inscription before the sale reveal (PINS-5 §8.5) |
 | **Closing** | The `pins-close/1` P2MR Inscription that freezes a collection: an item after it is not authentic |

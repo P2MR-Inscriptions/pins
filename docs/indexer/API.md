@@ -261,7 +261,7 @@ GET /output/<txid>:0?limit=1000
 | `schemas` | The `schema` texts of the records it reads from field 5. |
 
 ```
-"standards": [ { "id": "PINS-1", "version": "1.1.0" }, { "id": "PINS-2", "version": "1.0.0" }, { "id": "PINS-3", "version": "1.0.0" }, { "id": "PINS-4", "version": "1.1.0" }, { "id": "PINS-5", "version": "1.2.0" } ],
+"standards": [ { "id": "PINS-1", "version": "1.1.0" }, { "id": "PINS-2", "version": "1.0.0" }, { "id": "PINS-3", "version": "1.0.0" }, { "id": "PINS-4", "version": "1.1.0" }, { "id": "PINS-5", "version": "1.2.1" } ],
 "schemas": { "collection": "pins-collection/1", "price": "pins-price/1", "leafList": "pins-leaflist/1", "saleReveal": "pins-sale-reveal/1", "close": "pins-close/1" }
 ```
 

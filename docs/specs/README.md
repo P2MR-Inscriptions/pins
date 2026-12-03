@@ -16,7 +16,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 | Output type | P2MR, witness v2, leaf version `0xc0` |
 | Signatures | SLH-DSA-SHA2-128s-bounded30 (`OP_CHECKSIGPQC`) |
 | Specification license | CC0-1.0 |
-| Version | 1.2.0. PINS-1 through PINS-6 are one release: PINS-5 is 1.2.0, PINS-1, PINS-4 and PINS-6 are 1.1.0, PINS-2 and PINS-3 are 1.0.0. The verification record and the test vectors are listed below. |
+| Version | 1.2.1. PINS-1 through PINS-6 are one release: PINS-5 is 1.2.1, PINS-6 is 1.1.1, PINS-1 and PINS-4 are 1.1.0, PINS-2 and PINS-3 are 1.0.0. The verification record and the test vectors are listed below. |
 | Verified against | Qbit Core v1.0.1 (`Qbit-Org/qbit`, `0439a7e5`), reviewed 15 November 2026; `@qbit-oss/protocol`, `@qbit-oss/pqc`, `@qbit-oss/api` 0.1.1 |
 
 ## Standards
@@ -34,7 +34,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 
 [vectors/](vectors/README.md) holds JSON test vectors that another implementation can check itself against: the Merkle leaf, root and proof, the leaf list, the field 5 reader, canonical metadata, the canonical PNG, the genesis, reveal leaf envelopes, ownership, numbering and reorganization over synthetic chains, the state hash, authenticity, the trade templates, and the reserve and sale order. They were produced by the reference code, and a test of the repository recomputes them. [vectors/regtest/runs.json](vectors/regtest/runs.json) records runs on a private regtest node. The vectors are examples of the rules above, not rules.
 
-Not defined by PINS 1.2.0: recursion endpoints, delegation details, parent/child (tag 3 stays reserved), and a trustless launch with `OP_CHECKTEMPLATEVERIFY`. No field or rule above depends on them.
+Not defined by PINS 1.2.1: recursion endpoints, delegation details, parent/child (tag 3 stays reserved), and a trustless launch with `OP_CHECKTEMPLATEVERIFY`. No field or rule above depends on them.
 
 ## Two dimensions
 
@@ -58,7 +58,7 @@ These are inputs. This specification does not publish a name, a root, a supply, 
 | Regtest size measurement | one 10,000-item image run: 16 reveals of 625 (345,083–372,817 bytes) plus 1 genesis reveal (326,064 bytes), funded by one confirmed fan-out (PINS-5 §6.1). 6,174,719 bytes with that fan-out, which is 0.06174719 QBT at 1 bit/vB on that measurement. That run is not a mainnet record (PINS-5 §6.2 has the mainnet figures) and it does not fix a supply |
 | Provenance | issuer key + Merkle root + leaf list + closing P2MR Inscription (PINS-5) |
 | Creator reserve | groups fixed before launch, selected by PINS-5 §8.3. Not a numeric id range. The groups are not listed here |
-| Sale | the items that are not reserved, permutation in PINS-5 §8.4, a length and a price per item that the collection decides (the protocol fixes neither), the price published as a `pins-price/1` P2MR Inscription when the sale opens, final after 6 confirmations |
+| Sale | the items that are not reserved, permutation in PINS-5 §8.4, a length and a price per item that the collection decides (the protocol fixes neither), the price published as a `pins-price/1` P2MR Inscription after the genesis and before the sale opens, final after 6 confirmations |
 
 ## Verification record
 

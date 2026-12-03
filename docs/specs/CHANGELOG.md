@@ -1,6 +1,15 @@
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 # Specification changelog
 
+## 1.2.1
+
+Wording only. PINS-5 is 1.2.1 and PINS-6 is 1.1.1. PINS-1 and PINS-4 stay 1.1.0, and PINS-2 and PINS-3 stay 1.0.0. No MUST or SHOULD changes, no field name, body byte or schema change, and every test vector is unchanged.
+
+- PINS-5 §3, PINS-6 §5.1 and the specifications README said the issuer publishes the price P2MR Inscription when the sale opens. It can be published at any time after the genesis and before the sale opens, and the collection decides when the sale opens.
+- PINS-6 §5.1 adds an example of a price rule a collection can publish to its buyers: a fixed USD amount per item, converted at the median of the listed prices. The protocol still fixes no price and no way to set one, and `price_bits` is still the price of one sale item in bits, with `seller_payment = price_bits` (§6).
+
+The indexer never checked when a price was published or how its amount was chosen, so it reads every record as before: the replay to block 171,486 gives the same `stateHash` `2d8255401cc9bace5eeba394b83eb38865ec6713b8d2a8578009b77b76424112`, 10,002 P2MR Inscriptions and 10,000 authentic items.
+
 ## Unreleased (spelling only)
 
 No version changes: PINS-1 to PINS-6 keep their numbers. Words are written in US English ("reorganization", "normalized", "signaled", "neighbor", "colors", "canceled"). No MUST or SHOULD changes, no field number or rule changes, and every test vector has the same data; only five description strings use the new spelling.

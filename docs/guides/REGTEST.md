@@ -336,7 +336,7 @@ echo "$SALE_GENESIS"
 
 `preflight` here has more rows than before, because it also takes `--key`: it opens the keyfile, hashes the sale secret and compares it with the genesis's `sale_commitment`, and re-runs the reserve selection the indexer will run. Every row must be `PASS`.
 
-The sale opens with the issuer's price P2MR Inscription. The price is the issuer's own number: `price.json` holds `price_bits` (a positive whole number of bits), `price_sources` (a list of text, your record of where the number comes from) and `price_time` (`YYYY-MM-DDTHH:MM:SSZ`). The sample file is only a rehearsal value. `price` writes a plan like `plan` does; it spends a new funding output, so pay the funding address again:
+A sale needs the issuer's price P2MR Inscription before it opens. The price is the issuer's own number: `price.json` holds `price_bits` (a positive whole number of bits), `price_sources` (a list of text, your record of where the number comes from) and `price_time` (`YYYY-MM-DDTHH:MM:SSZ`). The sample file is only a rehearsal value. `price` writes a plan like `plan` does; it spends a new funding output, so pay the funding address again:
 
 ```bash
 qw funds sendtoaddress "$FUNDING" 0.1

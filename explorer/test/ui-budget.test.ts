@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { test } from "node:test";
+import { appSource } from "./app-source.ts";
 
 const sha = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 test("page assets stay on this origin except the Qbit link", () => {
   const html = readFileSync("public/index.html", "utf8");
   const css = readFileSync("public/style.css", "utf8");
-  const js = readFileSync("public/app.js", "utf8");
+  const js = appSource();
   assert.deepEqual(html.match(/https?:\/\/[^"'\s)]+/g), ["https://qbit.org"]);
   assert.equal(/https?:/.test(css), false);
   assert.deepEqual(js.match(/https?:\/\/[^"'\s)]+/g), ["http://www.w3.org/2000/svg"]);
@@ -70,7 +71,7 @@ test("image mats are the pre-redesign backing and the sale palette remains", () 
 });
 
 test("warmup retries do not rebuild the page and home paints once", () => {
-  const src = readFileSync("public/app.js", "utf8");
+  const src = appSource();
   const home = src.slice(src.indexOf("async function home"), src.indexOf("async function inscriptionsPage"));
   assert.equal((home.match(/refreshStatus/g) ?? []).length, 1);
   assert.ok(home.indexOf("refreshStatus") < home.indexOf("page.show"));

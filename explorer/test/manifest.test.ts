@@ -2,9 +2,10 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { appSource } from "./app-source.ts";
 
 const genesisId = `${"aa".repeat(32)}i0`;
 let indexer: Server;
@@ -68,7 +69,7 @@ test("a configured manifest is compared and is not treated as chain data", async
 test("the image size hint comes from the manifest, not from the page", async () => {
   const status = await (await fetch(`${base}/api/status`)).json() as { artSize: { width: number; height: number } | null };
   assert.deepEqual(status.artSize, { width: 8, height: 12 });
-  const page = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+  const page = appSource();
   assert.equal(/width: 24, height: 24/.test(page), false);
   assert.match(page, /status\?\.artSize/);
 });

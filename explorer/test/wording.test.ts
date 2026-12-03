@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { appSource } from "./app-source.ts";
 
 /** Visible copy only. Paths and code identifiers are removed before the check. */
 function strayInscription(text: string): string | null {
@@ -58,7 +59,7 @@ test("visible nouns are PINS or P2MR Inscription / P2MR Inscriptions", () => {
   assert.match(guide, /2,048 bytes/);
   assert.equal(guide.includes("or a wallet"), false);
   assert.match(html, />Latest P2MR Inscriptions</);
-  assert.match(readFileSync("public/app.js", "utf8"), /1 P2MR Inscription/);
-  assert.match(readFileSync("public/app.js", "utf8"), /P2MR Inscriptions/);
+  assert.match(appSource(), /1 P2MR Inscription/);
+  assert.match(appSource(), /P2MR Inscriptions/);
   assert.match(readFileSync("public/guide.js", "utf8"), /1 P2MR Inscription/);
 });

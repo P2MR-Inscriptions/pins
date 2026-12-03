@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
+import { appSource } from "./app-source.ts";
 
-const app = readFileSync("public/app.js", "utf8");
+const app = appSource();
 
 test("thumbnail captions outside the collection view are the global number, Pins #N", () => {
   // Captions of the home page and of the latest list.

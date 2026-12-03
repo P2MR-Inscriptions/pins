@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { appSource } from "./app-source.ts";
 
 test("the collection grid shows a piece of a pins-collection/2 collection by its own content type", () => {
-  const js = readFileSync("public/app.js", "utf8");
+  const js = appSource();
   const start = js.indexOf("async function collectionPage");
   const end = js.indexOf("function table(", start);
   const page = js.slice(start, end);
@@ -19,7 +19,7 @@ test("the collection grid shows a piece of a pins-collection/2 collection by its
 });
 
 test("the frame of a typed piece never runs a P2MR Inscription in the grid", () => {
-  const js = readFileSync("public/app.js", "utf8");
+  const js = appSource();
   const frame = js.slice(js.indexOf("function contentFrame"), js.indexOf("function cell("));
   assert.match(frame, /kind === "audio" \|\| kind === "video" \|\| kind === "html"\) return gatedFrame/);
 });

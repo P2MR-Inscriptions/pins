@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { COLLECTION_SCHEMA_V2, LAUNCH_COLLECTION_SCHEMA, LAUNCH_PRICE_SCHEMA, priceSchemaFor } from "../inscriber/price.ts";
-import { MARKER, parseEnvelopes } from "../inscriber/script.ts";
+import { leafSigningKey, MARKER, parseEnvelopes } from "../inscriber/script.ts";
 import { addressOf } from "./address.ts";
 
 export type Located = { state: "located"; txid: string; vout: number; offset: bigint; script: Uint8Array };
@@ -468,7 +468,7 @@ export class Indexer {
           createdHeight: this.height,
           createdIndex: -1,
           locationHeight: this.height,
-          leafIssuer: leafIssuer(input.leafScript),
+          leafIssuer: leafSigningKey(input.leafScript),
           ownerScript: "",
           ownerAddress: "",
         };
@@ -592,11 +592,6 @@ export class Indexer {
     // Keep an empty array so a later lookup does not re-read a stale stored tip.
     this.held.set(key, list);
   }
-}
-
-function leafIssuer(script: Uint8Array | undefined): string {
-  if (!script || script.length < 34 || script[0] !== 32 || script[33] !== 0xb3) return "";
-  return Buffer.from(script.subarray(1, 33)).toString("hex");
 }
 
 

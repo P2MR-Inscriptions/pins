@@ -17,6 +17,7 @@ Bytes are lowercase hex. A case marked `error` or `valid: false` is a case the r
 | `genesis.json` | the encoding of a genesis field 5, and field 5 maps that are, or are not, taken as the genesis of a collection | PINS-5 §3 |
 | `genesis-example.json` | the real genesis of the public example collection, read from mainnet, and its re-encoding | PINS-5 §3 |
 | `envelope.json` | reveal leaf scripts and what a reader finds in them: fields, body, flags, chunk boundaries at 520 and 521 bytes, field 5 of 600, 1040 and 1041 bytes written as a repeated tag and chunk, three envelopes in one leaf, and scripts with no envelope | PINS-1 §4 |
+| `leaf-key.json` | the key a reveal leaf binds: the key check alone, with envelopes, empty and foreign push-only data branches, non-minimal pushes; and leaves that bind no key (`OP_DROP OP_1`, `OP_NOT`, `OP_ELSE`, an OP_SUCCESS opcode, a second key check, a branch not opened by the byte `0x00`, a missing `OP_ENDIF`, a truncated push, a key not pushed with `0x20`) | PINS-1 §4.5 |
 | `reserve.json` | reserve ranks, a reserve selection, the sale seed and the sale order, with test seeds | PINS-5 §8 |
 | `ownership.json` | TV3-1 to TV3-5: five synthetic chains (a transfer, a split and a merge, fee and coinbase and a lost tail, a burn, an unbound reveal), the exact blocks, the table after the last block, the state hash after each block | PINS-3 §10 |
 | `numbering.json` | TV2-3: numbering over inputs and transactions, pointers, the flags, fees to the coinbase, lost, burned, PayToAnchor, unbound, a same-block spend | PINS-2 §6 |

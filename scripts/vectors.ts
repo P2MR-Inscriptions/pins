@@ -16,7 +16,7 @@ import { canonicalMetadataCbor, encodeCbor } from "../packages/collection/canoni
 import { decodeCbor } from "../packages/indexer/cbor.ts";
 import { collectionView } from "../packages/indexer/collection.ts";
 import { Indexer, bodyFacts, type Inscription } from "../packages/indexer/pins.ts";
-import { buildEnvelope, concatBytes, contentTypeField, metadataField, parseEnvelopes, pointerField, pushBytes, revealLeaf, MARKER, OP_ENDIF, OP_FALSE, OP_IF } from "../packages/inscriber/script.ts";
+import { buildEnvelope, concatBytes, contentTypeField, leafSigningKey, metadataField, parseEnvelopes, pointerField, pushBytes, revealLeaf, MARKER, OP_ENDIF, OP_FALSE, OP_IF } from "../packages/inscriber/script.ts";
 import { encodeGenesisField } from "../packages/inscriber/preflight.ts";
 import { leafHash, leafListRoot, merkleLevels, merkleProof, merkleRoot, verifyMerkleProof } from "../packages/protocol/merkle.mjs";
 import { chainVectorFiles } from "./vectors-chain.ts";
@@ -428,6 +428,37 @@ function envelopeVectors(): Json {
   };
 }
 
+function leafKeyVectors(): Json {
+  const pubkey = new Uint8Array(32).fill(0x02);
+  const envelope = buildEnvelope([contentTypeField("text/plain")], new TextEncoder().encode("x"));
+  const head = concatBytes([pushBytes(pubkey), Uint8Array.of(0xb3)]);
+  const leaf = (name: string, script: Uint8Array) => ({ name, script_hex: hex(script), signing_key: leafSigningKey(script) });
+  const cases = [
+    leaf("the key check alone", head),
+    leaf("the key check and one envelope", concatBytes([head, envelope])),
+    leaf("the key check and three envelopes", revealLeaf(pubkey, [envelope, envelope, envelope])),
+    leaf("an empty data branch", concatBytes([head, Uint8Array.of(OP_FALSE, OP_IF, OP_ENDIF), envelope])),
+    leaf("a data branch of another protocol, pushes only", concatBytes([head, Uint8Array.of(OP_FALSE, OP_IF), pushBytes(new TextEncoder().encode("abc")), Uint8Array.of(0x51, 0x4f, OP_ENDIF), envelope])),
+    leaf("non-minimal pushes inside the branch", concatBytes([head, Uint8Array.of(OP_FALSE, OP_IF, 0x4c, 0x04), MARKER, Uint8Array.of(0x4c, 0x00, 0x4d, 0x01, 0x00, 0x78, OP_ENDIF)])),
+    leaf("OP_DROP OP_1 before the envelope", concatBytes([head, Uint8Array.of(0x75, 0x51), envelope])),
+    leaf("OP_DROP OP_1 after the envelope", concatBytes([head, envelope, Uint8Array.of(0x75, 0x51)])),
+    leaf("OP_NOT after the key check", concatBytes([head, Uint8Array.of(0x91), envelope])),
+    leaf("OP_ELSE inside a branch", concatBytes([head, Uint8Array.of(OP_FALSE, OP_IF, 0x67, 0x75, 0x51, OP_ENDIF), envelope])),
+    leaf("an OP_SUCCESS opcode (0x50) after the envelope", concatBytes([head, envelope, Uint8Array.of(0x50)])),
+    leaf("a second key check", concatBytes([head, Uint8Array.of(0x75), pushBytes(new Uint8Array(32).fill(0x03)), Uint8Array.of(0xb3), envelope])),
+    leaf("a branch opened by OP_PUSHDATA1 of length 0, not the byte 0x00", concatBytes([head, Uint8Array.of(0x4c, 0x00, OP_IF), pushBytes(MARKER), Uint8Array.of(OP_ENDIF)])),
+    leaf("a branch with no OP_ENDIF", concatBytes([head, Uint8Array.of(OP_FALSE, OP_IF), pushBytes(MARKER)])),
+    leaf("a truncated push", concatBytes([head, Uint8Array.of(OP_FALSE, OP_IF, 0x05, 0x01, OP_ENDIF)])),
+    leaf("the key pushed with OP_PUSHDATA1", concatBytes([Uint8Array.of(0x4c, 0x20), pubkey, Uint8Array.of(0xb3), envelope])),
+    leaf("a key of 31 bytes", concatBytes([pushBytes(new Uint8Array(31).fill(0x02)), Uint8Array.of(0xb3), envelope])),
+  ];
+  return {
+    description: "The key a reveal leaf binds, PINS-1 §4.5. `signing_key` is the 32-byte key in hex when the leaf is exactly `<key> OP_CHECKSIGPQC` followed only by data branches `OP_FALSE OP_IF <push>* OP_ENDIF`, and empty otherwise. An empty `signing_key` means that P2MR Inscriptions of the leaf are still P2MR Inscriptions, but have no issuer, so no collection record (PINS-5) can come from them. The public key is 32 bytes of 0x02.",
+    spec: "PINS-1 §4.5",
+    cases,
+  };
+}
+
 function reserveVectors(): Json {
   const secret = Buffer.alloc(32, 0x11);
   const blockHash = Buffer.alloc(32, 0x22);
@@ -470,6 +501,7 @@ export async function buildVectors(): Promise<Record<string, string>> {
     "genesis.json": await genesisVectors(),
     "genesis-example.json": await realGenesis(),
     "envelope.json": envelopeVectors(),
+    "leaf-key.json": leafKeyVectors(),
     "reserve.json": reserveVectors(),
     "authenticity.json": await authenticityVectors(),
     "png.json": pngVectors(),

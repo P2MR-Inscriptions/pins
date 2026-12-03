@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 cff-version: 1.2.0
+date-released: "2026-12-03"
 message: "If you use PINS in your work, cite it as below."
 title: "PINS: P2MR Inscriptions on Qbit"
 type: software

@@ -14,6 +14,7 @@ const LOGIN: Option[] = [
   { flag: "--rpc-password", value: "<password>", text: "RPC password. Or the variable QBIT_RPC_PASSWORD, which keeps it off the command line" },
   { flag: "--rpc-cookie-file", value: "<path>", text: "The node's .cookie file instead of a user and password. Or the variable QBIT_RPC_COOKIE_FILE" },
   { flag: "--rpc-datadir", value: "<dir>", text: "The node's data directory instead of a user and password; the cookie of --network is read from it. Or the variable QBIT_RPC_DATADIR" },
+  { flag: "--rpc-allow-insecure-http", text: "Send the user and password over plain http:// to a node on another machine. Refused by default. Or QBIT_RPC_ALLOW_INSECURE_HTTP=1" },
 ];
 
 const NETWORK: Option = { flag: "--network", value: "regtest|testnet4|mainnet", text: "The chain. Default regtest" };

@@ -40,7 +40,7 @@ test("every flag the command line reads is in the help of a command, and every f
 test("the node commands list the login flags and the offline commands do not", () => {
   for (const command of COMMANDS) {
     const flags = command.options.map((option) => option.flag);
-    for (const login of ["--rpc", "--rpc-user", "--rpc-password", "--rpc-cookie-file", "--rpc-datadir"]) {
+    for (const login of ["--rpc", "--rpc-user", "--rpc-password", "--rpc-cookie-file", "--rpc-datadir", "--rpc-allow-insecure-http"]) {
       assert.equal(flags.includes(login), command.network === "node", `${command.name} ${login}`);
     }
   }

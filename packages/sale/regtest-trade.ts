@@ -105,6 +105,7 @@ Login (one kind; a flag wins over its variable)
   --rpc-user <name> --rpc-password <text>   or QBIT_RPC_USER and QBIT_RPC_PASSWORD
   --rpc-cookie-file <file>                  or QBIT_RPC_COOKIE_FILE
   --rpc-datadir <dir>                       or QBIT_RPC_DATADIR (the regtest cookie in it)
+  --rpc-allow-insecure-http                 or QBIT_RPC_ALLOW_INSECURE_HTTP=1: a password over http:// to another machine
 
 Options
   --indexer <url>             The indexer API. Default http://127.0.0.1:8787

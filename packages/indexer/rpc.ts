@@ -13,7 +13,11 @@ import { join } from "node:path";
 import { quoteRpcAmounts } from "./amount.ts";
 import type { FollowNetwork } from "./chains.ts";
 
-export type RpcAuth = { user: string; password: string } | { cookieFile: string };
+/**
+ * `allowInsecureHttp` lets a user and password go to a node on another machine over plain `http://`, where anyone on
+ * the path can read them. It is off unless `--rpc-allow-insecure-http` or `QBIT_RPC_ALLOW_INSECURE_HTTP=1` is given.
+ */
+export type RpcAuth = { user: string; password: string; allowInsecureHttp?: boolean } | { cookieFile: string };
 
 /**
  * A node call that failed. `retry` is false only when repeating the call cannot help: bad credentials, a cookie
@@ -44,7 +48,8 @@ function hostOf(url: URL): string {
 
 function isLoopback(url: URL): boolean {
   const host = hostOf(url);
-  return host === "localhost" || /^127(\.\d{1,3}){3}$/.test(host) || host === "::1" || host === "::ffff:127.0.0.1";
+  // The URL parser writes an IPv4-mapped IPv6 address in hex: `[::ffff:127.0.0.1]` becomes `::ffff:7f00:1`.
+  return host === "localhost" || /^127(\.\d{1,3}){3}$/.test(host) || host === "::1" || host === "::ffff:127.0.0.1" || /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(host);
 }
 
 export function assertRpcEndpoint(url: string, auth?: RpcAuth): void {
@@ -57,6 +62,9 @@ export function assertRpcEndpoint(url: string, auth?: RpcAuth): void {
   if (parsed.username || parsed.password) throw new Error("RPC URL must not contain credentials");
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("RPC URL must be http or https");
   if (auth && "cookieFile" in auth && !isLoopback(parsed)) throw new Error("a cookie file is accepted only for an RPC URL on this machine (127.0.0.1, ::1 or localhost)");
+  if (auth && "password" in auth && parsed.protocol === "http:" && !isLoopback(parsed) && auth.allowInsecureHttp !== true) {
+    throw new Error("the RPC password would cross the network unencrypted over http:// to another machine: use https://, a node on this machine, or --rpc-allow-insecure-http (QBIT_RPC_ALLOW_INSECURE_HTTP=1) on a network you trust");
+  }
 }
 
 /** The user and password of an RPC login, checked. A user cannot hold `:` (Basic authentication splits there). */
@@ -212,5 +220,8 @@ export function rpcAuthFromFlags(flag: Record<string, string | boolean | undefin
   if (!user) throw new Error("missing --rpc-user (or QBIT_RPC_USER)");
   if (!password) throw new Error("missing --rpc-password (or QBIT_RPC_PASSWORD)");
   checkLogin(user, password);
-  return { user, password };
+  const insecure = flag["rpc-allow-insecure-http"];
+  if (insecure !== undefined && insecure !== true) throw new Error("--rpc-allow-insecure-http takes no value");
+  const allowInsecureHttp = insecure === true || env.QBIT_RPC_ALLOW_INSECURE_HTTP === "1";
+  return allowInsecureHttp ? { user, password, allowInsecureHttp } : { user, password };
 }

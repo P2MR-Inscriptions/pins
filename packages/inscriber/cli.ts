@@ -738,7 +738,7 @@ async function main(): Promise<void> {
   }
   const flag = flags(rest);
   if (command === "sign" || command === "keygen" || command === "assign" || command === "address" || command === "price" || command === "root" || isRecordKind(command) || command === "unsold-transfer") {
-    if (flag.rpc || flag["rpc-user"] || flag["rpc-password"] || flag["rpc-cookie-file"] || flag["rpc-datadir"]) throw new Error("this step is offline and refuses an RPC URL");
+    if (flag.rpc || flag["rpc-user"] || flag["rpc-password"] || flag["rpc-cookie-file"] || flag["rpc-datadir"] || flag["rpc-allow-insecure-http"]) throw new Error("this step is offline and refuses an RPC URL");
   }
   const single = assertSingleFlags(command, flag);
   if (single && command !== "preflight") {

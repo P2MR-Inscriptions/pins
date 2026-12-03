@@ -178,3 +178,22 @@ test("the RPC login of a command is one of three kinds, from a flag or from the 
 test("redactSecrets hides each secret and the userinfo of a URL", () => {
   assert.equal(redactSecrets("bad user:secret-value at http://user:secret-value@host/", ["secret-value"]), "bad user:[redacted] at http://[redacted]@host/");
 });
+
+test("a password over plain http:// to another machine is refused unless it is allowed explicitly", () => {
+  const login = { user: "u", password: "p" };
+  assert.throws(() => httpRpc("http://192.168.1.20:8352/", login), /unencrypted/);
+  assert.throws(() => httpRpc("http://node.example:8352/", login), /--rpc-allow-insecure-http/);
+  for (const url of ["http://127.0.0.1:8352/", "http://127.8.9.10:8352/", "http://localhost:8352/", "http://[::1]:8352/", "http://[::ffff:127.0.0.1]:8352/", "https://node.example:8352/"]) {
+    assert.doesNotThrow(() => httpRpc(url, login), url);
+  }
+  assert.doesNotThrow(() => httpRpc("http://192.168.1.20:8352/", { ...login, allowInsecureHttp: true }));
+  assert.deepEqual(rpcAuthFromFlags({ "rpc-user": "u", "rpc-password": "p", "rpc-allow-insecure-http": true }, "regtest", {}), { user: "u", password: "p", allowInsecureHttp: true });
+  assert.deepEqual(rpcAuthFromFlags({ "rpc-user": "u", "rpc-password": "p" }, "regtest", { QBIT_RPC_ALLOW_INSECURE_HTTP: "1" }), { user: "u", password: "p", allowInsecureHttp: true });
+  assert.deepEqual(rpcAuthFromFlags({ "rpc-user": "u", "rpc-password": "p" }, "regtest", { QBIT_RPC_ALLOW_INSECURE_HTTP: "yes" }), { user: "u", password: "p" });
+  assert.throws(() => rpcAuthFromFlags({ "rpc-user": "u", "rpc-password": "p", "rpc-allow-insecure-http": "1" }, "regtest", {}), /takes no value/);
+});
+
+test("a cookie is accepted for the IPv4-mapped loopback address, which the URL parser writes in hex", () => {
+  assert.doesNotThrow(() => httpRpc("http://[::ffff:127.0.0.1]:8352/", { cookieFile: "/x/.cookie" }));
+  assert.throws(() => httpRpc("http://[::ffff:10.0.0.1]:8352/", { cookieFile: "/x/.cookie" }), /on this machine/);
+});

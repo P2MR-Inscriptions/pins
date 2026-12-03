@@ -96,7 +96,7 @@ test("warmup retries do not rebuild the page and home paints once", () => {
   assert.match(home, /It is read-only\. It does not sign, broadcast, or keep a wallet\./);
   assert.equal(home.includes("chainLine"), false);
   assert.equal(home.includes("More recent"), false);
-  assert.equal(src.includes("Manifest fields are labelled separately."), false);
+  assert.equal(src.includes("Manifest fields are labeled separately."), false);
   assert.match(src, /not chain data/);
   assert.match(src, /const PAGE_SIZE = 104;/);
   assert.match(src, /const HOME_FETCH = HOME_SIDE \+ 1;/);

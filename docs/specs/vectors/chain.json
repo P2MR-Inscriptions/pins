@@ -1,8 +1,8 @@
 {
-  "description": "TV2-2 reorganisation and TV2-4 missing witness, PINS-2 §5 and §6. TV2-2 connects a common block and branch A (two blocks), disconnects branch A tip first, connects branch B (three blocks) and ends in the same state as a fresh run of the common block plus branch B: numbers are reused and the state hash matches. TV2-4 feeds a block whose P2MR spend carries no witness: the engine refuses it and its state does not change.",
+  "description": "TV2-2 reorganization and TV2-4 missing witness, PINS-2 §5 and §6. TV2-2 connects a common block and branch A (two blocks), disconnects branch A tip first, connects branch B (three blocks) and ends in the same state as a fresh run of the common block plus branch B: numbers are reused and the state hash matches. TV2-4 feeds a block whose P2MR spend carries no witness: the engine refuses it and its state does not change.",
   "spec": "PINS-2 §5, §6",
   "reorg": {
-    "name": "TV2-2 reorganisation of depth 2",
+    "name": "TV2-2 reorganization of depth 2",
     "blocks": {
       "tv2-2 common": {
         "height": 700,

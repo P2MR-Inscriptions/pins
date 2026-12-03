@@ -222,7 +222,7 @@ the bitpoint location of PINS-3: the bitpoint `(outpoint, offset)` maps to exact
 | Vector | Content | Result |
 |---|---|---|
 | TV2-1 | `subsidy(h)` for h = 0, 43,199, 43,200, 160,950, 20,735,999, 20,736,000 | computed: 21,000,000,000; 21,000,000,000; 20,092,800,000; 18,394,280,067 (matches the mainnet explorer reward of block 160,950); 1; 0 |
-| TV2-2 | Numbering across a reorganisation of depth 2 with P2MR Inscriptions in both branches | `vectors/chain.json`: the two disconnected blocks restore the earlier state hash, the numbers of the old branch are reused by the new one, and the state hash equals that of a fresh run. Regtest, `vectors/regtest/runs.json`: the same on a real node, with the state hash of every step |
+| TV2-2 | Numbering across a reorganization of depth 2 with P2MR Inscriptions in both branches | `vectors/chain.json`: the two disconnected blocks restore the earlier state hash, the numbers of the old branch are reused by the new one, and the state hash equals that of a fresh run. Regtest, `vectors/regtest/runs.json`: the same on a real node, with the state hash of every step |
 | TV2-3 | Synthetic chain covering numbering over inputs and transactions, pointers, fees to coinbase, lost bits, `OP_RETURN`, PayToAnchor, unbound, `opaque`, `duplicate_field`, `bad_pointer`, `reinscription`, a same-block spend | `vectors/numbering.json`: 17 P2MR Inscriptions in five blocks, the table after the last block and the state hash after each block |
 | TV2-4 | A P2MR spend with no witness item: the indexer stops and reports the gap | `vectors/chain.json`: the block is refused with `witness pruned: transaction <txid> spends P2MR without a witness` and the state does not change |
 

@@ -11,7 +11,7 @@ Logos and images used by the documents. None of them is read by the protocol, th
 | `pins-avatar.png` | A raster file of the same mark, kept for uploading as a profile picture. No page reads it. |
 | `qbit-favicon.png` | The Qbit favicon, copied unmodified from https://qbit.org/favicon.png. No page reads it. |
 
-The Qbit marks belong to the Qbit project. They are not covered by this repository's licence, and their use here does not mean that the Qbit project endorses PINS (see the README).
+The Qbit marks belong to the Qbit project. They are not covered by this repository's license, and their use here does not mean that the Qbit project endorses PINS (see the README).
 
 ## Files the explorer shares
 

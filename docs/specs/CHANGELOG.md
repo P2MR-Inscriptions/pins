@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 # Specification changelog
 
+## Unreleased (spelling only)
+
+No version changes: PINS-1 to PINS-6 keep their numbers. Words are written in US English ("reorganization", "normalized", "signaled", "neighbor", "colors", "canceled"). No MUST or SHOULD changes, no field number or rule changes, and every test vector has the same data; only five description strings use the new spelling.
+
 ## 1.2.0
 
 PINS-1 is 1.1.0, PINS-5 is 1.2.0 and PINS-6 is 1.1.0. PINS-4 stays 1.1.0, and PINS-2 and PINS-3 stay 1.0.0. One rule is added: the key a reveal leaf binds. It closes a way to publish records in the name of a key without its signature.

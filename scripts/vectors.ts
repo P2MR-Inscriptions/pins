@@ -145,7 +145,7 @@ function proofVectors(): Json {
       refused("wrong root", { leaf: hex(leaves[2]), index: 2, count: 5, path, root: flip(root) }),
       refused("leaf changed", { leaf: flip(hex(leaves[2])), index: 2, count: 5, path, root }),
       refused("a sibling changed", { leaf: hex(leaves[2]), index: 2, count: 5, path: [flip(path[0]), ...path.slice(1)], root }),
-      refused("position changed to its neighbour", { leaf: hex(leaves[2]), index: 3, count: 5, path, root }),
+      refused("position changed to its neighbor", { leaf: hex(leaves[2]), index: 3, count: 5, path, root }),
       refused("path too short", { leaf: hex(leaves[2]), index: 2, count: 5, path: path.slice(0, -1), root }),
       refused("path too long", { leaf: hex(leaves[2]), index: 2, count: 5, path: [...path, path[0]], root }),
       refused("position equal to the count", { leaf: hex(leaves[4]), index: 5, count: 5, path: merkleProof(leaves, 4), root }),

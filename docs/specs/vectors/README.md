@@ -21,7 +21,7 @@ Bytes are lowercase hex. A case marked `error` or `valid: false` is a case the r
 | `reserve.json` | reserve ranks, a reserve selection, the sale seed and the sale order, with test seeds | PINS-5 §8 |
 | `ownership.json` | TV3-1 to TV3-5: five synthetic chains (a transfer, a split and a merge, fee and coinbase and a lost tail, a burn, an unbound reveal), the exact blocks, the table after the last block, the state hash after each block | PINS-3 §10 |
 | `numbering.json` | TV2-3: numbering over inputs and transactions, pointers, the flags, fees to the coinbase, lost, burned, PayToAnchor, unbound, a same-block spend | PINS-2 §6 |
-| `chain.json` | TV2-2: a reorganisation of depth 2, step by step; TV2-4: a P2MR spend with no witness item | PINS-2 §6 |
+| `chain.json` | TV2-2: a reorganization of depth 2, step by step; TV2-4: a P2MR spend with no witness item | PINS-2 §6 |
 | `state-hash.json` | the preimage and the hash of one P2MR Inscription for each shape of field 1 (none, plain, space, LF, `%`, the text `%0a`, bytes that are not UTF-8, empty), the empty state, the chain of TV2-3, and the mainnet checkpoint | PINS-2 §4.4 |
 | `authenticity.json` | TV5-2, TV5-3, TV5-4, TV4-3: the root of an item set; a forged copy; an item after the closing; metadata with keys reordered | PINS-5 §9, PINS-4 §7 |
 | `merkle-leaf-v2.json` | TV5-8: the leaf of one item of a `pins-collection/2` genesis, from its number, content type, body and metadata, with the three digests and the 100-byte preimage, next to the PINS-5 §5.1 leaf of the same item; a number outside 0 to 4294967295 | PINS-5 §5.4 |
@@ -29,7 +29,7 @@ Bytes are lowercase hex. A case marked `error` or `valid: false` is a case the r
 | `authenticity-v2.json` | TV5-10: eight items of eight content types and their root; a wrong content type; `content_encoding`; `delegate`; a repeated, empty or missing field 1; another key; items after the closing; a leaf list of PINS-5 §5.1 leaves; the same chain read by a `pins-collection/1` reader | PINS-5 §9.1 |
 | `png.json` | TV4-2: a 24×24 image, its canonical PNG, the hash of the inflated scanlines and of the file | PINS-4 §5.1 |
 | `trade.json` | TV6-2: where the P2MR Inscription lands in the compact template (§4.2) and in the clean template (§4.1) | PINS-6 §4 |
-| `regtest/runs.json` | the runs on a regtest node: 24 reveal transactions (TV1-1 to TV1-7, Q7, Q13) with the node result and what the indexer found, the reorganisation of TV2-2, the trade of TV6-1 and the listing of TV6-3. `packages/indexer/regtest-runs.test.ts` replays the reveal transactions offline | PINS-1 §11, PINS-2 §6, PINS-6 §9 |
+| `regtest/runs.json` | the runs on a regtest node: 24 reveal transactions (TV1-1 to TV1-7, Q7, Q13) with the node result and what the indexer found, the reorganization of TV2-2, the trade of TV6-1 and the listing of TV6-3. `packages/indexer/regtest-runs.test.ts` replays the reveal transactions offline | PINS-1 §11, PINS-2 §6, PINS-6 §9 |
 
 The leaves of the Merkle files are SHA-256 of the text `leaf <index>`. The public key of the envelope scripts is 32 bytes of `0x02`. The example collection appears only through public chain data (ids, root, issuer key, height, field 5). No art and no private value is in this folder.
 

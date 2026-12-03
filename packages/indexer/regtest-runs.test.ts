@@ -82,7 +82,7 @@ test("the recorded trade is a completed clean template with one SINGLE|ANYONECAN
   assert.equal(trade.new_location.offset, "0");
 });
 
-test("the recorded reorganisation ends in the state of a fresh run", () => {
+test("the recorded reorganization ends in the state of a fresh run", () => {
   const { states, fresh } = runs.reorg;
   assert.equal(states.at(-1).stateHash, fresh.stateHash);
   assert.equal(states.at(-1).p2mr_inscriptions, fresh.p2mr_inscriptions);

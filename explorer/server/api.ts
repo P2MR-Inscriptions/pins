@@ -320,7 +320,7 @@ async function liveDetailByNumber(number: number): Promise<ReturnType<typeof det
 async function liveNeighbors(number: number): Promise<ReturnType<typeof inscriptionNeighbors>> {
   // The preview holds existing numbers, including holes in small test sets.
   if (cache.byNumber.has(number)) return inscriptionNeighbors(cache.numberOrder, cache.byNumber, number);
-  // A neighbour link is a convenience: if its read fails, the page is still shown, without that link.
+  // A neighbor link is a convenience: if its read fails, the page is still shown, without that link.
   const pack = async (n: number) => {
     const item = await itemByNumber(n).catch(() => undefined);
     return item ? { number: n, id: item.id } : null;

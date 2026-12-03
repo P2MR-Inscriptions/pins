@@ -627,7 +627,7 @@
  ],
  "reorg": {
   "vector": "TV2-2",
-  "description": "A reorganisation of depth 2 on regtest. Branch A mined X in H+1 (number 18), Y in H+2 (number 19) and an empty block H+3. The last two blocks were invalidated and branch B mined W in H+2, V in H+3 and an empty block H+4. X stayed in the common block H+1. The indexer followed both branches: number 19 passed from Y to W, W and V were numbered 19 and 20, and the final state hash equals the one of a fresh indexer that followed the final chain from the first block.",
+  "description": "A reorganization of depth 2 on regtest. Branch A mined X in H+1 (number 18), Y in H+2 (number 19) and an empty block H+3. The last two blocks were invalidated and branch B mined W in H+2, V in H+3 and an empty block H+4. X stayed in the common block H+1. The indexer followed both branches: number 19 passed from Y to W, W and V were numbered 19 and 20, and the final state hash equals the one of a fresh indexer that followed the final chain from the first block.",
   "fork_height": 1047,
   "ids": {
    "X": "45c68439e4e7c33cc8682095d07ab8a0c1abe2edc708cf4cb539b6bf17eac647",

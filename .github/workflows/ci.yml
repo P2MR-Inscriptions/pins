@@ -36,6 +36,15 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      # The published test vectors must be exactly what the reference code produces (check mode, nothing
+      # written). npm test compares the files of scripts/vectors.ts; this also covers the collection and
+      # chain generators.
+      - name: Check the test vectors
+        run: |
+          node --experimental-strip-types --no-warnings scripts/vectors.ts
+          node --experimental-strip-types --no-warnings scripts/vectors-collection.ts
+          node --experimental-strip-types --no-warnings scripts/vectors-collection-v2.ts
+          node --experimental-strip-types --no-warnings scripts/vectors-chain.ts
       - run: npm test
 
   explorer:

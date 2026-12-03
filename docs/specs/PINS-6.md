@@ -40,7 +40,7 @@ price `P` bits.
 2. The seller signs input `s` with hash type `0x83`. The PSBT MUST carry
    `PSBT_IN_SIGHASH_TYPE = 0x83`, the witness UTXO, the leaf script and the control block.
 3. `s` is fixed by the template (section 4). Recommended: `s = 2`.
-4. The listing can be cancelled only by spending `U` (for example to the seller's own address).
+4. The listing can be canceled only by spending `U` (for example to the seller's own address).
    Marketplaces MUST treat a listing as void as soon as `U` is spent or in the mempool.
 
 ## 4. Purchase templates (buyer)
@@ -200,10 +200,10 @@ A trade uses two signature types, and a signer must support the one its role nee
 ## 8. Security considerations
 
 - A `0x83` listing is a public offer: anyone holding it can complete it at price `P`. It cannot be
-  changed, only cancelled by spending `U`.
+  changed, only canceled by spending `U`.
 - The seller's signature commits to `U`'s amount and script, so a buyer cannot substitute another
   input value.
-- Buyers MUST re-check the P2MR Inscription location at signing time; a reorg or a cancelled listing can
+- Buyers MUST re-check the P2MR Inscription location at signing time; a reorg or a canceled listing can
   change it.
 - Marketplaces MUST NOT ask sellers for private keys or seed phrases.
 

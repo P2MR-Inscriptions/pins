@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { attachImageRetry, CONTENT_RETRIES, fetchWithRetry, retryDelayMs } from "../public/content-retry.js";
 
-test("retryDelayMs honours Retry-After in seconds and caps the wait", () => {
+test("retryDelayMs honors Retry-After in seconds and caps the wait", () => {
   assert.equal(retryDelayMs("1", 0), 1000);
   assert.equal(retryDelayMs("60", 0), 30000);
   assert.equal(retryDelayMs(" 2 ", 9), 2000);

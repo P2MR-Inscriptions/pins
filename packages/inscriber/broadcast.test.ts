@@ -88,7 +88,7 @@ test("a public broadcast confirms genesis before it sends the next reveal", asyn
   assert.ok(batchSent > genesisConfirmed);
 });
 
-test("regtest mining submits every reveal before it prioritises one", async () => {
+test("regtest mining submits every reveal before it prioritizes one", async () => {
   const { rpc, events } = node("regtest", "mine");
   const result = await broadcastPlan(plan("regtest"), rpc, { network: "regtest", mine: true, log: () => undefined });
   const priority = events.indexOf("prioritisetransaction:genesis");

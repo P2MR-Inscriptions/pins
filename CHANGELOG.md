@@ -4,15 +4,17 @@
 
 This file records the reference tools and the repository layout. Specification edits are in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md).
 
-## Unreleased
+## 1.3.1 - 2026-12-04
 
-Documents, tests and CI, plus the two version numbers that `STANDARDS` reports and two lines of inscriber text (the `price` summary and the message it prints). No logic a release runs changes, so the tools stay 1.3.0 and the explorer 1.1.1. The specifications are 1.2.1: PINS-5 is 1.2.1 and PINS-6 is 1.1.1, wording only (`docs/specs/CHANGELOG.md`). Every P2MR Inscription, every `stateHash` and every collection read as before.
+Tools 1.3.1: documents, tests and CI, plus the two version numbers that `STANDARDS` reports and two lines of inscriber text (the `price` summary and the message it prints). No indexing, signing or broadcast logic changes, and a database written by 1.3.0 is used as it is. The explorer stays 1.1.1. The specifications are 1.2.1: PINS-5 is 1.2.1 and PINS-6 is 1.1.1, wording only (`docs/specs/CHANGELOG.md`). Every P2MR Inscription, every `stateHash` and every collection read as before.
 
 - `SECURITY.md`: 1.2.x, 1.1.x and 1.0.x are no longer listed as supported. They are affected by GHSA-7m6v-622m-vm78, fixed in 1.3.0, and get no backport.
 - Spelling: the documents, comments, test names and test vector descriptions use US English (for example "reorganization", "neighbor", "canceled"). The node RPC name `prioritisetransaction` and the wallet text "Unrecognised" are quoted as the software writes them. Only description strings of the vectors change; their data is identical.
 - CI: the `check` job also runs the four test vector generators in check mode. `npm test` already compared the files of `scripts/vectors.ts`; the collection and chain files are now compared too.
 - Tests: the RPC test uses the documentation address `192.0.2.20` (RFC 5737) for a node on another machine.
 - README: the explorer is version 1.1.1.
+- Specifications README and PINS-6 §2: they cite `@qbit-oss/protocol` 0.1.2, the pinned version (`docs/specs/CHANGELOG.md`).
+- `CHANGELOG.md`: the 1.3.0 security entry names GHSA-7m6v-622m-vm78.
 - Inscriber: `price` says to broadcast the plan before the sale opens, not when it opens, and its help summary no longer says the price opens the sale.
 - Price timing: the specifications and the guides said the price P2MR Inscription is published when the sale opens. It can be published any time after the genesis and before the sale opens (PINS-5 §3, PINS-6 §5.1). The indexer never checked the time, so nothing it reads changes. `/status` reports PINS-5 1.2.1.
 
@@ -20,7 +22,7 @@ Documents, tests and CI, plus the two version numbers that `STANDARDS` reports a
 
 Tools 1.3.0. The specifications are 1.2.0: PINS-1 1.1.0, PINS-5 1.2.0 and PINS-6 1.1.0 define and use the key a reveal leaf binds (`docs/specs/CHANGELOG.md`). The explorer is 1.1.1, a bug fix and an internal split with no new feature (`explorer/CHANGELOG.md`). Every P2MR Inscription on mainnet, the `stateHash` of every block and every existing collection read as before.
 
-- Indexer (security): a P2MR Inscription has a leaf issuer only when its leaf binds that key, `<key> OP_CHECKSIGPQC` followed only by push-only data branches (PINS-1 §4.5, `leafSigningKey` in `packages/inscriber/script.ts`). Before, any leaf that started with the key check counted, and a leaf such as `<key> OP_CHECKSIGPQC OP_DROP OP_1` can be spent with an empty signature, so anyone could publish a genesis, a price, a closing or an unsold-address commitment in the name of an issuer key. Such a leaf now gives no leaf issuer. Tests and the vectors `leaf-key.json` cover the cases. The mainnet replay to block 171,486 is unchanged, leaf issuer included.
+- Indexer (security, [GHSA-7m6v-622m-vm78](https://github.com/P2MR-Inscriptions/pins/security/advisories/GHSA-7m6v-622m-vm78)): a P2MR Inscription has a leaf issuer only when its leaf binds that key, `<key> OP_CHECKSIGPQC` followed only by push-only data branches (PINS-1 §4.5, `leafSigningKey` in `packages/inscriber/script.ts`). Before, any leaf that started with the key check counted, and a leaf such as `<key> OP_CHECKSIGPQC OP_DROP OP_1` can be spent with an empty signature, so anyone could publish a genesis, a price, a closing or an unsold-address commitment in the name of an issuer key. Such a leaf now gives no leaf issuer. Tests and the vectors `leaf-key.json` cover the cases. The mainnet replay to block 171,486 is unchanged, leaf issuer included.
 - Indexer (upgrade): index again into a new database file. A leaf issuer is stored when its reveal is indexed and never computed again, so a database written by 1.2.0 or earlier keeps the issuers of the old rule; the `stateHash` does not cover them. 1.3.0 marks the databases it creates (`leaf_issuer_rule` in the `meta` table), and refuses to open an unmarked database that holds any P2MR Inscription, with a message that says to use a new `--db` file. An unmarked database with no P2MR Inscription takes the mark. `docs/guides/DEPLOY.md` describes the switch.
 - Indexer: a block read ahead during catch-up that fails before its turn (for example while the node restarts) no longer ends the process with an unhandled rejection; `follow` reports the error and the poll loop tries again.
 - Indexer API: the `txid` and `locTxid` filters of `/inscriptions` take exactly 64 lowercase hex digits, and anything else is `400`. Before, the filter was an SQL `LIKE` pattern, so `%` listed every P2MR Inscription and an uppercase txid matched.

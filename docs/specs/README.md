@@ -17,7 +17,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 | Signatures | SLH-DSA-SHA2-128s-bounded30 (`OP_CHECKSIGPQC`) |
 | Specification license | CC0-1.0 |
 | Version | 1.2.1. PINS-1 through PINS-6 are one release: PINS-5 is 1.2.1, PINS-6 is 1.1.1, PINS-1 and PINS-4 are 1.1.0, PINS-2 and PINS-3 are 1.0.0. The verification record and the test vectors are listed below. |
-| Verified against | Qbit Core v1.0.1 (`Qbit-Org/qbit`, `0439a7e5`), reviewed 15 November 2026; `@qbit-oss/protocol`, `@qbit-oss/pqc`, `@qbit-oss/api` 0.1.1 |
+| Verified against | Qbit Core v1.0.1 (`Qbit-Org/qbit`, `0439a7e5`), reviewed 15 November 2026; `@qbit-oss/protocol` 0.1.2 and `@qbit-oss/pqc` 0.1.1, the versions `package-lock.json` pins ([pinned versions](../PINNED_VERSIONS.md)) |
 
 ## Standards
 

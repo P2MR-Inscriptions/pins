@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 # Specification changelog
 
+## Unreleased (references only)
+
+No version changes: PINS-1 to PINS-6 keep their numbers. No MUST or SHOULD changes, and every test vector is unchanged.
+
+- PINS-6 §2 and the specifications README named `@qbit-oss/protocol` 0.1.1, and the README also named `@qbit-oss/api`, which no code of this repository imports. They now name `@qbit-oss/protocol` 0.1.2 and `@qbit-oss/pqc` 0.1.1, the versions `package-lock.json` pins. The signing rule PINS-6 §2 cites is the same in both versions of `@qbit-oss/protocol`.
+
 ## 1.2.1
 
 Wording only. PINS-5 is 1.2.1 and PINS-6 is 1.1.1. PINS-1 and PINS-4 stay 1.1.0, and PINS-2 and PINS-3 stay 1.0.0. No MUST or SHOULD changes, no field name, body byte or schema change, and every test vector is unchanged.

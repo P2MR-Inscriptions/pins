@@ -17,12 +17,12 @@ Security fixes go to the latest release and to `main`. Older lines get no backpo
 | Version | Supported |
 |---|---|
 | `main` | Yes |
-| `1.3.x` (tag `v1.3.0`): reference tools; explorer 1.1.1 | Yes |
+| `1.3.x` (tags `v1.3.0` and `v1.3.1`): reference tools; explorer 1.1.1 | Yes. Use 1.3.1 |
 | `1.2.x` (tag `v1.2.0`): reference tools; explorer 1.1.0 | No: affected by [GHSA-7m6v-622m-vm78](https://github.com/P2MR-Inscriptions/pins/security/advisories/GHSA-7m6v-622m-vm78). Upgrade to 1.3.x |
 | `1.1.x` (tag `v1.1.0`): reference tools and explorer | No: affected by GHSA-7m6v-622m-vm78. Upgrade to 1.3.x |
 | `1.0.x` (tags `v1.0.0` and `v1.0.1`): reference tools and explorer | No: affected by GHSA-7m6v-622m-vm78. Upgrade to 1.3.x |
 
-The specifications PINS-1 to PINS-6 have their own version (1.0.0, 1.1.0, 1.1.1, 1.2.0 or 1.2.1, in the table at the top of each document). A report about them is handled like any other report.
+The specifications PINS-1 to PINS-6 have their own version (1.0.0, 1.1.0, 1.1.1 or 1.2.1, in the table at the top of each document; the set as a whole is 1.2.1). A report about them is handled like any other report.
 
 ## What this tree will not do
 

@@ -12,27 +12,27 @@ recording the first push after every `OP_FALSE OP_IF`.
 | Network | Explorer | Tip | Blocks with non-coinbase txs | Txs scanned | Envelopes found | `pins` |
 |---|---|---|---|---|---|---|
 | mainnet | mempool.qbit.org | 160,950 | 27,092 | 211,833 | 0 | 0 |
-| testnet4 | mempool-testnet.qbit.org | 201,912 | 3,431 | 18,821 | 3 (`ord`) | 0 |
+| testnet4 | mempool-testnet.qbit.org | 201,912 | 3,431 | 18,821 | 3 (qscription marker) | 0 |
 
-Testnet4 envelopes (an unknown third party tested Ordinals-style envelopes on 2026-09-10,
+Testnet4 envelopes (an unknown third party tested qscription envelopes on 2026-09-10,
 18:42–18:51 UTC):
 
 | Height | Txid | Content |
 |---|---|---|
-| 120,128 | `1e6aaf5b2fa90fa4f124fe6dcaa8d0dc0d76597199745daff04a97585ec398f2` | `ord`, `application/octet-stream`, 271,628-byte leaf script (WebP sprite sheet) |
-| 120,129 | `c118b9dbf56860f41d7f52951e1cb4a98fd55404492889d5557612bc16da54f8` | `ord`, `application/octet-stream`, 256,495-byte leaf script |
-| 120,136 | `94080b6941773225e46dfda4cc660f2b2cf33db5d9b70c8f7c5b4e8731f87df8` | `ord`, `text/html`, CBOR metadata "The Qbit logo, awake in your terminal…", tag 17 `properties` title "Qbit" |
+| 120,128 | `1e6aaf5b2fa90fa4f124fe6dcaa8d0dc0d76597199745daff04a97585ec398f2` | qscription, `application/octet-stream`, 271,628-byte leaf script (WebP sprite sheet) |
+| 120,129 | `c118b9dbf56860f41d7f52951e1cb4a98fd55404492889d5557612bc16da54f8` | qscription, `application/octet-stream`, 256,495-byte leaf script |
+| 120,136 | `94080b6941773225e46dfda4cc660f2b2cf33db5d9b70c8f7c5b4e8731f87df8` | qscription, `text/html`, CBOR metadata "The Qbit logo, awake in your terminal…", tag 17 `properties` title "Qbit" |
 
 All three use exactly the leaf shape of PINS-1 (`<pubkey> OP_CHECKSIGPQC OP_FALSE OP_IF …`), depth-0
 control block `c1`, one 10,000-bit P2MR output. This shows that large P2MR envelopes relayed and were
-mined on testnet4 (before `Qbit-Org/qbit#263`), and that an `ord` port to Qbit exists. Section 5 names it.
+mined on testnet4 (before `Qbit-Org/qbit#263`), and that another envelope format, qscriptions, exists on Qbit. Section 5 describes it.
 
 ## 2. Off-chain search
 
 | Where | Query | Result |
 |---|---|---|
 | GitHub code | `PROTOCOL_ID` + `pins` + `inscription` | no protocol using `pins` as marker; hits are MetaID (`metaid`), Radiant Glyph (`gly`), unrelated |
-| GitHub repos | `p2mr inscription`, `pins inscriptions`, `qbit ord inscriptions` | none relevant |
+| GitHub repos | `p2mr inscription`, `pins inscriptions`, `qbit qscriptions` | none relevant |
 | GitHub users/orgs | `p2mr-inscriptions`, `pins-protocol` | free |
 | npm | `p2mr-inscriptions`, `pins-protocol`, `p2mr-pins` | free; `pins` taken (unrelated, 2022) |
 | Web | "P2MR Inscriptions", `"PINS" inscription protocol` | no existing use found that day; PINs Network (an ERC-20 social token); BIP-360 uses "P2MR" for an output type proposed on another network |
@@ -51,10 +51,10 @@ mined on testnet4 (before `Qbit-Org/qbit#263`), and that an `ord` port to Qbit e
     but people might.
   - "P2MR" is also the name of the BIP-360 output type proposed on another network. The `pins` marker
     and the "on Qbit" wording keep them apart.
-  - An `ord` port exists on Qbit testnet4 and on mainnet (section 5): Qbit has two namespaces of
-    items, those of `ord` and P2MR Inscriptions. Separate markers mean separate, non-conflicting
-    indexes. No input of the mainnet scan carries both markers. PINS keeps the Ordinals field
-    numbers, so content tooling stays compatible.
+  - Qscriptions exist on Qbit testnet4 and on mainnet (section 5): Qbit has two namespaces of
+    items, qscriptions and P2MR Inscriptions. Separate markers mean separate, non-conflicting
+    indexes. No input of the mainnet scan carries both markers. PINS keeps the envelope field
+    numbers of its prior art (PINS-1 §5), so content tooling stays compatible.
 - **Fallback markers (not needed, kept for the record):** `pmri` (`70 6d 72 69`, "P2MR Inscription", 4 bytes, no known
   use) or `p2mi` (`70 32 6d 69`). Neither appeared in any search hit.
 
@@ -82,30 +82,30 @@ The digest is the SHA-256 of the UTF-8 JSON text of the result `{"first", "last"
 
 What it decides: an indexer that starts at 161,948 gives the same numbers as one that starts earlier, because the range has no `pins` envelope. PINS-2 §3 states it.
 
-## 5. Mainnet scan 160,950 to 171,486: `ord` and `pins`
+## 5. Mainnet scan 160,950 to 171,486: qscriptions and `pins`
 
 Date: 2026-11-15, same method, the public explorer, heights 160,950 to 171,486, every block header checked as in section 4.
 
 | Marker | Inputs with envelopes | Envelopes | Heights |
 |---|---|---|---|
 | `pins` | 17 | 10,002 | 161,948 to 161,971 |
-| `ord` | 1,148 | 4,081 | 162,540 to 170,494, in 301 blocks |
+| qscription (`6f 72 64`) | 1,148 | 4,081 | 162,540 to 170,494, in 301 blocks |
 | any other | 0 | 0 | none |
 
-No input holds both markers, so no `ord` envelope is a P2MR Inscription and no P2MR Inscription is an `ord` envelope. The `ord` envelopes appeared after the activation height, so they do not affect the numbering of PINS-2 §4.
+No input holds both markers, so no qscription envelope is a P2MR Inscription and no P2MR Inscription is a qscription envelope. The qscription envelopes appeared after the activation height, so they do not affect the numbering of PINS-2 §4.
 
-### 5.1 The `ord` port is qord
+### 5.1 The qscription marker
 
-Checked on 2026-11-15 in the source of `github.com/djh58/qord` at commit `a4febe49e10eb6ba10ded6ab42098a5bec7be914` (2026-11-06), file `src/inscriptions/envelope.rs`:
+Checked on 2026-11-15 in the public source of the qscription indexer for Qbit at commit `a4febe49e10eb6ba10ded6ab42098a5bec7be914` (2026-11-06), file `src/inscriptions/envelope.rs`:
 
-- Its marker is the three bytes `ord` (`PROTOCOL_ID`, line 13). It reads an envelope as an empty push (`OP_FALSE`), then `OP_IF`, then a push of exactly `ord` (lines 107-132 and 156-163; the writer is at lines 292-294).
+- Its marker is the three bytes `6f 72 64` (`PROTOCOL_ID`, line 13). It reads an envelope as an empty push (`OP_FALSE`), then `OP_IF`, then a push of exactly those three bytes (lines 107-132 and 156-163; the writer is at lines 292-294).
 - It looks for that sequence anywhere in the leaf script of a P2MR input, and ignores a `<pubkey> OP_CHECKSIGPQC` prefix (test `p2mr_checksigpqc_prefix_is_ignored`).
 - Its README and explorer call the items it indexes *qscriptions*, and say they count from the first block after genesis on every network.
-- The PINS marker is the four bytes `pins` (`70696e73`, PINS-1 §4.1), at the same position in the envelope. A reader that requires the push to be exactly `ord`, and one that requires it to be exactly `pins`, accept disjoint sets of envelopes. A leaf script can hold one envelope of each.
+- The PINS marker is the four bytes `pins` (`70696e73`, PINS-1 §4.1), at the same position in the envelope. A reader that requires the push to be exactly `6f 72 64`, and one that requires it to be exactly `pins`, accept disjoint sets of envelopes. A leaf script can hold one envelope of each.
 
-Qbit Wallet issue `Qbit-Org/qbit-wallet#173` (`github.com/Qbit-Org/qbit-wallet/issues/173`, opened 2026-11-10) reports about 3,800 qscriptions at that date. Section 5's own count of `ord` envelopes is 4,081 up to height 171,486. The two numbers are taken on different days and the second counts envelopes, not qscriptions.
+Qbit Wallet issue `Qbit-Org/qbit-wallet#173` (`github.com/Qbit-Org/qbit-wallet/issues/173`, opened 2026-11-10) reports about 3,800 qscriptions at that date. Section 5's own count of qscription envelopes is 4,081 up to height 171,486. The two numbers are taken on different days and the second counts envelopes, not qscriptions.
 
-Result: the marker `pins` does not collide with the marker of qord. The two protocols share the chain and the bit, and each has its own index.
+Result: the marker `pins` does not collide with the qscription marker. The two protocols share the chain and the bit, and each has its own index.
 
 ## License
 

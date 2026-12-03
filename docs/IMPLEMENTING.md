@@ -12,12 +12,14 @@ You can write your own indexer, inscriber, marketplace or explorer without this 
 | **A writer or inscriber** | PINS-1 §9 (writer rules), and PINS-4 and PINS-5 for items and collections | |
 | **A marketplace** | PINS-6, and the reader of PINS-1 to PINS-3 to know what each output holds | |
 
+Today the reference code of this repository is the only implementation, so the standards have not yet been confirmed by a second, independent one. The vectors carry second readings that share no code with the repository (the Merkle files, the state hash and the leaf key), and an independent indexer that reproduces the mainnet replay of [STANDARDS-PROCESS.md](STANDARDS-PROCESS.md#the-rule-that-cannot-be-broken) is the strongest check there is.
+
 State which version of each standard you implement. An indexer says so in its status (PINS-2 §2 item 4), as `/status` of the reference indexer does with `standards`.
 
 ## The order that works
 
 1. **Read the chain.** You need every block from the activation height with full witness data. A node run with `-prunewitnesses=1` cannot be used, and a block with missing witnesses is a gap you stop at, not a block with no P2MR Inscriptions (PINS-2 §2). Mainnet's activation height is 161,948. Regtest and testnet4 start at 0.
-2. **Find the envelopes** (PINS-1 §4). Scan the revealed leaf scripts of P2MR spends. Check your reader against [`envelope.json`](specs/vectors/envelope.json): fields, chunk boundaries at 520 and 521 bytes, several envelopes in one leaf, and scripts with none.
+2. **Find the envelopes** (PINS-1 §4). Scan the revealed leaf scripts of P2MR spends. Check your reader against [`envelope.json`](specs/vectors/envelope.json): fields, chunk boundaries at 520 and 521 bytes, several envelopes in one leaf, and scripts with none. Read the key each leaf binds (PINS-1 §4.5) and check it against [`leaf-key.json`](specs/vectors/leaf-key.json): a leaf with any code after the key check other than push-only data branches binds no key.
 3. **Number and place** (PINS-2 §4.1, PINS-3). Number the P2MR Inscriptions by block height, transaction position and envelope index (PINS-2 §4.1). Bind each to its bit, move it first in first out, and handle fees, the coinbase, burns, unbound and lost P2MR Inscriptions. Check against [`numbering.json`](specs/vectors/numbering.json) and [`ownership.json`](specs/vectors/ownership.json), which carry the state after every block.
 4. **Undo blocks** (PINS-2 §4.3). Keep undo data for the deepest reorganisation you will follow, at least 1,000 blocks if you can. Check against [`chain.json`](specs/vectors/chain.json): a reorganisation of depth 2, step by step, and a block whose P2MR spend has no witness.
 5. **Compute the state hash** (PINS-2 §4.4). It is the one number that two indexers compare. Check the preimage and digest against [`state-hash.json`](specs/vectors/state-hash.json).

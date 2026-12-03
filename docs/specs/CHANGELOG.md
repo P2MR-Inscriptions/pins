@@ -1,6 +1,16 @@
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 # Specification changelog
 
+## 1.2.0
+
+PINS-1 is 1.1.0, PINS-5 is 1.2.0 and PINS-6 is 1.1.0. PINS-4 stays 1.1.0, and PINS-2 and PINS-3 stay 1.0.0. One rule is added: the key a reveal leaf binds. It closes a way to publish records in the name of a key without its signature.
+
+- PINS-1 §4.5: a leaf script binds the key `K` when it is exactly `<K> OP_CHECKSIGPQC` followed only by data branches `OP_FALSE OP_IF <push>* OP_ENDIF`. Only such a leaf needs `K`'s signature to be spent. A leaf that starts with the key check and carries other code (`OP_DROP OP_1`, `OP_NOT`, an `OP_ELSE` in a branch, a second key check, an OP_SUCCESS opcode) can be spent with an empty signature, and binds no key. The leaf issuer of a P2MR Inscription is the key its leaf binds, or none. New fact F19 (an empty signature makes `OP_CHECKSIGPQC` push the empty item), writer requirement 5 of §9.2, a security note in §10, and TV1-8.
+- PINS-5 and PINS-6: every rule that said a reveal leaf "starts with `<K_iss> OP_CHECKSIGPQC`" now says that it binds `K_iss` (PINS-1 §4.5): the genesis, the leaf list, the items, the closing, the sale reveal, the unsold-address commitment and the price.
+- Test vectors: `leaf-key.json`. Every earlier vector file is unchanged.
+
+Before this version, a reader that followed the text attributed such a leaf to the key, so anyone could publish, for example, the first price or a closing of a collection in the name of its issuer. A P2MR Inscription in a leaf that binds no key keeps its number, location, owner and flags; only its leaf issuer is empty. No P2MR Inscription on mainnet is in such a leaf: the replay to block 171,486 gives the same leaf issuer for every one of the 10,002 P2MR Inscriptions, the `stateHash` `2d8255401cc9bace5eeba394b83eb38865ec6713b8d2a8578009b77b76424112`, and 10,000 authentic items.
+
 ## 1.1.1
 
 Wording only. PINS-1 is 1.0.1. PINS-4 and PINS-5 stay 1.1.0, and PINS-2, PINS-3 and PINS-6 stay 1.0.0. No MUST or SHOULD changes, no field number or rule changes, and every test vector is unchanged.

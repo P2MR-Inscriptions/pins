@@ -2,7 +2,7 @@
 
 # Test vectors
 
-Language-independent checks for another implementation of PINS. Each file is JSON. The values were produced by the reference code of this repository, and `packages/protocol/vectors.test.ts` and `packages/protocol/vectors-chain.test.ts` recompute every file on each test run and fail on a difference. The Merkle files and the state hash are also checked there by a second reading of the rule that shares no code with the repository.
+Language-independent checks for another implementation of PINS. Each file is JSON. The values were produced by the reference code of this repository, and `packages/protocol/vectors.test.ts` and `packages/protocol/vectors-chain.test.ts` recompute every file on each test run and fail on a difference. The Merkle files and the state hash are also checked there by a second reading of the rule that shares no code with the repository, and `leaf-key.json` is checked the same way in `packages/indexer/leaf-key.test.ts`.
 
 Bytes are lowercase hex. A case marked `error` or `valid: false` is a case the reader must refuse. Nothing here is a rule: the specifications in the folder above are the rules, and a vector is an example of one. The regtest runs are in [regtest/runs.json](regtest/runs.json). A file in this folder is a check of the reference code against a rule. A file in `regtest/` is a record of runs on a private regtest node.
 

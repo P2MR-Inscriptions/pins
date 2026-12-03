@@ -43,7 +43,7 @@ curl -s "$INDEXER/inscriptions?limit=5&offset=0"        # all of them, by number
 - `owner` is an address of the network the indexer follows (`qbrt1…` on regtest). It matches the address of the output where the P2MR Inscription is now, so it follows a trade.
 - `/inscription/{id}` answers `404` while the reveal is not confirmed or indexed. `/status` has `height` and `inscriptions`, to see that the indexer has caught up with your node.
 - `location.state` is `located` (with `txid`, `vout` and `offset`) while the P2MR Inscription sits in an output, and another value (for example `burned`, `unbound` or `lost`) when it does not. `/output/{txid}:{vout}` lists what an output holds and says whether the indexer knows the output ([Output](#output)).
-- On a chain with more than one collection, `/collection` and `/pieces` answer for the genesis given with `--genesis` only. Everything else is not limited by it.
+- On a chain with more than one collection, `/collection` and `/pieces` answer for the genesis given with `--genesis` only. Everything else is not limited by it. Without `--genesis` they use the first valid genesis in chain order, which anyone can inscribe, so set it in production.
 
 The explorer shows the same: [regtest guide, section 8](../guides/REGTEST.md#8-find-what-you-inscribed).
 
@@ -259,7 +259,7 @@ GET /output/<txid>:0?limit=1000
 | `schemas` | The `schema` texts of the records it reads from field 5. |
 
 ```
-"standards": [ { "id": "PINS-1", "version": "1.0.1" }, { "id": "PINS-2", "version": "1.0.0" }, { "id": "PINS-3", "version": "1.0.0" }, { "id": "PINS-4", "version": "1.1.0" }, { "id": "PINS-5", "version": "1.1.0" } ],
+"standards": [ { "id": "PINS-1", "version": "1.1.0" }, { "id": "PINS-2", "version": "1.0.0" }, { "id": "PINS-3", "version": "1.0.0" }, { "id": "PINS-4", "version": "1.1.0" }, { "id": "PINS-5", "version": "1.2.0" } ],
 "schemas": { "collection": "pins-collection/1", "price": "pins-price/1", "leafList": "pins-leaflist/1", "saleReveal": "pins-sale-reveal/1", "close": "pins-close/1" }
 ```
 

@@ -68,6 +68,8 @@ function send(response: ServerResponse, status: number, body: unknown, headers: 
 }
 
 /** What a malformed outpoint in `/output/{outpoint}` is refused with. */
+const TXID = /^[0-9a-f]{64}$/;
+const TXID_ERROR = "txid and locTxid must be 64 lowercase hex digits";
 const OUTPOINT_ERROR = "outpoint must be <txid>:<vout>, with the txid as 64 lowercase hex digits and the vout as a whole number in digits, without a leading zero, from 0 to 4294967294";
 
 /**
@@ -204,6 +206,11 @@ async function handle(store: Store, cache: TipCache, request: { method?: string;
       const number = numberText === null ? undefined : (/^\d{1,15}$/.test(numberText) ? Number(numberText) : null);
       if (createdHeight === null || number === null) {
         reply(400, { error: PAGE_ERROR });
+        return;
+      }
+      // Checked here so a txid filter is an exact match: no SQL wildcard, and no other spelling of the same txid.
+      if ((txid !== undefined && !TXID.test(txid)) || (locTxid !== undefined && !TXID.test(locTxid))) {
+        reply(400, { error: TXID_ERROR });
         return;
       }
       const order = url.searchParams.get("sort") === "latest" ? "latest" as const : "number" as const;

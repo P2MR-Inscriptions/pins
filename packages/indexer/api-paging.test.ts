@@ -115,6 +115,21 @@ test("the owner filter counts only the rows of that owner, and pages them", asyn
   });
 });
 
+test("the txid filters match one txid exactly: a wildcard or another spelling is a 400", async () => {
+  await withApi(async (api) => {
+    const one = (await json<Page>(`${api.url}/inscriptions?txid=${T("t1")}`)).body;
+    assert.equal(one.total, 3);
+    assert.equal((await json<Page>(`${api.url}/inscriptions?locTxid=${T("t2")}`)).body.total, 2);
+    for (const bad of ["%25", `${T("t1").slice(0, 63)}_`, T("t1").toUpperCase(), `${T("t1").slice(0, 10)}%25`, ""]) {
+      for (const name of ["txid", "locTxid"]) {
+        const answer = await json<{ error: string }>(`${api.url}/inscriptions?${name}=${bad}`);
+        assert.equal(answer.status, 400, `${name}=${bad}`);
+        assert.match(answer.body.error, /64 lowercase hex digits/);
+      }
+    }
+  });
+});
+
 test("a bad offset or limit is a 400 on every list endpoint, and the limit goes up to 1000", async () => {
   await withApi(async (api) => {
     const outpoint = `${T("t1")}:0`;

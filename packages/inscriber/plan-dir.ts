@@ -419,15 +419,17 @@ function signedProblem(signed: Uint8Array, unsignedHex: string, leaf: { sha256: 
 }
 
 /** A small pool of worker threads that sign digests with one secret key. A signature takes about a second. */
-class SignerPool {
+export class SignerPool {
   private readonly workers: Worker[] = [];
   private readonly idle: Worker[] = [];
   private readonly waiting: { digest: Uint8Array; resolve: (signature: Uint8Array) => void; reject: (error: Error) => void }[] = [];
   private readonly pending = new Map<Worker, { resolve: (signature: Uint8Array) => void; reject: (error: Error) => void }>();
+  private closing = false;
+  private failed: Error | null = null;
 
-  constructor(secret: Uint8Array, size: number) {
+  constructor(secret: Uint8Array, size: number, script: URL = new URL("./sign-worker.ts", import.meta.url)) {
     for (let index = 0; index < size; index++) {
-      const worker = new Worker(new URL("./sign-worker.ts", import.meta.url), { workerData: { secret } });
+      const worker = new Worker(script, { workerData: { secret } });
       worker.on("message", (message: { signature?: Uint8Array; error?: string }) => {
         const job = this.pending.get(worker);
         this.pending.delete(worker);
@@ -440,6 +442,15 @@ class SignerPool {
       worker.on("error", (error) => {
         this.pending.get(worker)?.reject(error);
         this.pending.delete(worker);
+      });
+      // A thread that stops (a crash, an exit, out of memory) never answers. Fail its digest, every digest still
+      // waiting, and every later one, so the run ends with an error instead of waiting forever.
+      worker.on("exit", (code) => {
+        if (this.closing) return;
+        this.failed ??= new Error(`a signing thread stopped (exit code ${code}) before it returned a signature; nothing more is signed. Run sign again: it keeps the files already signed`);
+        this.pending.get(worker)?.reject(this.failed);
+        this.pending.delete(worker);
+        for (const job of this.waiting.splice(0)) job.reject(this.failed);
       });
       this.workers.push(worker);
       this.idle.push(worker);
@@ -458,6 +469,10 @@ class SignerPool {
 
   sign(digest: Uint8Array): Promise<Uint8Array> {
     return new Promise((resolve, reject) => {
+      if (this.failed) {
+        reject(this.failed);
+        return;
+      }
       this.waiting.push({ digest, resolve, reject });
       const worker = this.idle.shift();
       if (worker) this.next(worker);
@@ -465,6 +480,7 @@ class SignerPool {
   }
 
   async close(): Promise<void> {
+    this.closing = true;
     await Promise.all(this.workers.map((worker) => worker.terminate()));
   }
 }

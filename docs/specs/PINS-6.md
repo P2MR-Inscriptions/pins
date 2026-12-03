@@ -27,7 +27,7 @@ transaction, or nothing happens. The seller pre-signs one input with
 | With `ANYONECANPAY`, the digest commits to the current outpoint, its spent output (amount and script) and sequence; with `SINGLE`, to the output at the same index only | `p2mr-v1.md` §7 "Message layout" |
 | A non-default signature is 3,681 bytes (3,680 + type byte); `0x00` as a trailing byte is invalid | `p2mr-v1.md` §7 "Witness signature encoding" |
 | PSBT P2MR fields: `0x19` script-path signature (key `pubkey \|\| leaf_hash`), `0x1d` leaf script (key = control block, value `script \|\| leaf_ver`), proprietary `qbit:0x01` merkle root | Qbit consensus specification §9.6 (https://qbit.org/consensus) |
-| `@qbit-oss/protocol` 0.1.1 signs non-default types only with `allowNonDefaultSighash: true` and enforces `PSBT_IN_SIGHASH_TYPE` | package file `node_modules/@qbit-oss/protocol/docs/signing-and-finalization.md` |
+| `@qbit-oss/protocol` 0.1.1 and 0.1.2 sign non-default types only with `allowNonDefaultSighash: true` and enforces `PSBT_IN_SIGHASH_TYPE` | package file `node_modules/@qbit-oss/protocol/docs/signing-and-finalization.md` |
 | Dust threshold 2,855 bits per P2MR output | `src/policy/policy.cpp:34-75` |
 
 ## 3. Listing (seller)

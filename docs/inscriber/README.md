@@ -46,7 +46,7 @@ The reference inscriber has fourteen commands: `keygen`, `address`, `utxo`, `roo
    That extra priority is not a fee. Without `--mine`, each reveal is confirmed before
    the next one is sent, so a public miner cannot place an item before the genesis.
    On testnet4 and mainnet no item is sent before the genesis reveal has 6 confirmations
-   (`GENESIS_DEPTH`): if a reorganization took the genesis block away after items were sent,
+   (`GENESIS_DEPTH`, about 6 minutes at 1-minute blocks; a plan of one reveal does not wait): if a reorganization took the genesis block away after items were sent,
    the genesis and the items would go back to the mempool together, a miner could put an
    item first, and that item would not be an item of the collection (PINS-5 §4, PINS-2 §4.1).
    Running the command again skips a transaction that is already confirmed.

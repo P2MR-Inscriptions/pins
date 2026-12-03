@@ -37,7 +37,7 @@ A launch on mainnet spends real QBT and cannot be undone: there is no rollback c
 
 ## 5. Broadcast
 
-- [ ] **`broadcast` runs with `--network mainnet --confirm-network mainnet` and without `--mine`.** It sends the fan-out and waits for it to confirm, then sends each reveal and waits, so that no item can be placed before the genesis.
+- [ ] **`broadcast` runs with `--network mainnet --confirm-network mainnet` and without `--mine`.** It sends the fan-out and waits for it to confirm, then sends each reveal and waits, so that no item can be placed before the genesis. Since tools 1.3.0 it sends no item before the genesis reveal has 6 confirmations (about 6 minutes at Qbit's 1-minute blocks, longer when blocks are slow), so that a reorganization cannot put an item before the genesis. Plan for that pause between the genesis and the first item; a plan of one reveal does not wait.
 - [ ] **If it stops, you run the same command again.** It skips every transaction that is already confirmed. You do not rebuild the plan.
 - [ ] **You keep the signed plan and its output** (the fan-out txid, the reveal txids) until the launch is verified.
 

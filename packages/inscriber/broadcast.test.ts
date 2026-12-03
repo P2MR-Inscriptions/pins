@@ -167,3 +167,13 @@ test("a public broadcast sends no item before the genesis has GENESIS_DEPTH conf
   assert.ok(batchSent > sixth, "the batch was sent before the genesis had its confirmations");
   assert.ok(slept.length >= GENESIS_DEPTH.testnet4 - 2);
 });
+
+test("a public broadcast of a plan of one reveal does not wait for GENESIS_DEPTH", async () => {
+  const { rpc, events } = node("testnet4", "confirm-on-send", true);
+  const one = plan("testnet4", "70696e73");
+  one.reveals = one.reveals.slice(0, 1);
+  const slept: number[] = [];
+  await broadcastPlan(one, rpc, { network: "testnet4", typed: "testnet4", confirmPollMs: 1, sleep: async (ms) => { slept.push(ms); }, log: () => undefined });
+  assert.deepEqual(slept, []);
+  assert.equal(events.filter((event) => event === "getrawtransaction:genesis").length < GENESIS_DEPTH.testnet4, true);
+});

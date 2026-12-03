@@ -174,7 +174,8 @@ export async function broadcastPlan(plan: MintPlan, rpc: Rpc, options: {
       await submit(rpc, reveal.raw, reveal.txid);
       waiting = (await rpc.call<{ size: number }>("getmempoolinfo")).size;
       await waitConfirmed(rpc, reveal.txid, { ...wait, mine: false });
-      if (index === 0) await waitDepth(rpc, reveal.txid, GENESIS_DEPTH[options.network], wait);
+      // Only items need the depth: a plan of one reveal (one P2MR Inscription, or a record) has none after it.
+      if (index === 0 && plan.reveals.length > 1) await waitDepth(rpc, reveal.txid, GENESIS_DEPTH[options.network], wait);
     }
     return { fanout: plan.fanout.txid, reveals: plan.reveals.map((reveal) => reveal.txid), mempool: waiting };
   }

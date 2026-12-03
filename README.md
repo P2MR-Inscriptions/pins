@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Specifications 1.1.1" src="https://img.shields.io/badge/specifications-1.1.1-1ab552">
+  <img alt="Specifications 1.2.0" src="https://img.shields.io/badge/specifications-1.2.0-1ab552">
   <img alt="Code Apache-2.0" src="https://img.shields.io/badge/code-Apache--2.0-blue">
   <img alt="Specifications CC0-1.0" src="https://img.shields.io/badge/specifications-CC0--1.0-lightgrey">
   <img alt="Node.js 22.13 to 24" src="https://img.shields.io/badge/node-22.13%20to%2024-339933">
@@ -38,7 +38,7 @@ PINS is not a consensus change, and Qbit Core does not know about it. Indexers a
 
 | | |
 |---|---|
-| **Specifications** | [PINS-1 to PINS-6](docs/specs/README.md), version 1.1.1 (PINS-4 and PINS-5 are 1.1.0, PINS-1 is 1.0.1, PINS-2, PINS-3 and PINS-6 are 1.0.0), CC0-1.0, with [test vectors](docs/specs/vectors/README.md) |
+| **Specifications** | [PINS-1 to PINS-6](docs/specs/README.md), version 1.2.0 (PINS-5 is 1.2.0, PINS-1, PINS-4 and PINS-6 are 1.1.0, PINS-2 and PINS-3 are 1.0.0), CC0-1.0, with [test vectors](docs/specs/vectors/README.md) |
 | **Reference tools** | indexer, inscriber, sale library and a local explorer, TypeScript on Node.js 22.13 to 24, Apache-2.0 |
 | **Verified against** | Qbit Core v1.0.1 (`0439a7e5`), on regtest and by replaying mainnet |
 | **On mainnet** | first envelope at block 161,948. The public example is the collection [Flatbits](docs/examples/flatbits.md): 10,002 P2MR Inscriptions at block 171,486 |
@@ -46,7 +46,7 @@ PINS is not a consensus change, and Qbit Core does not know about it. Indexers a
 
 ## Try it
 
-You need Node.js 22.13 to 24 and the system `unzip`. From a clone of this repository:
+You need Node.js 22.13 to 24 and the system `unzip` (Info-ZIP). The tools are tested on Linux; on Windows, run them in WSL 2, which provides both. From a clone of this repository:
 
 ```text
 npm ci --ignore-scripts
@@ -116,7 +116,7 @@ flowchart LR
 
 `npm run indexer:serve` follows a local node and serves a read-only API on `127.0.0.1`. Regtest is the default. Testnet4 and mainnet need `--network` and the same word as `--confirm-network`. On mainnet `--activation` defaults to 161948, on regtest and testnet4 to 0. After the first catch-up it keeps polling; `--no-follow` stops after it. `npm run indexer:serve -- --help` lists every flag, and [packages/indexer/README.md](packages/indexer/README.md) has them in a table.
 
-The login to the node is its cookie (`--rpc-datadir <dir>` or `--rpc-cookie-file <path>`, read again for every call) or a user and password (`--rpc-user` and `--rpc-password`, or `QBIT_RPC_USER` and `QBIT_RPC_PASSWORD`). The inscriber, the regtest trade example and the explorer take the same login. [Log in to your node](docs/guides/NODE-LOGIN.md) has the details. Do not commit a password and do not put it in the URL. The indexer reads blocks with `getblock` and does not need `-txindex`. It needs a node that is not pruned and that keeps the witness scripts (not run with `-prunewitnesses=1`). The inscriber (to read a transaction that is already confirmed) and the explorer's transaction page do use `getrawtransaction`, which Qbit Core v1.0.1 serves for a confirmed transaction only with `-txindex` (off by default).
+The login to the node is its cookie (`--rpc-datadir <dir>` or `--rpc-cookie-file <path>`, read again for every call) or a user and password (`--rpc-user` and `--rpc-password`, or `QBIT_RPC_USER` and `QBIT_RPC_PASSWORD`). The inscriber, the regtest trade example and the explorer take the same login. [Log in to your node](docs/guides/NODE-LOGIN.md) has the details. Do not commit a password and do not put it in the URL. A password over plain `http://` to another machine is refused unless you pass `--rpc-allow-insecure-http`. The indexer reads blocks with `getblock` and does not need `-txindex`. It needs a node that is not pruned and that keeps the witness scripts (not run with `-prunewitnesses=1`). The inscriber (to read a transaction that is already confirmed) and the explorer's transaction page do use `getrawtransaction`, which Qbit Core v1.0.1 serves for a confirmed transaction only with `-txindex` (off by default).
 
 ```text
 npm run indexer:serve -- \
@@ -173,7 +173,7 @@ This part is a library in [packages/sale](packages/sale/README.md). `packages/sa
 | [PINS-5](docs/specs/PINS-5.md) | Collections: issuer key, Merkle root, one content type or one per item, reserve, sale order |
 | [PINS-6](docs/specs/PINS-6.md) | PSBT trades: templates and signature types |
 
-- **Version 1.1.1.** The specifications describe what the reference code does and what has been measured on regtest and mainnet. PINS-5 1.1.0 adds `pins-collection/2`, a collection whose items each have their own content type. PINS-4 and PINS-5 are 1.1.0, PINS-1 is 1.0.1 (wording only), and the other three stay 1.0.0. Changes to them are recorded in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md). The marker `pins` is fixed because it is in use on mainnet.
+- **Version 1.2.0.** The specifications describe what the reference code does and what has been measured on regtest and mainnet. PINS-1 1.1.0 defines the key a reveal leaf binds (§4.5), and PINS-5 1.2.0 and PINS-6 1.1.0 use it for every record a key signs. PINS-5 1.1.0 added `pins-collection/2`, a collection whose items each have their own content type. PINS-5 is 1.2.0, PINS-1, PINS-4 and PINS-6 are 1.1.0, and PINS-2 and PINS-3 stay 1.0.0. Changes to them are recorded in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md). The marker `pins` is fixed because it is in use on mainnet.
 - **Test vectors.** Every vector has a file in [docs/specs/vectors](docs/specs/vectors/README.md), a run on a regtest node recorded in `docs/specs/vectors/regtest/runs.json`, or both. A test recomputes the files on every run. The list is in [docs/specs/README.md](docs/specs/README.md#test-vectors).
 - **Collision scan.** The scan for the marker covers mainnet up to height 171,486 ([collision-check.md](docs/specs/collision-check.md)). Blocks 160,951 to 161,947 hold no envelope.
 - **Worked example.** Flatbits is the first collection inscribed on Qbit mainnet. [docs/examples/flatbits.md](docs/examples/flatbits.md) records its genesis id, Merkle root, heights and the indexer result, and shows how to check them against the public chain. Its 10,002 P2MR Inscriptions are numbered 0 to 10,001 (the global P2MR Inscription number), and its 10,000 items also carry a collection number from 1 to 10,000. The two series are separate, as the example explains. It is not a default of any tool. This repository holds none of its art, keys, seed, price, profile or plan, and a copy of its images can never be an authentic Flatbits item: authenticity is bound to the original genesis and issuer key (PINS-5 §9).

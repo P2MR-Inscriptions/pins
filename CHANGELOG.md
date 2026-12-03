@@ -4,6 +4,16 @@
 
 This file records the reference tools and the repository layout. Specification edits are in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md).
 
+## 1.3.0 - 2026-12-03
+
+Tools 1.3.0. The specifications are 1.2.0: PINS-1 1.1.0, PINS-5 1.2.0 and PINS-6 1.1.0 define and use the key a reveal leaf binds (`docs/specs/CHANGELOG.md`). The explorer stays 1.1.0. Every P2MR Inscription on mainnet, the `stateHash` of every block and every existing collection read as before.
+
+- Indexer (security): a P2MR Inscription has a leaf issuer only when its leaf binds that key, `<key> OP_CHECKSIGPQC` followed only by push-only data branches (PINS-1 §4.5, `leafSigningKey` in `packages/inscriber/script.ts`). Before, any leaf that started with the key check counted, and a leaf such as `<key> OP_CHECKSIGPQC OP_DROP OP_1` can be spent with an empty signature, so anyone could publish a genesis, a price, a closing or an unsold-address commitment in the name of an issuer key. Such a leaf now gives no leaf issuer. Tests and the vectors `leaf-key.json` cover the cases. The mainnet replay to block 171,486 is unchanged, leaf issuer included.
+- RPC: a user and password over plain `http://` to a node on another machine is refused, because it would cross the network unencrypted. `--rpc-allow-insecure-http` or `QBIT_RPC_ALLOW_INSECURE_HTTP=1` allows it on a network you trust. A URL on this machine and any `https://` URL are unchanged. The loopback check also accepts `[::ffff:127.0.0.1]`, which the URL parser writes as `::ffff:7f00:1`. `docs/guides/NODE-LOGIN.md` describes both and recommends the cookie over `--rpc-password`, which the process list shows.
+- Inscriber: `plan` refuses a fee rate that `preflight` would refuse later (a whole number of bits per vbyte from 1 to 200), and a fan-out whose change output would be below the P2MR dust threshold of 2,855 bits (PINS-1 F14), which the node would refuse at broadcast. The error says how many bits are missing.
+- Indexer: without `--genesis`, the indexer prints a note on testnet4 and mainnet that the collection view uses the first valid genesis in chain order. The help, `docs/guides/DEPLOY.md` and `docs/indexer/API.md` say to always set it in production.
+- Documents: the README says the tools are tested on Linux and run on Windows in WSL 2, and `docs/IMPLEMENTING.md` says that the reference code is today the only implementation.
+
 ## 1.2.0 - 2026-12-03
 
 Tools 1.2.0: the inscriber writes `pins-collection/2` collections. The specifications are 1.1.1: PINS-1 is 1.0.1, a wording-only change (`docs/specs/CHANGELOG.md`). The explorer stays 1.1.0. The protocol, the `stateHash` and every existing collection read as before.

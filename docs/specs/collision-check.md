@@ -54,7 +54,7 @@ mined on testnet4 (before `Qbit-Org/qbit#263`), and that another envelope format
   - Qscriptions exist on Qbit testnet4 and on mainnet (section 5): Qbit has two namespaces of
     items, qscriptions and P2MR Inscriptions. Separate markers mean separate, non-conflicting
     indexes. No input of the mainnet scan carries both markers. PINS keeps the envelope field
-    numbers of its prior art (PINS-1 §5), so content tooling stays compatible.
+    numbers that existing content tooling reads (PINS-1 §5.2), so that tooling stays compatible.
 - **Fallback markers (not needed, kept for the record):** `pmri` (`70 6d 72 69`, "P2MR Inscription", 4 bytes, no known
   use) or `p2mi` (`70 32 6d 69`). Neither appeared in any search hit.
 

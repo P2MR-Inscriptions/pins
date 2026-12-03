@@ -690,6 +690,33 @@ test("a pins-collection/2 plan folder broadcasts on testnet4 with the pins marke
   await assert.rejects(broadcastPlanDir(out, fakeNode("testnet4").rpc, { ...quiet, typed: "testnet4", mine: true }), /regtest only/);
 });
 
+test("broadcast of a plan folder returns once every item has GENESIS_DEPTH confirmations, stops on a reorganization, and resumes", async () => {
+  const { out, plan } = await signedSample("testnet4");
+  const quiet = { network: "testnet4" as const, typed: "testnet4", confirmPollMs: 1, log: () => {} };
+  const items = plan.reveals.slice(1).map((reveal) => reveal.txid);
+  const depthOf = (node: ReturnType<typeof fakeNode>, txid: string) => node.blocks.length - node.blocks.findIndex((block) => block.includes(txid));
+  // PINS-5 §7: anything after the closing in chain order is not an item, so a closing must not follow shallow items.
+  const node = fakeNode("testnet4");
+  await broadcastPlanDir(out, node.rpc, { ...quiet, sleep: async () => node.mine() });
+  for (const txid of items) assert.ok(depthOf(node, txid) >= GENESIS_DEPTH.testnet4, "broadcast returned before every item had its depth");
+  // The block of the items leaves the active chain while broadcast waits for their depth: it stops, and a new run
+  // sends nothing twice and returns once every item is deep again.
+  const forked = fakeNode("testnet4");
+  let reorged = false;
+  const sleep = async () => {
+    if (!reorged && items.every((txid) => forked.blocks.at(-1)?.includes(txid))) {
+      reorged = true;
+      forked.reorg();
+    } else forked.mine();
+  };
+  await assert.rejects(broadcastPlanDir(out, forked.rpc, { ...quiet, sleep }), /the chain reorganized/);
+  const sentBefore = forked.sent.length;
+  await broadcastPlanDir(out, forked.rpc, { ...quiet, sleep: async () => forked.mine() });
+  assert.equal(forked.sent.length, sentBefore, "nothing was sent twice");
+  assert.equal(new Set(forked.sent).size, forked.sent.length);
+  for (const txid of items) assert.ok(depthOf(forked, txid) >= GENESIS_DEPTH.testnet4);
+});
+
 test("close takes a pins-collection/2 profile, and the records of a sale refuse it", () => {
   const work = mkdtempSync(join(tmpdir(), "pins-v2-close-"));
   writeFileSync(join(work, "profile.json"), JSON.stringify(profileOf("aa".repeat(32))));

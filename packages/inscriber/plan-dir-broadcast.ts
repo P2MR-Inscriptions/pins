@@ -38,7 +38,9 @@ export type BroadcastDirOptions = {
  *   1. fan-out 0, confirmed;
  *   2. the genesis reveal, confirmed, since every item must come after the genesis in chain order (PINS-5 §4);
  *   3. the item reveals, in increasing number order, as many at once as fit in BROADCAST_WINDOW_BYTES, each as
- *      soon as its fan-out is confirmed; a fan-out is sent as soon as the one before it is confirmed.
+ *      soon as its fan-out is confirmed; a fan-out is sent as soon as the one before it is confirmed;
+ *   4. it returns once every item has GENESIS_DEPTH confirmations, so a closing sent after it (PINS-5 §7) cannot
+ *      be put before an item by a reorganization.
  *
  * A block holds at most 2,000,000 bytes, so it carries about five reveals of 390 kB. Items in one block are in
  * the order the miner puts them; PINS-5 §9 does not depend on it. With `mine` (regtest only) a block is mined
@@ -118,6 +120,9 @@ export async function broadcastPlanDir(dir: string, rpc: Rpc, options: Broadcast
   let tipHash = await rpc.call<string>("getblockhash", [height]);
   const depth = GENESIS_DEPTH[options.network];
   let genesisDeep = false;
+  /** The item with the fewest confirmations, found once everything is confirmed, and whether it lacks the depth. */
+  let newestItem: string | undefined;
+  let itemsDeepening = false;
   let blocks = 0;
   let nextItem = 1;
   let idle = 0;
@@ -142,8 +147,28 @@ export async function broadcastPlanDir(dir: string, rpc: Rpc, options: Broadcast
         nextItem += 1;
       }
     }
-    if (confirmed.size === ours.size) break;
-    const deepening = confirmed.has(genesis) && !genesisDeep;
+    if (confirmed.size === ours.size) {
+      // Every item must have the depth before the closing is sent (PINS-5 §7): wait on the newest one.
+      if (plan.reveals.length < 2 || depth <= 1) break;
+      if (newestItem === undefined) {
+        let fewest = Number.POSITIVE_INFINITY;
+        for (const reveal of plan.reveals.slice(1)) {
+          const have = await confirmationsOf(rpc, reveal.txid);
+          if (have < fewest) {
+            fewest = have;
+            newestItem = reveal.txid;
+          }
+        }
+      }
+      const have = await confirmationsOf(rpc, newestItem as string);
+      if (have >= depth) {
+        log(`every item has ${depth} confirmations: the closing can be sent`);
+        break;
+      }
+      if (!itemsDeepening) log(`waiting for ${depth} confirmations of every item before the closing can be sent (${have})`);
+      itemsDeepening = true;
+    }
+    const deepening = (confirmed.has(genesis) && !genesisDeep) || itemsDeepening;
     if (pending.size === 0 && !deepening) throw new Error("nothing of this plan is waiting in the mempool, but it is not all confirmed");
     // Wait for the next block: mine it on regtest with --mine, or poll the node.
     if (options.mine) {

@@ -176,7 +176,7 @@ q sendrawtransaction "$HEX"
 
 Repeat for every PSBT, then mine or wait for the confirmations. The indexer then shows each of those P2MR Inscriptions with `ownerAddress` the unsold address.
 
-**4. Close the collection.** The closing (PINS-5 §7) is independent of the sale: it works for a collection with a sale and for one without. After it is confirmed, no new P2MR Inscription can become an authentic item, even one signed by the issuer key. PINS-5 §7 says it SHOULD be inscribed right after the last item batch is confirmed, so the sale does not have to be over. Its `count` is the supply of the profile.
+**4. Close the collection.** The closing (PINS-5 §7) is independent of the sale: it works for a collection with a sale and for one without. After it is confirmed, no new P2MR Inscription can become an authentic item, even one signed by the issuer key. PINS-5 §7 says it SHOULD be inscribed right after the last item batch is confirmed, so the sale does not have to be over. Anything after the closing in chain order is not an item, so on testnet4 and mainnet send it only after `broadcast` of the items has returned: since tools 1.3.0 it returns once every item has 6 confirmations, and a reorganization can then no longer put the closing before an item. Its `count` is the supply of the profile.
 
 ```bash
 inscribe close --key issuer.key --pub issuer.key.pub.json --collection profile.sale.json --utxo utxo-close.json --creator "$CREATOR" --change "$CHANGE" --fee-rate 1 --network regtest --out close.signed.json

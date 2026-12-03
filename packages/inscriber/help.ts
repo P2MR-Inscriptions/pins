@@ -135,6 +135,7 @@ export const COMMANDS: CommandHelp[] = [
     ],
     notes: [
       "Running it again skips a transaction that is already confirmed.",
+      "On testnet4 and mainnet no item is sent before the genesis reveal has 6 confirmations, and it returns only once every item has 6 (about 6 minutes each time). Send the closing only after it has returned. A plan of one reveal does not wait.",
       "A plan folder is sent as fast as blocks allow: fan-out 0, then the genesis reveal alone, then the item reveals in number order, many per block, each once its fan-out is confirmed. Before each is sent its file must be the one the manifest names, with the planned txid, and the output it spends must be unspent; anything else stops the run. Running it again resumes.",
     ],
   },

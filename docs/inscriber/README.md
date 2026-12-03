@@ -49,6 +49,10 @@ The reference inscriber has fourteen commands: `keygen`, `address`, `utxo`, `roo
    (`GENESIS_DEPTH`, about 6 minutes at 1-minute blocks; a plan of one reveal does not wait): if a reorganization took the genesis block away after items were sent,
    the genesis and the items would go back to the mempool together, a miner could put an
    item first, and that item would not be an item of the collection (PINS-5 §4, PINS-2 §4.1).
+   The same holds at the end: on testnet4 and mainnet `broadcast` returns only once every
+   item has 6 confirmations (about 6 more minutes after the last item confirms), because
+   anything after the closing in chain order is not an item (PINS-5 §7). Send the closing
+   (`close`) only after `broadcast` has returned, never while it is still waiting.
    Running the command again skips a transaction that is already confirmed.
 
    **Reorganizations.** Every transaction is signed in advance, so a run never sends one that

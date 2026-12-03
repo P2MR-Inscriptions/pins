@@ -168,6 +168,15 @@ test("a public broadcast sends no item before the genesis has GENESIS_DEPTH conf
   assert.ok(slept.length >= GENESIS_DEPTH.testnet4 - 2);
 });
 
+test("a public broadcast returns only once the last item has GENESIS_DEPTH confirmations, so a closing can follow", async () => {
+  const { rpc, events } = node("testnet4", "confirm-on-send", true);
+  const lines: string[] = [];
+  await broadcastPlan(plan("testnet4", "70696e73"), rpc, { network: "testnet4", typed: "testnet4", confirmPollMs: 1, sleep: async () => undefined, log: (line) => { lines.push(line); } });
+  // PINS-5 §7: anything after the closing in chain order is not an item, so the last item must be deep first.
+  assert.ok(events.filter((event) => event === "getrawtransaction:batch").length >= GENESIS_DEPTH.testnet4);
+  assert.ok(lines.some((line) => line.includes("confirmations of the last item before the closing can be sent")));
+});
+
 test("a public broadcast of a plan of one reveal does not wait for GENESIS_DEPTH", async () => {
   const { rpc, events } = node("testnet4", "confirm-on-send", true);
   const one = plan("testnet4", "70696e73");

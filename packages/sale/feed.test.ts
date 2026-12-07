@@ -159,6 +159,9 @@ test("extendReport checks one new entry exactly as validateFeed does, without re
   // A repeated template_id, a wrong prev, a wrong seq, a hash that is not the content's: refused.
   const repeat = appendEntry(copy(), { kind: "template", template: (doc.entries[1] as unknown as { template: never }).template });
   assert.equal(extendReport(report, repeat).ok, false);
+  // A refused entry leaves a consistent report: the earlier length, head and templates.
+  const refused = extendReport(report, { ...entry, prev: "00".repeat(32) });
+  assert.deepEqual({ ok: refused.ok, length: refused.length, head: refused.head, size: refused.templates.size }, { ok: false, length: 4, head: report.head, size: 3 });
   assert.equal(extendReport(report, { ...entry, prev: "00".repeat(32) }).ok, false);
   assert.equal(extendReport(report, { ...entry, seq: 9 }).ok, false);
   assert.equal(extendReport(report, { ...entry, kind: "sale stopped", height: 1 }).ok, false);

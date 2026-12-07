@@ -370,7 +370,9 @@ export function extendReport(report: FeedReport, entry: unknown, options: { stri
   const state: FeedState = { terms: report.terms, parsedTerms: report.terms ? termsOf(report.terms) : null, templates: new Map(report.templates), stopped: report.stopped };
   const problems = entryProblems(state, report.length, entry, report.head, options);
   const ok = problems.length === 0;
-  return { ok, problems, terms: ok ? state.terms : null, templates: state.templates, stopped: state.stopped, head: ok ? (entry as FeedEntry).hash : report.head, length: report.length + 1 };
+  // A refused entry is not part of the feed: the report keeps the earlier length, head, templates and stop.
+  if (!ok) return { ok, problems, terms: null, templates: report.templates, stopped: report.stopped, head: report.head, length: report.length };
+  return { ok, problems, terms: state.terms, templates: state.templates, stopped: state.stopped, head: (entry as FeedEntry).hash, length: report.length + 1 };
 }
 
 /**

@@ -4,7 +4,7 @@
 
 Language-independent checks for another implementation of PINS. Each file is JSON. The values were produced by the reference code of this repository, and `packages/protocol/vectors.test.ts` and `packages/protocol/vectors-chain.test.ts` recompute every file on each test run and fail on a difference. The Merkle files and the state hash are also checked there by a second reading of the rule that shares no code with the repository, and `leaf-key.json` is checked the same way in `packages/indexer/leaf-key.test.ts`.
 
-Bytes are lowercase hex. A case marked `error` or `valid: false` is a case the reader must refuse. Nothing here is a rule: the specifications in the folder above are the rules, and a vector is an example of one. The regtest runs are in [regtest/runs.json](regtest/runs.json). A file in this folder is a check of the reference code against a rule. A file in `regtest/` is a record of runs on a private regtest node.
+Bytes are lowercase hex. A case marked `error` or `valid: false` is a case the reader must refuse. Nothing here is a rule: the specifications in the folder above are the rules, and a vector is an example of one. The regtest runs are in [regtest/runs.json](regtest/runs.json) and [regtest/committed-purchase.json](regtest/committed-purchase.json). A file in this folder is a check of the reference code against a rule. A file in `regtest/` is a record of runs on a private regtest node.
 
 | File | What it checks | Specification |
 |---|---|---|
@@ -29,6 +29,7 @@ Bytes are lowercase hex. A case marked `error` or `valid: false` is a case the r
 | `authenticity-v2.json` | TV5-10: eight items of eight content types and their root; a wrong content type; `content_encoding`; `delegate`; a repeated, empty or missing field 1; another key; items after the closing; a leaf list of PINS-5 §5.1 leaves; the same chain read by a `pins-collection/1` reader | PINS-5 §9.1 |
 | `png.json` | TV4-2: a 24×24 image, its canonical PNG, the hash of the inflated scanlines and of the file | PINS-4 §5.1 |
 | `trade.json` | TV6-2: where the P2MR Inscription lands in the compact template (§4.2) and in the clean template (§4.1) | PINS-6 §4 |
+| `regtest/committed-purchase.json` | TV6-4 to TV6-10: procedure 2 of PINS-6 §6.2 on a regtest node: the migration of the items in two transactions, deliveries of one and two items at the three fee tiers, refund now and the item withdrawn, refund later before and at `h_c + N`, the cold sweep at close, a third party refused when it spends the fee reserve, and other attacks that must be refused, with every transaction, leaf, control block and signature message. `packages/protocol/committed-purchase-record.test.ts` checks it against §6.2 | PINS-6 §6.2, §9 |
 | `regtest/runs.json` | the runs on a regtest node: 24 reveal transactions (TV1-1 to TV1-7, Q7, Q13) with the node result and what the indexer found, the reorganization of TV2-2, the trade of TV6-1 and the listing of TV6-3. `packages/indexer/regtest-runs.test.ts` replays the reveal transactions offline | PINS-1 §11, PINS-2 §6, PINS-6 §9 |
 
 The leaves of the Merkle files are SHA-256 of the text `leaf <index>`. The public key of the envelope scripts is 32 bytes of `0x02`. The example collection appears only through public chain data (ids, root, issuer key, height, field 5). No art and no private value is in this folder.

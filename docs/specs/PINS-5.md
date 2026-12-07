@@ -5,7 +5,7 @@
 |---|---|
 | Standard | PINS-5 |
 | Title | Collections and Provenance |
-| Version | 1.2.1. The construction below is the format. A collection's root, supply, and reserve groups are inputs, not constants of this document. |
+| Version | 1.3.0. The construction below is the format. A collection's root, supply, and reserve groups are inputs, not constants of this document. |
 | Type | Protocol, normative |
 | License | CC0-1.0 |
 | Requires | PINS-1, PINS-3, PINS-4 |
@@ -38,6 +38,12 @@ type, in any format, and the Merkle leaf commits that content type next to the b
 `K_iss` signs the reveal transactions of the launch, then the closing, the unsold-address commitment and the sale reveal. In the
 plan of §6.1 a launch of `supply` items with `batch` items per reveal is `1 + ceil(supply / batch)` reveals, which is 17 for the 10,000-item example. The count follows the batching. It is not a
 separate consensus limit, and it stays far under the 2^30 limit of SLH-DSA bounded30.
+
+In a sale that uses procedure 2 of PINS-6 (§6.2), the unsold items move from `K_sale` to the item
+script of PINS-6 §6.2.4 before the sale opens, and `K_sale` then holds none. `K_sale` signs that
+migration with `SIGHASH_DEFAULT` over the whole transaction, never with `0x83` (PINS-6 §6.2.4 item
+1). That script needs the sale signer's hot key and an offline cold key together, and the cold key
+alone can sweep it.
 
 ## 3. Genesis P2MR Inscription
 
@@ -329,7 +335,8 @@ number from the collection's own groups, and never from a built-in value.
 
 The creator reserve is the set chosen by §8.3. The creator keeps those items. At launch they are sent
 to the creator's wallet. That assignment is public, and that is intended. The items not reserved are
-the sale set, held by `K_sale`. What the creator later does with the reserve is out of scope.
+the sale set, held by `K_sale` (in a procedure-2 sale, by the item script of PINS-6 §6.2.4 once
+the items are migrated). What the creator later does with the reserve is out of scope.
 
 ### 8.2 Secret
 
@@ -392,6 +399,16 @@ Reference: `saleOrder` in `packages/protocol/reserve.mjs`.
 
 The k-th primary sale, in chain order of the sale transactions, MUST deliver `order[k]`.
 
+That rule is for a sale that uses procedure 1 of PINS-6 §6. A sale that uses procedure 2, the
+committed purchase (PINS-6 §6.2), is ordered by its assignments, in the order the sale signer makes
+them: each assignment of `q` items MUST take the first `q` items of `order` that are free. An item is
+free until it is assigned, and an assigned item is never free again. If the delivery that held it
+dies (PINS-6 §6.2.10), the item is withdrawn: it is not offered again, the sweep at close moves it to
+`unsold_address`, and the sale record marks it `freed` (PINS-6 §6.2.14). This differs from procedure
+1, where an item of a sale that disappears in a reorganization is offered again. A commitment that
+is refunded without an assignment takes no item. The permutation, the seed and `order` are the same
+for both procedures.
+
 ### 8.5 Sale reveal, unsold items
 
 The protocol fixes no sale length. A collection with a sale decides how long it lasts and tells its
@@ -402,6 +419,9 @@ At close the issuer publishes a separate P2MR Inscription. Field 5 is
 `{ "schema": "pins-sale-reveal/1", "root": bytes(32), "sale_secret": bytes(32) }`.
 The reveal leaf binds `K_iss` (PINS-1 §4.5). Anyone checks `SHA256(sale_secret)` against
 `sale_commitment`, rebuilds the reserve and `order`, and compares `order` with the sale transactions.
+For a sale that uses procedure 2, the issuer also publishes the sale record of PINS-6 §6.2.14, and
+the comparison is made against the assignments it lists and the deliveries on chain. No field of the
+sale reveal changes.
 
 The reference indexer takes as the sale reveal of `G` the first P2MR Inscription, in chain order, that
 comes after `G`, whose reveal leaf binds `issuer` (PINS-1 §4.5), that is not a `reinscription`
@@ -479,6 +499,12 @@ vectors: TV5-9 and TV5-10.
   the creator's wallet. The sale order stays hidden from everyone else until the reveal, except the
   issuer, who can compute it once `H_seed` exists. The check in §8.5 makes a deviation visible after
   close. It cannot stop the issuer from buying items through other addresses. Buyers MUST be told.
+- In a procedure-2 sale (PINS-6 §6.2) the commitment fixes the payment and the refunds on chain, but
+  not which items the delivery carries. That rests on the sale signer's signature, and the check of
+  §8.5 shows a deviation after close (PINS-6 §6.2.15). The unsold items wait in outputs that need
+  the hot key of the signer and an offline cold key together, and the cold key alone can sweep them.
+  A theft of the cold key is a loss of every unsold item, so it is made and backed up offline. A
+  theft of the hot key is limited, not ended, by the kill switch (PINS-6 §6.2.10, §8).
 
 ## 11. Test vectors
 

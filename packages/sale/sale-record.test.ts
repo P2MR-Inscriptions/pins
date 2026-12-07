@@ -26,6 +26,12 @@ test("assignNext takes the first q free items of the order, and an assigned item
   assert.throws(() => assignNext(order, taken, 0), RangeError);
 });
 
+const C1 = "c1".repeat(32);
+const C2 = "c2".repeat(32);
+const C3 = "c3".repeat(32);
+const B1 = "b1".repeat(32);
+const B2 = "b2".repeat(32);
+
 function scenario() {
   const a = order.slice(0, 3);
   const b = order.slice(3, 5);
@@ -33,15 +39,20 @@ function scenario() {
     schema: SALE_RECORD_SCHEMA,
     feed,
     assignments: [
-      { commitment: "c1", block: "b1", items: a, outcome: "delivered" },
-      { commitment: "c2", block: "b2", items: b, outcome: "freed" },
+      { commitment: C1, block: B1, items: a, outcome: "delivered" },
+      { commitment: C2, block: B2, items: b, outcome: "freed" },
     ],
-    refunded: [{ commitment: "c3", reason: "sold out" }],
+    refunded: [{ commitment: C3, reason: "sold out" }],
     unconfirmed: [],
     swept: order.slice(3).map((item) => ({ item, status: b.includes(item) ? ("freed" as const) : ("unsold" as const) })),
   };
-  const deliveries = new Map<string, number[]>([["c1", a]]);
+  const deliveries = new Map<string, number[]>([[C1, a]]);
+  const blocks = new Map<string, string>([
+    [C1, B1],
+    [C2, B2],
+  ]);
   const chain: SaleChain = {
+    blockOf: (commitment) => blocks.get(commitment),
     deliveredItems: (commitment) => deliveries.get(commitment),
     exitOf: (item) => (a.includes(item) ? "delivery" : "sweep"),
   };
@@ -60,8 +71,8 @@ test("the audit finds an assignment out of order, a wrong delivery, an item left
     return auditSaleRecord(s.record, order, s.chain).map((p) => p.code);
   };
   assert.ok(codes((s) => (s.record.assignments[1].items = order.slice(5, 7))).includes("order"));
-  assert.ok(codes((s) => s.deliveries.set("c1", [...s.a].reverse())).includes("delivery"));
-  assert.ok(codes((s) => s.deliveries.set("c2", s.b)).includes("delivery"));
+  assert.ok(codes((s) => s.deliveries.set(C1, [...s.a].reverse())).includes("delivery"));
+  assert.ok(codes((s) => s.deliveries.set(C2, s.b)).includes("delivery"));
   assert.ok(
     codes((s) => {
       const exitOf = s.chain.exitOf;
@@ -70,6 +81,26 @@ test("the audit finds an assignment out of order, a wrong delivery, an item left
   );
   assert.ok(codes((s) => (s.record.swept = s.record.swept.map((e) => ({ ...e, status: "freed" as const })))).includes("sweep"));
   assert.ok(codes((s) => (s.record.swept = s.record.swept.filter((e) => e.item !== order[10]))).includes("sweep"));
-  assert.ok(codes((s) => s.record.refunded.push({ commitment: "c1", reason: "x" })).includes("refunded"));
+  assert.ok(codes((s) => s.record.refunded.push({ commitment: C1, reason: "x" })).includes("refunded"));
   assert.ok(codes((s) => (s.record.schema = "other" as typeof SALE_RECORD_SCHEMA)).includes("schema"));
+});
+
+test("the audit checks the block of each commitment (blockOf)", () => {
+  const s = scenario();
+  s.record.assignments[0].block = B2;
+  assert.ok(auditSaleRecord(s.record, order, s.chain).some((p) => p.code === "block" && /confirmed in block/.test(p.message)));
+  const t = scenario();
+  const blockOf = t.chain.blockOf;
+  t.chain = { ...t.chain, blockOf: (c) => (c === C2 ? undefined : blockOf(c)) };
+  assert.ok(auditSaleRecord(t.record, order, t.chain).some((p) => p.code === "block" && /not on chain/.test(p.message)));
+});
+
+test("a malformed record returns shape problems instead of throwing", () => {
+  const { chain } = scenario();
+  for (const bad of [null, 7, {}, { assignments: "x", refunded: [], unconfirmed: [], swept: [] }, { assignments: [{ commitment: "c1", block: "", items: [], outcome: "kept" }], refunded: [{}], unconfirmed: [{ tier: 3 }], swept: [{ item: -1 }] }]) {
+    const problems = auditSaleRecord(bad, order, chain);
+    assert.ok(problems.length > 0 && problems.every((p) => p.code === "shape"), JSON.stringify(bad));
+  }
+  const many = auditSaleRecord({ assignments: [{ commitment: "c1", block: "", items: [], outcome: "kept" }], refunded: [], unconfirmed: [], swept: [] }, order, chain);
+  assert.equal(many.length, 4, "every bad member of the assignment is named");
 });

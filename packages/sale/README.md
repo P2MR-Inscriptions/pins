@@ -191,6 +191,33 @@ PINS-6 §6.2.5 requires a public, append-only feed and leaves its format to the 
 
 `hash` is the SHA-256 of the canonical JSON of the entry without `hash`: members sorted by name, no white space, only strings, safe integers, null, arrays and objects. `prev` is the `hash` of the entry before. Amounts in bits are decimal strings, and scripts are hex. So a reader that kept the length and the last hash of an earlier read can tell, with `feedExtends`, whether any earlier entry was changed, removed or reordered. The feed is not a P2MR Inscription and no indexer reads it. A refund later needs the template, because `H_r`, `f_P`, `f_F` and `R_b` are not on chain; watchers should mirror the feed.
 
+### The sale record (`sale-record.ts`, `pins-sale-record/1`)
+
+PINS-6 §6.2.14 asks the issuer to publish a sale record at close and leaves its format to the issuer. This is the format of this repository:
+
+| Member | Content |
+|---|---|
+| `schema` | `"pins-sale-record/1"` |
+| `feed` | the whole template feed (`pins-sale-feed/1`) |
+| `assignments` | in the order they were made: `commitment` (txid), `block` (hash of the block that confirmed it, as the node prints it), `items` (item numbers, in the order the delivery spends them), `outcome` (`delivered` or `freed`) |
+| `refunded` | commitments refunded with no assignment: `commitment` and `reason` (a refund now names why; a refund later says so) |
+| `unconfirmed` | every signed delivery that did not confirm: `commitment`, `tier` (1, 2 or 4) and `hex` |
+| `swept` | each item the sweep moved to `unsold_address`: `item` and `status` (`unsold`, never assigned, or `freed`, from a dead delivery) |
+
+`assignNext(order, taken, q)` is the assignment rule of PINS-5 §8.4 for procedure 2: the first `q` items of `order` that are free, where an item is free until it is assigned and never again.
+
+`auditSaleRecord(record, order, chain)` runs the audit of §6.2.14 and returns its problems (none when the record agrees with the chain). It first checks the form of the record (`recordShapeProblems`) and returns only those problems when the form is wrong. Then it checks:
+
+- that each assignment took the first free items of `order`, and that its commitment confirmed in the block it names;
+- that each delivery on chain moved exactly the items of its assignment, and that no `freed` or refunded commitment has a delivery;
+- that every item of `order` left `S_item`, by a delivered assignment or by the sweep, and that the `swept` marks match.
+
+What the caller does, since the library reads no chain:
+
+- recompute `order` after the sale reveal: `saleOrder(sale ids, saleSeed(sale_secret, block hash))` in `packages/protocol/reserve.mjs`, after checking `SHA256(sale_secret)` against the genesis `sale_commitment` (PINS-5 §8);
+- give `chain`: `blockOf` (the block of a commitment), `deliveredItems` (the item numbers a confirmed delivery moved) and `exitOf` (how an item left `S_item`), read from its own node and indexer;
+- check that the feed is the one the issuer published during the sale.
+
 ## Run a trade on regtest
 
 `regtest-trade.ts` sells one P2MR Inscription between two wallets of a regtest node. Qbit Core's wallet signs on both sides, with `0x83` for the seller. It is an example of how the pieces fit, for regtest only (it refuses to run against another chain), and not a marketplace.

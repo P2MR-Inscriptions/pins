@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { minimumF1, minimumRefundFee, toHex, type SaleTerms, type Template } from "./committed.ts";
-import { FEED_SCHEMA, appendEntry, canonicalJson, emptyFeed, entryHash, feedExtends, feedTemplateOf, feedTermsOf, templateOf, termsOf, validateFeed, type Feed } from "./feed.ts";
+import { FEED_SCHEMA, appendEntry, extendReport, canonicalJson, emptyFeed, entryHash, feedExtends, feedTemplateOf, feedTermsOf, templateOf, termsOf, validateFeed, type Feed } from "./feed.ts";
 
 const p2mrScript = (): Uint8Array => Uint8Array.from([0x52, 0x20, ...randomBytes(32)]);
 const sampleTerms = (): SaleTerms => ({ price_bits: 50_000n, v_U: 10_000n, R_v: p2mrScript(), K_hot: randomBytes(32), K_cold: randomBytes(32), PAD: 3_000n, q_max: 21, cap: 21, d: 2, N: 144, M: 12, B: 3, E: 30 });
@@ -140,4 +140,33 @@ test("the JSON Schema names the same members the validator requires", () => {
   const template = feed.entries[1].kind === "template" ? feed.entries[1].template : null;
   assert.deepEqual([...schema.$defs.templateEntry.properties.template.required].sort(), Object.keys(template!).sort());
   assert.equal(schema.$defs.stoppedEntry.properties.kind.const, "sale stopped");
+});
+
+test("extendReport checks one new entry exactly as validateFeed does, without reading the earlier entries", () => {
+  const { feed: doc, terms } = sampleFeed(3);
+  const report = validateFeed(doc, { strict: true });
+  assert.ok(report.ok);
+  const copy = (): Feed => ({ schema: doc.schema, entries: [...doc.entries] });
+  // A new template: same verdict as a full validation.
+  const next = copy();
+  const entry = appendEntry(next, { kind: "template", template: feedTemplateOf(sampleTemplate(terms, 2)) });
+  const extended = extendReport(report, entry, { strict: true });
+  assert.deepEqual({ ok: extended.ok, length: extended.length, head: extended.head }, { ok: true, length: 5, head: entry.hash });
+  assert.equal(extended.templates.size, 4);
+  assert.equal(report.templates.size, 3, "the earlier report is not changed");
+  const full = validateFeed(next, { strict: true });
+  assert.deepEqual({ ok: full.ok, length: full.length, head: full.head }, { ok: extended.ok, length: extended.length, head: extended.head });
+  // A repeated template_id, a wrong prev, a wrong seq, a hash that is not the content's: refused.
+  const repeat = appendEntry(copy(), { kind: "template", template: (doc.entries[1] as unknown as { template: never }).template });
+  assert.equal(extendReport(report, repeat).ok, false);
+  assert.equal(extendReport(report, { ...entry, prev: "00".repeat(32) }).ok, false);
+  assert.equal(extendReport(report, { ...entry, seq: 9 }).ok, false);
+  assert.equal(extendReport(report, { ...entry, kind: "sale stopped", height: 1 }).ok, false);
+  // Nothing after a stop.
+  const stopped = extendReport(report, appendEntry(copy(), { kind: "sale stopped", height: 7 }));
+  assert.ok(stopped.ok && stopped.stopped);
+  const late = { schema: doc.schema, entries: [...doc.entries, { seq: 4, prev: stopped.head, hash: "", kind: "sale stopped", height: 8 }] } as unknown as Feed;
+  late.entries.pop();
+  const after = appendEntry(late as Feed, { kind: "template", template: feedTemplateOf(sampleTemplate(terms, 1)) });
+  assert.equal(extendReport(stopped, after).ok, false);
 });

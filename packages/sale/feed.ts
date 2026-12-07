@@ -262,6 +262,70 @@ export type FeedReport = {
   length: number;
 };
 
+/** What the entries read so far established; one entry is checked against it. */
+type FeedState = { terms: FeedTerms | null; parsedTerms: SaleTerms | null; templates: Map<string, TemplateEntry>; stopped: StoppedEntry | null };
+
+/** The checks of one entry at `index`, after an entry whose hash is `prevHash` (null for entry 0). Updates `state`. */
+function entryProblems(state: FeedState, index: number, raw: unknown, prevHash: unknown, options: { strict?: boolean }): Problem[] {
+  const problems: Problem[] = [];
+  const at = `entry ${index}`;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [{ code: "shape", message: `${at} is not an object` }];
+  const entry = raw as Record<string, unknown>;
+  if (entry.seq !== index) problems.push({ code: "seq", message: `${at} has seq ${String(entry.seq)}` });
+  if (entry.prev !== prevHash) problems.push({ code: "chain", message: `${at} does not name the hash of the entry before it` });
+  if (typeof entry.hash !== "string" || !HEX32.test(entry.hash)) problems.push({ code: "hash", message: `${at} has no hash` });
+  else {
+    let computed: string | null = null;
+    try {
+      computed = entryHash(entry as unknown as FeedEntry);
+    } catch (error) {
+      problems.push({ code: "canonical", message: `${at}: ${(error as Error).message}` });
+    }
+    if (computed !== null && computed !== entry.hash) problems.push({ code: "hash", message: `${at} has a hash that is not the hash of its content` });
+  }
+  if (state.stopped) problems.push({ code: "after-stop", message: `${at} comes after the sale stopped entry` });
+  if (index === 0) {
+    if (!exactKeys(entry, ["seq", "prev", "hash", "kind", "terms"]) || entry.kind !== "terms") {
+      problems.push({ code: "terms", message: "entry 0 must be the terms, with exactly seq, prev, hash, kind and terms" });
+      return problems;
+    }
+    const termProblems = feedTermsProblems(entry.terms);
+    problems.push(...termProblems);
+    if (termProblems.length === 0) {
+      state.terms = entry.terms as FeedTerms;
+      state.parsedTerms = termsOf(state.terms);
+    }
+    return problems;
+  }
+  if (entry.kind === "template") {
+    if (!exactKeys(entry, ["seq", "prev", "hash", "kind", "template"])) {
+      problems.push({ code: "template", message: `${at} must have exactly seq, prev, hash, kind and template` });
+      return problems;
+    }
+    const templateProblems = feedTemplateProblems(entry.template).map((problem) => ({ ...problem, message: `${at}: ${problem.message}` }));
+    problems.push(...templateProblems);
+    if (templateProblems.length > 0) return problems;
+    const template = entry.template as FeedTemplate;
+    if (state.templates.has(template.template_id)) problems.push({ code: "duplicate", message: `${at} repeats template_id ${template.template_id}` });
+    state.templates.set(template.template_id, entry as unknown as TemplateEntry);
+    if (state.parsedTerms) {
+      if (template.q > state.parsedTerms.q_max) problems.push({ code: "template", message: `${at}: q is over q_max` });
+      else if (options.strict) for (const problem of checkTemplate(state.parsedTerms, templateOf(template))) problems.push({ code: problem.code, message: `${at}: ${problem.message}` });
+    }
+    return problems;
+  }
+  if (entry.kind === "sale stopped") {
+    if (!exactKeys(entry, ["seq", "prev", "hash", "kind", "height"]) || !isInt(entry.height, 0, 100_000_000)) {
+      problems.push({ code: "stopped", message: `${at} must have exactly seq, prev, hash, kind and a height` });
+      return problems;
+    }
+    state.stopped = entry as unknown as StoppedEntry;
+    return problems;
+  }
+  problems.push({ code: "kind", message: `${at} has an unknown kind` });
+  return problems;
+}
+
 /**
  * Checks a feed document: its shape, the chain of hashes, entry 0 the terms (and the terms rules of §6.2.2), every
  * other entry a template (shape, `q ≤ q_max`, a `template_id` used once) or a last `sale stopped`. With `strict`,
@@ -269,19 +333,17 @@ export type FeedReport = {
  */
 export function validateFeed(document: unknown, options: { strict?: boolean } = {}): FeedReport {
   const problems: Problem[] = [];
-  const templates = new Map<string, TemplateEntry>();
+  const state: FeedState = { terms: null, parsedTerms: null, templates: new Map(), stopped: null };
+  let entries: FeedEntry[] = [];
   const report = (): FeedReport => ({
     ok: problems.length === 0,
     problems,
-    terms: problems.length === 0 ? terms : null,
-    templates,
-    stopped,
+    terms: problems.length === 0 ? state.terms : null,
+    templates: state.templates,
+    stopped: state.stopped,
     head: entries.length > 0 && typeof entries[entries.length - 1]?.hash === "string" ? entries[entries.length - 1].hash : null,
     length: entries.length,
   });
-  let terms: FeedTerms | null = null;
-  let stopped: StoppedEntry | null = null;
-  let entries: FeedEntry[] = [];
   if (!exactKeys(document, ["schema", "entries"])) {
     problems.push({ code: "shape", message: "a feed is an object with exactly the members schema and entries" });
     return report();
@@ -292,69 +354,23 @@ export function validateFeed(document: unknown, options: { strict?: boolean } = 
     return report();
   }
   entries = document.entries as FeedEntry[];
-  let parsedTerms: SaleTerms | null = null;
   for (const [index, raw] of (document.entries as unknown[]).entries()) {
-    const at = `entry ${index}`;
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-      problems.push({ code: "shape", message: `${at} is not an object` });
-      continue;
-    }
-    const entry = raw as Record<string, unknown>;
-    if (entry.seq !== index) problems.push({ code: "seq", message: `${at} has seq ${String(entry.seq)}` });
-    const expectedPrev = index === 0 ? null : (document.entries as Record<string, unknown>[])[index - 1]?.hash;
-    if (entry.prev !== expectedPrev) problems.push({ code: "chain", message: `${at} does not name the hash of the entry before it` });
-    if (typeof entry.hash !== "string" || !HEX32.test(entry.hash)) problems.push({ code: "hash", message: `${at} has no hash` });
-    else {
-      let computed: string | null = null;
-      try {
-        computed = entryHash(entry as unknown as FeedEntry);
-      } catch (error) {
-        problems.push({ code: "canonical", message: `${at}: ${(error as Error).message}` });
-      }
-      if (computed !== null && computed !== entry.hash) problems.push({ code: "hash", message: `${at} has a hash that is not the hash of its content` });
-    }
-    if (stopped) problems.push({ code: "after-stop", message: `${at} comes after the sale stopped entry` });
-    if (index === 0) {
-      if (!exactKeys(entry, ["seq", "prev", "hash", "kind", "terms"]) || entry.kind !== "terms") {
-        problems.push({ code: "terms", message: "entry 0 must be the terms, with exactly seq, prev, hash, kind and terms" });
-        continue;
-      }
-      const termProblems = feedTermsProblems(entry.terms);
-      problems.push(...termProblems);
-      if (termProblems.length === 0) {
-        terms = entry.terms as FeedTerms;
-        parsedTerms = termsOf(terms);
-      }
-      continue;
-    }
-    if (entry.kind === "template") {
-      if (!exactKeys(entry, ["seq", "prev", "hash", "kind", "template"])) {
-        problems.push({ code: "template", message: `${at} must have exactly seq, prev, hash, kind and template` });
-        continue;
-      }
-      const templateProblems = feedTemplateProblems(entry.template).map((problem) => ({ ...problem, message: `${at}: ${problem.message}` }));
-      problems.push(...templateProblems);
-      if (templateProblems.length > 0) continue;
-      const template = entry.template as FeedTemplate;
-      if (templates.has(template.template_id)) problems.push({ code: "duplicate", message: `${at} repeats template_id ${template.template_id}` });
-      templates.set(template.template_id, entry as unknown as TemplateEntry);
-      if (parsedTerms) {
-        if (template.q > parsedTerms.q_max) problems.push({ code: "template", message: `${at}: q is over q_max` });
-        else if (options.strict) for (const problem of checkTemplate(parsedTerms, templateOf(template))) problems.push({ code: problem.code, message: `${at}: ${problem.message}` });
-      }
-      continue;
-    }
-    if (entry.kind === "sale stopped") {
-      if (!exactKeys(entry, ["seq", "prev", "hash", "kind", "height"]) || !isInt(entry.height, 0, 100_000_000)) {
-        problems.push({ code: "stopped", message: `${at} must have exactly seq, prev, hash, kind and a height` });
-        continue;
-      }
-      stopped = entry as unknown as StoppedEntry;
-      continue;
-    }
-    problems.push({ code: "kind", message: `${at} has an unknown kind` });
+    const prevHash = index === 0 ? null : (document.entries as Record<string, unknown>[])[index - 1]?.hash;
+    problems.push(...entryProblems(state, index, raw, prevHash, options));
   }
   return report();
+}
+
+/**
+ * The report of a valid feed (`report`, ok) extended by one more entry, checking only that entry: the same checks
+ * `validateFeed` makes of it, in O(1) rather than O(length). `report` is not changed; a new one is returned.
+ */
+export function extendReport(report: FeedReport, entry: unknown, options: { strict?: boolean } = {}): FeedReport {
+  if (!report.ok || report.length === 0) throw new Error("extendReport takes the report of a valid, non-empty feed");
+  const state: FeedState = { terms: report.terms, parsedTerms: report.terms ? termsOf(report.terms) : null, templates: new Map(report.templates), stopped: report.stopped };
+  const problems = entryProblems(state, report.length, entry, report.head, options);
+  const ok = problems.length === 0;
+  return { ok, problems, terms: ok ? state.terms : null, templates: state.templates, stopped: state.stopped, head: ok ? (entry as FeedEntry).hash : report.head, length: report.length + 1 };
 }
 
 /**

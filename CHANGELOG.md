@@ -4,6 +4,12 @@
 
 This file records the reference tools and the repository layout. Specification edits are in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md).
 
+## Unreleased
+
+These specification changes ship with tools 1.3.2 at release; the package versions are not changed before that release. The specifications, which are numbered on their own, are 1.3.0 (draft): PINS-5 1.3.0 and PINS-6 1.2.0 add the OPTIONAL committed purchase of a primary sale (`docs/specs/CHANGELOG.md`). Specifications 1.3.0 are not tools 1.3.0, which shipped specifications 1.2.0. The only code change is the two version numbers that `STANDARDS` reports, which `/status` lists, and the test that reads them. No indexing, ownership, inscribing, signing or broadcast logic changes. Every P2MR Inscription, every `stateHash` and every collection read as before.
+
+- New regtest record `docs/specs/vectors/regtest/committed-purchase.json` (TV6-4 to TV6-10) and a test that checks it against PINS-6 §6.2, `packages/protocol/committed-purchase-record.test.ts`.
+
 ## 1.3.1 - 2026-12-04
 
 Tools 1.3.1: documents, tests and CI, plus the two version numbers that `STANDARDS` reports and two lines of inscriber text (the `price` summary and the message it prints). No indexing, signing or broadcast logic changes, and a database written by 1.3.0 is used as it is. The explorer stays 1.1.1. The specifications are 1.2.1: PINS-5 is 1.2.1 and PINS-6 is 1.1.1, wording only (`docs/specs/CHANGELOG.md`). Every P2MR Inscription, every `stateHash` and every collection read as before.

@@ -16,7 +16,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 | Output type | P2MR, witness v2, leaf version `0xc0` |
 | Signatures | SLH-DSA-SHA2-128s-bounded30 (`OP_CHECKSIGPQC`) |
 | Specification license | CC0-1.0 |
-| Version | 1.2.1. PINS-1 through PINS-6 are one release: PINS-5 is 1.2.1, PINS-6 is 1.1.1, PINS-1 and PINS-4 are 1.1.0, PINS-2 and PINS-3 are 1.0.0. The verification record and the test vectors are listed below. |
+| Version | 1.3.0 (draft; the version of the specifications, not of the tools). PINS-1 through PINS-6 are one release: PINS-5 is 1.3.0, PINS-6 is 1.2.0, PINS-1 and PINS-4 are 1.1.0, PINS-2 and PINS-3 are 1.0.0. The verification record and the test vectors are listed below. |
 | Verified against | Qbit Core v1.0.1 (`Qbit-Org/qbit`, `0439a7e5`), reviewed 15 November 2026; `@qbit-oss/protocol` 0.1.2 and `@qbit-oss/pqc` 0.1.1, the versions `package-lock.json` pins ([pinned versions](../PINNED_VERSIONS.md)) |
 
 ## Standards
@@ -28,13 +28,13 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 | [PINS-3](PINS-3.md) | Transfer and Ownership | first-bit binding, FIFO, fees and coinbase, burns, wallet rules |
 | [PINS-4](PINS-4.md) | Metadata | CBOR in field 5, item schema, traits |
 | [PINS-5](PINS-5.md) | Collections and Provenance | issuer key, Merkle root, genesis (one content type, or one per item), leaf list, closing, authenticity, committed sale order |
-| [PINS-6](PINS-6.md) | PSBT Trades | atomic swap templates, signature types |
+| [PINS-6](PINS-6.md) | PSBT Trades | atomic swap templates, signature types, the optional committed purchase of a primary sale |
 
 ## Test vectors
 
 [vectors/](vectors/README.md) holds JSON test vectors that another implementation can check itself against: the Merkle leaf, root and proof, the leaf list, the field 5 reader, canonical metadata, the canonical PNG, the genesis, reveal leaf envelopes, ownership, numbering and reorganization over synthetic chains, the state hash, authenticity, the trade templates, and the reserve and sale order. They were produced by the reference code, and a test of the repository recomputes them. [vectors/regtest/runs.json](vectors/regtest/runs.json) records runs on a private regtest node. The vectors are examples of the rules above, not rules.
 
-Not defined by PINS 1.2.1: recursion endpoints, delegation details, parent/child (tag 3 stays reserved), and a trustless launch with `OP_CHECKTEMPLATEVERIFY`. No field or rule above depends on them.
+Not defined by PINS 1.3.0: recursion endpoints, delegation details, parent/child (tag 3 stays reserved), and a trustless launch with `OP_CHECKTEMPLATEVERIFY`. No field or rule above depends on them. PINS-6 1.2.0 uses `OP_CHECKTEMPLATEVERIFY` only in the OPTIONAL committed purchase of a primary sale (PINS-6 §6.2), after the launch. Inscribing does not use it.
 
 ## Two dimensions
 
@@ -107,6 +107,7 @@ Where each vector is. A file in `vectors/` is a check of the reference code agai
 | TV5-10 | PINS-5 §11 | `vectors/authenticity-v2.json` |
 | TV6-1, TV6-3 | PINS-6 §9 | `vectors/regtest/runs.json` |
 | TV6-2 | PINS-6 §9 | `vectors/trade.json` |
+| TV6-4 to TV6-10 | PINS-6 §9 | `vectors/regtest/committed-purchase.json` |
 
 ## Fixed choices
 

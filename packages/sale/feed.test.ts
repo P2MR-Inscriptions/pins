@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { minimumF1, minimumRefundFee, toHex, type SaleTerms, type Template } from "./committed.ts";
-import { FEED_SCHEMA, appendEntry, extendReport, canonicalJson, emptyFeed, entryHash, feedExtends, feedTemplateOf, feedTermsOf, templateOf, termsOf, validateFeed, type Feed } from "./feed.ts";
+import { FEED_SCHEMA, appendEntry, extendReport, extendReportInPlace, canonicalJson, emptyFeed, entryHash, feedExtends, feedTemplateOf, feedTermsOf, templateOf, termsOf, validateFeed, type Feed } from "./feed.ts";
 
 const p2mrScript = (): Uint8Array => Uint8Array.from([0x52, 0x20, ...randomBytes(32)]);
 const sampleTerms = (): SaleTerms => ({ price_bits: 50_000n, v_U: 10_000n, R_v: p2mrScript(), K_hot: randomBytes(32), K_cold: randomBytes(32), PAD: 3_000n, q_max: 21, cap: 21, d: 2, N: 144, M: 12, B: 3, E: 30 });
@@ -172,4 +172,30 @@ test("extendReport checks one new entry exactly as validateFeed does, without re
   late.entries.pop();
   const after = appendEntry(late as Feed, { kind: "template", template: feedTemplateOf(sampleTemplate(terms, 1)) });
   assert.equal(extendReport(stopped, after).ok, false);
+});
+
+test("extendReportInPlace applies a valid entry to the report itself, with the verdict of extendReport, and leaves it unchanged on a problem", () => {
+  const { feed: doc, terms } = sampleFeed(3);
+  const report = validateFeed(doc, { strict: true });
+  const templates = report.templates;
+  const entry = appendEntry(doc, { kind: "template", template: feedTemplateOf(sampleTemplate(terms, 2)) });
+  const before = { length: report.length, head: report.head, size: report.templates.size };
+  // Problems first: nothing changes.
+  for (const bad of [{ ...entry, prev: "00".repeat(32) }, { ...entry, seq: 9 }, appendEntry({ schema: doc.schema, entries: doc.entries.slice(0, 4) }, { kind: "template", template: (doc.entries[1] as unknown as { template: never }).template })]) {
+    assert.ok(extendReportInPlace(report, bad, { strict: true }).length > 0);
+    assert.deepEqual({ length: report.length, head: report.head, size: report.templates.size }, before);
+  }
+  assert.deepEqual(extendReportInPlace(report, entry, { strict: true }), []);
+  assert.equal(report.templates, templates, "the same map, not a copy");
+  const full = validateFeed(doc, { strict: true });
+  assert.deepEqual({ length: report.length, head: report.head, size: report.templates.size }, { length: full.length, head: full.head, size: full.templates.size });
+  // The same entry again is refused, as extendReport refuses it.
+  assert.ok(extendReportInPlace(report, entry).length > 0);
+  // A stop, then nothing more.
+  const stop = appendEntry(doc, { kind: "sale stopped", height: 9 });
+  assert.deepEqual(extendReportInPlace(report, stop), []);
+  assert.equal(report.stopped?.height, 9);
+  const late = appendEntry(doc, { kind: "template", template: feedTemplateOf(sampleTemplate(terms, 1)) });
+  assert.ok(extendReportInPlace(report, late).length > 0);
+  assert.equal(report.length, 6);
 });

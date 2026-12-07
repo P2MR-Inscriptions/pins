@@ -367,12 +367,51 @@ export function validateFeed(document: unknown, options: { strict?: boolean } = 
  */
 export function extendReport(report: FeedReport, entry: unknown, options: { strict?: boolean } = {}): FeedReport {
   if (!report.ok || report.length === 0) throw new Error("extendReport takes the report of a valid, non-empty feed");
-  const state: FeedState = { terms: report.terms, parsedTerms: report.terms ? termsOf(report.terms) : null, templates: new Map(report.templates), stopped: report.stopped };
+  const state: FeedState = { terms: report.terms, parsedTerms: parsedTermsOf(report.terms), templates: new Map(report.templates), stopped: report.stopped };
   const problems = entryProblems(state, report.length, entry, report.head, options);
   const ok = problems.length === 0;
   // A refused entry is not part of the feed: the report keeps the earlier length, head, templates and stop.
   if (!ok) return { ok, problems, terms: null, templates: report.templates, stopped: report.stopped, head: report.head, length: report.length };
   return { ok, problems, terms: state.terms, templates: state.templates, stopped: state.stopped, head: (entry as FeedEntry).hash, length: report.length + 1 };
+}
+
+/** The parsed terms of a report's terms entry, parsed once per terms object. */
+const parsedTerms = new WeakMap<FeedTerms, SaleTerms>();
+function parsedTermsOf(terms: FeedTerms | null): SaleTerms | null {
+  if (!terms) return null;
+  let parsed = parsedTerms.get(terms);
+  if (!parsed) {
+    parsed = termsOf(terms);
+    parsedTerms.set(terms, parsed);
+  }
+  return parsed;
+}
+
+/**
+ * Like `extendReport`, but changes `report` itself instead of copying its templates map, so an issuer that appends
+ * many entries pays O(1) per entry in time and memory. The entry is checked against the report first; only a valid
+ * entry changes the report (one more template or the stop, `head` and `length`). Returns the entry's problems, empty
+ * when it was applied; on any problem `report` is left exactly as it was.
+ */
+export function extendReportInPlace(report: FeedReport, entry: unknown, options: { strict?: boolean } = {}): Problem[] {
+  if (!report.ok || report.length === 0) throw new Error("extendReportInPlace takes the report of a valid, non-empty feed");
+  const added = new Map<string, TemplateEntry>();
+  // The checks only ask whether a template_id is known and record the new one: an overlay, so nothing is copied.
+  const templates = {
+    has: (id: string) => report.templates.has(id) || added.has(id),
+    set: (id: string, value: TemplateEntry) => {
+      added.set(id, value);
+      return templates;
+    },
+  } as unknown as Map<string, TemplateEntry>;
+  const state: FeedState = { terms: report.terms, parsedTerms: parsedTermsOf(report.terms), templates, stopped: report.stopped };
+  const problems = entryProblems(state, report.length, entry, report.head, options);
+  if (problems.length > 0) return problems;
+  for (const [id, value] of added) report.templates.set(id, value);
+  report.stopped = state.stopped;
+  report.head = (entry as FeedEntry).hash;
+  report.length += 1;
+  return [];
 }
 
 /**

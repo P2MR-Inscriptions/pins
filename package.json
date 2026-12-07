@@ -16,6 +16,7 @@
     "example:collection": "node --experimental-strip-types scripts/example-collection.ts"
   },
   "dependencies": {
+    "@noble/hashes": "1.8.0",
     "@qbit-oss/pqc": "0.1.1",
     "@qbit-oss/protocol": "0.1.2"
   },

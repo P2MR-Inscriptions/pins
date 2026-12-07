@@ -138,9 +138,9 @@ At the close of a sale, the sale items nobody bought go to the `unsold_address` 
 
 By first in, first out (PINS-3 §3), the bits of input `i` are the bits of output `i`, so every P2MR Inscription of an item keeps its offset, and the fee coin, last, puts no bit into an item output. The fee coin must hold no P2MR Inscription: the library cannot see that, so the caller checks it with the indexer's `/output/{txid}:{vout}`. `unsold-transfer` of the inscriber is the command line of this module, and [Close the sale](../../docs/guides/SALE-AND-TRADE.md#close-the-sale) walks through it. `unsold.test.ts` covers it with the real FIFO function of `checks.ts` and the size measured on Qbit Core v1.0.1.
 
-## The committed purchase (`committed.ts`, `committed-buyer.ts`, `feed.ts`)
+## The committed purchase (`committed.ts`, `committed-buyer.ts`, `feed.ts`, `sale-record.ts`)
 
-Procedure 2 of a primary sale, PINS-6 §6.2. It is OPTIONAL: procedure 1 above (`primarySalePsbt`, `checkPurchasePsbt`, the unsold transfer) is unchanged and stays valid. Like the rest of this package, the code builds and checks bytes. It opens no socket, holds no key, signs nothing and broadcasts nothing. A sale signer builds what it signs with it; buyer software rebuilds what it is shown with it. It runs in Node.js and in a browser page (`sha256.ts` is a dependency-free SHA-256).
+Procedure 2 of a primary sale, PINS-6 §6.2. It is OPTIONAL: procedure 1 above (`primarySalePsbt`, `checkPurchasePsbt`, the unsold transfer) is unchanged and stays valid. Like the rest of this package, the code builds and checks bytes. It opens no socket, holds no key, signs nothing and broadcasts nothing. A sale signer builds what it signs with it; buyer software rebuilds what it is shown with it. It runs in Node.js and in a browser page. Hashing comes from `@noble/hashes` (`sha256.ts` only wraps it); no hashing code is written here.
 
 | Function | PINS-6 | What it gives |
 |---|---|---|
@@ -156,12 +156,14 @@ Procedure 2 of a primary sale, PINS-6 §6.2. It is OPTIONAL: procedure 1 above (
 | `transferTx`, `checkTransfer`, `migrationMessages`, `sweepMessages` | §6.2.4 | the migration and the sweep, item `i` at input `i` to output `i`, and their preflight |
 | `checkCommittedPurchase(input)` | §6.2.13 | every check buyer software runs before the buyer signs (below) |
 | `validateFeed`, `feedExtends`, `appendEntry` | §6.2.5 | the template feed (below) |
+| `assignNext(order, taken, q)` | PINS-5 §8.4 | the first `q` items of `order` that are free; an assigned item is never free again |
+| `auditSaleRecord(record, order, chain)` | §6.2.14 | the four audit steps of the sale record `pins-sale-record/1` against the chain |
 
 Every builder is checked byte for byte against the regtest record of PINS-6 §6.2 (`committed.test.ts`): the item script, every leaf and control block of TV6-5 and TV6-6, the three tiers of each delivery, the refunds of TV6-7 and TV6-8, the two migrations of TV6-4 and the sweep of TV6-9. Each signature in the record verifies over the message the builders compute.
 
 ### Preflight of a migration and a sweep
 
-`checkTransfer` refuses to build a migration or a sweep unless, with facts from your own node and indexer, each item input is unspent, holds exactly `v_U` bits at the expected script and carries exactly one inscribed bit, at offset 0; the funding input carries no inscribed bit; the change is above dust and does not go to the item script; FIFO takes each item to offset 0 of its own output and no inscribed bit to the fee or the change; and the transaction, witnesses included, is at most 400,000 bytes. An unknown fact is a refusal. `K_sale` and `K_cold` sign these transactions with `SIGHASH_DEFAULT` over the whole transaction; the code gives no `0x83` message for them.
+`checkTransfer` refuses to build a migration or a sweep unless the item output script is P2MR and is not the script the items are at now, the funding input is confirmed and its script known, and, with facts from your own node and indexer, each item input is unspent, holds exactly `v_U` bits at the expected script and carries exactly one inscribed bit, at offset 0; the funding input carries no inscribed bit; the change is above dust and does not go to the item script; FIFO takes each item to offset 0 of its own output and no inscribed bit to the fee or the change; and the transaction, witnesses included, is at most 400,000 bytes. An unknown fact is a refusal. `K_sale` and `K_cold` sign these transactions with `SIGHASH_DEFAULT` over the whole transaction; the code gives no `0x83` message for them.
 
 ### Buyer checks (`checkCommittedPurchase`)
 
@@ -172,10 +174,10 @@ Before the buyer signs a commitment, `checkCommittedPurchase` takes the feed, th
 3. checks that every delivery pays `PAD` and the unused fee reserve to `R_b`, exactly `price_bits` to `R_v` at outputs 1 to `q`, `v_U` to `R_r` at outputs `q+1` to `2q`, and nothing else, and that every refund pays `R_b` only;
 4. checks the receive address as in §4.3 (P2MR, the wallet's network, not a script that holds unsold items, not `S_item`), and that the template carries what was asked;
 5. refuses a template that can no longer be confirmed in time (`h_issue + E`);
-6. checks that outputs 0 and 1 of the commitment are exactly the two commitment outputs, and that none of its inputs carries a P2MR Inscription;
+6. checks that outputs 0 and 1 of the commitment are exactly the two commitment outputs, that every other output is P2MR and not dust, `OP_RETURN` or PayToAnchor (§4.4 item 4), and that none of its inputs carries a P2MR Inscription;
 7. returns the amounts to show (the total locked, the fee of each tier, what each outcome returns) and what the buyer software keeps on its own: the template, the hash of the terms entry and the feed head.
 
-It fails closed: a check that could not run (no tip, no commitment, no indexer, an output the indexer does not know) makes `ok` false unless `allowNotChecked` is set.
+It fails closed: a check that could not run makes `ok` false unless the caller names it in `verifiedElsewhere` because it verified that fact another way. Each entry of `notChecked` has a name: `tip`, `commitment`, `indexer` (no indexer, or an input it does not know), and `expected-K_hot`, `expected-R_v`, `expected-N` and `expected-collection_root` for a value that was not given in `expected` and so was only the feed's word for it (§6.2.13 item 3).
 
 ### The template feed (`pins-sale-feed/1`)
 
@@ -213,4 +215,4 @@ Wallet support: Qbit Core's wallet signs `0x83` (this example). Qbit Wallet, the
 
 ## Tests
 
-`checks.test.ts`, `checks-fail-closed.test.ts`, `psbt.test.ts`, `unsold.test.ts`, `committed.test.ts`, `committed-buyer.test.ts`, `feed.test.ts` and `sha256.test.ts` run with the root tests (`npm test`). `checks-fail-closed.test.ts` covers `complete` and `allowNotChecked`, `utxoAt`, the sighash type read from the real transaction of TV6-1, and the script check. `checks.test.ts` includes a comparison of `fifoLanding` with the indexer's own placement on 300 random transactions (payout, burn, fee), a check that a sale built here gives the buyer the P2MR Inscription in the indexer, and a read of the real `/output` endpoint.
+`checks.test.ts`, `checks-fail-closed.test.ts`, `psbt.test.ts`, `unsold.test.ts`, `committed.test.ts`, `committed-buyer.test.ts`, `feed.test.ts`, `sale-record.test.ts` and `sha256.test.ts` run with the root tests (`npm test`). `checks-fail-closed.test.ts` covers `complete` and `allowNotChecked`, `utxoAt`, the sighash type read from the real transaction of TV6-1, and the script check. `checks.test.ts` includes a comparison of `fifoLanding` with the indexer's own placement on 300 random transactions (payout, burn, fee), a check that a sale built here gives the buyer the P2MR Inscription in the indexer, and a read of the real `/output` endpoint.

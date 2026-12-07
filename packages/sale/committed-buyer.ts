@@ -5,14 +5,16 @@
  *
  * Every byte is rebuilt here from the feed's terms (entry 0) and the buyer's template; nothing built by the server is
  * used. The report is fail-closed: `ok` is false when any check fails, and when a check could not run (`notChecked`)
- * unless the caller sets `allowNotChecked` because it verified that fact another way.
+ * unless the caller names that check in `verifiedElsewhere` because it verified the fact another way.
  */
-import { QbitProtocolError, decodeP2mrAddress } from "@qbit-oss/protocol";
+import { QbitProtocolError, decodeP2mrAddress, isRestrictedOutputModeOutput } from "@qbit-oss/protocol";
 import {
+  DUST_BITS,
   TIERS,
   buildCommitted,
   checkCommitment,
   checkDeliveryFifo,
+  isP2mrScript,
   p2mr,
   sameBytes,
   toHex,
@@ -21,6 +23,15 @@ import {
   type Tx,
 } from "./committed.ts";
 import { feedExtends, templateOf, termsOf, validateFeed, type FeedTemplate, type Network } from "./feed.ts";
+
+/**
+ * The checks that can be left undone when an input is missing. `expected-*`: the value was taken from the sale's own
+ * feed, not from a source the buyer holds (§6.2.13 item 3); a rogue feed with its own keys and revenue script would
+ * pass every other check.
+ */
+export type CheckName = "tip" | "commitment" | "indexer" | "expected-K_hot" | "expected-R_v" | "expected-N" | "expected-collection_root";
+
+export type NotChecked = { check: CheckName; message: string };
 
 export type BuyerCheckInput = {
   /** The feed document as fetched. */
@@ -43,8 +54,8 @@ export type BuyerCheckInput = {
   commitment?: Tx;
   /** Offsets of inscribed bits at an output, from an indexer; undefined when it does not know the output. */
   heldAt?: (txid: string, vout: number) => readonly bigint[] | undefined;
-  /** Accept a report whose `notChecked` is not empty. */
-  allowNotChecked?: boolean;
+  /** The checks the caller verified another way. A report is ok only if every entry of `notChecked` is named here. */
+  verifiedElsewhere?: readonly CheckName[];
 };
 
 export type BuyerAmounts = {
@@ -63,7 +74,7 @@ export type BuyerAmounts = {
 export type BuyerReport = {
   ok: boolean;
   problems: Problem[];
-  notChecked: string[];
+  notChecked: NotChecked[];
   built: Built | null;
   amounts: BuyerAmounts | null;
   /** What the buyer software stores, on its own (§6.2.13 item 6): the template, the terms entry, and the feed head. */
@@ -98,12 +109,31 @@ export function checkPayments(built: Built): Problem[] {
   return problems;
 }
 
+const OP_RETURN = 0x6a;
+const PAY_TO_ANCHOR = Uint8Array.of(0x51, 0x02, 0x4e, 0x73);
+
+/** §4.4 item 4 on one change output of a commitment: the same rule as `checkPurchasePsbt` (checks.ts) applies. */
+export function changeOutputProblems(output: { value: bigint; script: Uint8Array }, index: number): Problem[] {
+  const script = output.script;
+  if (script.length > 0 && script[0] === OP_RETURN) {
+    return isRestrictedOutputModeOutput(script) ? [] : [{ code: "output-script", message: `output ${index} is an OP_RETURN that restricted-output mode does not allow` }];
+  }
+  if (sameBytes(script, PAY_TO_ANCHOR)) return [];
+  if (!isP2mrScript(script) || !isRestrictedOutputModeOutput(script)) return [{ code: "output-script", message: `output ${index} is not P2MR, OP_RETURN or PayToAnchor` }];
+  if (output.value < DUST_BITS) return [{ code: "dust", message: `output ${index} is ${output.value} bits, below the dust threshold of ${DUST_BITS} bits` }];
+  return [];
+}
+
 /** Runs every check of §6.2.13 that the input allows. */
 export function checkCommittedPurchase(input: BuyerCheckInput): BuyerReport {
   const problems: Problem[] = [];
-  const notChecked: string[] = [];
+  const notChecked: NotChecked[] = [];
+  const skip = (check: CheckName, message: string): void => {
+    notChecked.push({ check, message });
+  };
   const done = (built: Built | null, amounts: BuyerAmounts | null, keep: BuyerReport["keep"]): BuyerReport => {
-    const ok = problems.length === 0 && (notChecked.length === 0 || input.allowNotChecked === true);
+    const accepted = new Set(input.verifiedElsewhere ?? []);
+    const ok = problems.length === 0 && notChecked.every((entry) => accepted.has(entry.check));
     return { ok, problems, notChecked, built, amounts, keep };
   };
   // Item 5: the feed, its terms, the template in it, and no "sale stopped".
@@ -129,6 +159,10 @@ export function checkCommittedPurchase(input: BuyerCheckInput): BuyerReport {
     if (expected[key] !== undefined && expected[key] !== termsHex[key]) problems.push({ code: "terms", message: `${key} of the feed is not the expected one` });
   }
   if (expected.N !== undefined && expected.N !== terms.N) problems.push({ code: "terms", message: "N of the feed is not the expected one" });
+  // A value not held from elsewhere is only the feed's word for it (M-1).
+  for (const key of ["K_hot", "R_v", "N", "collection_root"] as const) {
+    if (expected[key] === undefined) skip(`expected-${key}`, `${key} was not given from a source other than the feed, so the feed's value was not checked`);
+  }
   // The template echoes the request.
   if (template.q !== input.requested.q) problems.push({ code: "request", message: "the template is not for the quantity asked" });
   if (toHex(template.R_b) !== input.requested.returnScript) problems.push({ code: "request", message: "the template does not return to the script asked" });
@@ -155,21 +189,23 @@ export function checkCommittedPurchase(input: BuyerCheckInput): BuyerReport {
   problems.push(...checkPayments(built));
   // Expiry: the commitment must confirm at a height ≤ h_issue + E (§6.2.11 item 2).
   const confirmBy = template.h_issue + terms.E;
-  if (input.tip === undefined) notChecked.push("the chain tip was not given, so the template's expiry was not checked");
+  if (input.tip === undefined) skip("tip", "the chain tip was not given, so the template's expiry was not checked");
   else if (input.tip + 1 > confirmBy) problems.push({ code: "expired", message: `the template expired: a commitment must confirm by block ${confirmBy}` });
   // The commitment itself (§6.2.6) and its inputs (§4.4 item 3).
-  if (!input.commitment) notChecked.push("no commitment was given, so its outputs and inputs were not checked");
+  if (!input.commitment) skip("commitment", "no commitment was given, so its outputs and inputs were not checked");
   else {
     problems.push(...checkCommitment(built, input.commitment));
     if (input.commitment.inputs.some((txInput) => (txInput.scriptSig?.length ?? 0) > 0)) problems.push({ code: "commitment", message: "a commitment input has a scriptSig" });
     for (const [index, output] of input.commitment.outputs.entries()) {
       if (index > 1 && (sameBytes(output.script, built.Cp.script) || sameBytes(output.script, built.Cf.script))) problems.push({ code: "commitment", message: `output ${index} pays a commitment script again` });
+      // §4.4 item 4: every output is P2MR, OP_RETURN or PayToAnchor (restricted-output mode) and not dust.
+      if (index > 1) problems.push(...changeOutputProblems(output, index));
     }
-    if (!input.heldAt) notChecked.push("no indexer was given, so the commitment inputs were not checked for inscribed bits");
+    if (!input.heldAt) skip("indexer", "no indexer was given, so the commitment inputs were not checked for inscribed bits");
     else {
       for (const [index, txInput] of input.commitment.inputs.entries()) {
         const held = input.heldAt(txInput.txid, txInput.vout);
-        if (held === undefined) notChecked.push(`the indexer does not know commitment input ${index}`);
+        if (held === undefined) skip("indexer", `the indexer does not know commitment input ${index}`);
         else if (held.length > 0) problems.push({ code: "inscribed-input", message: `commitment input ${index} carries a P2MR Inscription: do not spend it` });
       }
     }

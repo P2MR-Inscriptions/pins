@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { fifoLanding as indexerFifo } from "./checks.ts";
 import { init, verify } from "@qbit-oss/pqc";
 import {
   COLD_SIGHASH,
@@ -402,8 +403,8 @@ function transferFixture(count: number) {
   const items = Array.from({ length: count }, (_, i) => coin(i, terms.v_U, saleScript));
   const funding = coin(count, 1_000_000n, plainScript);
   const facts = new Map<string, OutputFacts>();
-  for (const item of items) facts.set(`${item.txid}:${item.vout}`, { unspent: true, value: terms.v_U, script: saleScript, offsets: [0n] });
-  facts.set(`${funding.txid}:${funding.vout}`, { unspent: true, value: funding.value, script: plainScript, offsets: [] });
+  for (const item of items) facts.set(`${item.txid}:${item.vout}`, { unspent: true, value: terms.v_U, script: saleScript, offsets: [0n], confirmations: 6 });
+  facts.set(`${funding.txid}:${funding.vout}`, { unspent: true, value: funding.value, script: plainScript, offsets: [], confirmations: 6 });
   const transfer: ItemTransfer = { items, funding, itemOutputScript: itemScript(terms.K_hot, terms.K_cold).script, changeScript: plainScript, fee: 50_000n, v_U: terms.v_U };
   const expected = { itemScript: saleScript, itemWitnessBytes: [3_680, 34, 1], fundingWitnessBytes: [3_680, 34, 1] };
   return { transfer, facts, expected, lookup: (outpoint: { txid: string; vout: number }) => facts.get(`${outpoint.txid}:${outpoint.vout}`) };
@@ -422,13 +423,13 @@ test("the transfer preflight refuses every way an inscribed bit could reach the 
     mutate(fixture);
     return checkTransfer(fixture.transfer, fixture.expected, fixture.lookup).map((problem) => problem.code);
   };
-  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:4`, { unspent: true, value: 1_000_000n, script: plainScript, offsets: [77n] })).includes("funding-inscribed"));
-  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:4`, { unspent: true, value: 1_000_000n, script: plainScript, offsets: undefined })).includes("indexer"));
-  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:1`, { unspent: true, value: terms.v_U, script: saleScript, offsets: [5n] })).includes("item-offset"));
-  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:1`, { unspent: true, value: terms.v_U, script: saleScript, offsets: [0n, 9n] })).includes("item-offset"));
-  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:1`, { unspent: true, value: terms.v_U, script: saleScript, offsets: [] })).includes("item-offset"));
-  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:2`, { unspent: true, value: terms.v_U + 1n, script: saleScript, offsets: [0n] })).includes("value"));
-  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:2`, { unspent: false, value: terms.v_U, script: saleScript, offsets: [0n] })).includes("spent"));
+  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:4`, { unspent: true, value: 1_000_000n, script: plainScript, offsets: [77n], confirmations: 6 })).includes("funding-inscribed"));
+  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:4`, { unspent: true, value: 1_000_000n, script: plainScript, offsets: undefined, confirmations: 6 })).includes("indexer"));
+  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:1`, { unspent: true, value: terms.v_U, script: saleScript, offsets: [5n], confirmations: 6 })).includes("item-offset"));
+  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:1`, { unspent: true, value: terms.v_U, script: saleScript, offsets: [0n, 9n], confirmations: 6 })).includes("item-offset"));
+  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:1`, { unspent: true, value: terms.v_U, script: saleScript, offsets: [], confirmations: 6 })).includes("item-offset"));
+  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:2`, { unspent: true, value: terms.v_U + 1n, script: saleScript, offsets: [0n], confirmations: 6 })).includes("value"));
+  assert.ok(codes((f) => f.facts.set(`${"ab".repeat(32)}:2`, { unspent: false, value: terms.v_U, script: saleScript, offsets: [0n], confirmations: 6 })).includes("spent"));
   assert.ok(codes((f) => f.facts.delete(`${"ab".repeat(32)}:3`)).includes("unknown"));
   assert.ok(codes((f) => (f.transfer = { ...f.transfer, fee: 1_000_000n - 2_854n })).includes("change"));
   assert.ok(codes((f) => (f.transfer = { ...f.transfer, changeScript: f.transfer.itemOutputScript })).includes("change-script"));
@@ -444,4 +445,38 @@ test("every tier is distinct and only the template's outputs are recognized", ()
   assert.notEqual(toHex(other.Cp.root), toHex(built.Cp.root), "H_r is in the refund-now leaf");
   assert.equal(deliveryTierOf(built, parseTx(record.tv6_6.deliveries["1"].hex)), null);
   assert.equal(isCommitmentOf(built, parseTx(record.tv6_6.commitment_hex)), false);
+});
+
+test("the preflight refuses an unknown or unconfirmed funding coin and a bad item output script (L-1, L-2)", () => {
+  const codes = (mutate: (fixture: ReturnType<typeof transferFixture>) => void): string[] => {
+    const fixture = transferFixture(2);
+    mutate(fixture);
+    return checkTransfer(fixture.transfer, fixture.expected, fixture.lookup).map((problem) => problem.code);
+  };
+  const fundingKey = `${"ab".repeat(32)}:2`;
+  assert.ok(codes((f) => f.facts.set(fundingKey, { unspent: true, value: 1_000_000n, script: undefined, offsets: [], confirmations: 6 })).includes("unknown"));
+  assert.ok(codes((f) => f.facts.set(fundingKey, { unspent: true, value: 1_000_000n, script: plainScript, offsets: [], confirmations: 0 })).includes("funding-unconfirmed"));
+  assert.ok(codes((f) => f.facts.set(fundingKey, { unspent: true, value: 1_000_000n, script: plainScript, offsets: [], confirmations: undefined })).includes("unknown"));
+  assert.ok(codes((f) => f.facts.set(fundingKey, { unspent: true, value: 1_000_000n, script: Uint8Array.from([0x52, 0x20, ...randomBytes(32)]), offsets: [], confirmations: 6 })).includes("funding-script"));
+  assert.ok(codes((f) => (f.transfer = { ...f.transfer, itemOutputScript: Uint8Array.of(0x00, 0x14, ...new Uint8Array(20)) })).includes("item-output-script"));
+  assert.ok(codes((f) => (f.transfer = { ...f.transfer, itemOutputScript: saleScript })).includes("item-output-script"));
+});
+
+test("fifoLanding agrees with the indexer-tested FIFO of checks.ts (L-5)", () => {
+  let seed = 7;
+  const rand = (n: number): number => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed % n;
+  };
+  for (let round = 0; round < 400; round += 1) {
+    const inputs = Array.from({ length: 1 + rand(5) }, () => BigInt(1 + rand(5_000)));
+    const outputs = Array.from({ length: 1 + rand(5) }, () => BigInt(1 + rand(5_000)));
+    const index = rand(inputs.length);
+    const offset = BigInt(rand(Number(inputs[index])));
+    const ours = fifoLanding(inputs, outputs, index, offset);
+    const position = inputs.slice(0, index).reduce((sum, value) => sum + value, 0n) + offset;
+    const theirs = indexerFifo(inputs, outputs.map((value) => ({ value, scriptPubKey: Uint8Array.from([0x52, 0x20, ...new Uint8Array(32)]) })), position);
+    if (theirs.kind === "output") assert.deepEqual(ours, { output: theirs.output, offset: theirs.offset });
+    else assert.equal(ours, null, `round ${round}: ${theirs.kind}`);
+  }
 });

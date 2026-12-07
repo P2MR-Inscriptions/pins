@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { encodeP2mrAddress } from "@qbit-oss/protocol";
-import { checkCommittedPurchase, checkPayments, type BuyerCheckInput } from "./committed-buyer.ts";
-import { buildCommitted, itemScript, minimumF1, minimumRefundFee, toHex, type SaleTerms, type Template, type Tx } from "./committed.ts";
+import { changeOutputProblems, checkCommittedPurchase, checkPayments, type BuyerCheckInput } from "./committed-buyer.ts";
+import { buildCommitted, itemScript, minimumF1, minimumRefundFee, p2mr, toHex, type SaleTerms, type Template, type Tx } from "./committed.ts";
 import { appendEntry, emptyFeed, entryHash, feedTemplateOf, feedTermsOf, type Feed } from "./feed.ts";
 
 const program = (): Uint8Array => Uint8Array.from(randomBytes(32));
@@ -115,8 +115,9 @@ test("an expired template is refused; without a tip the check is reported as not
   assert.deepEqual(codes({ ...input, tip: 1_029 }), []);
   const report = checkCommittedPurchase({ ...input, tip: undefined });
   assert.equal(report.ok, false);
-  assert.ok(report.notChecked.some((line) => line.includes("tip")));
-  assert.equal(checkCommittedPurchase({ ...input, tip: undefined, allowNotChecked: true }).ok, true);
+  assert.deepEqual(report.notChecked.map((entry) => entry.check), ["tip"]);
+  assert.equal(checkCommittedPurchase({ ...input, tip: undefined, verifiedElsewhere: ["tip"] }).ok, true);
+  assert.equal(checkCommittedPurchase({ ...input, tip: undefined, verifiedElsewhere: ["indexer"] }).ok, false, "only the named check is accepted");
 });
 
 test("the commitment must carry the two outputs exactly, and spend no inscribed bit", () => {
@@ -129,7 +130,7 @@ test("the commitment must carry the two outputs exactly, and spend no inscribed 
   assert.ok(codes({ ...input, heldAt: () => [0n] }).includes("inscribed-input"));
   const unknown = checkCommittedPurchase({ ...input, heldAt: () => undefined });
   assert.equal(unknown.ok, false);
-  assert.ok(unknown.notChecked.some((line) => line.includes("does not know")));
+  assert.ok(unknown.notChecked.some((entry) => entry.check === "indexer" && entry.message.includes("does not know")));
   const twice: Tx = { ...commitment, outputs: [...commitment.outputs, commitment.outputs[0]] };
   assert.ok(codes({ ...input, commitment: twice }).includes("commitment"));
 });
@@ -141,4 +142,25 @@ test("checkPayments finds a delivery that pays anything else", () => {
   assert.ok(checkPayments(tampered).some((problem) => problem.code === "delivery"));
   const refund = { ...built, F_later: { ...built.F_later, outputs: [{ value: 1n, script: R_r }] } };
   assert.ok(checkPayments(refund).some((problem) => problem.code === "refund"));
+});
+
+test("values not held from elsewhere are reported as not checked, by name (M-1)", () => {
+  const { input } = setup();
+  const { K_hot: _k, R_v: _r, N: _n, collection_root: _c, ...rest } = input.expected!;
+  const report = checkCommittedPurchase({ ...input, expected: rest });
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.notChecked.map((entry) => entry.check).sort(), ["expected-K_hot", "expected-N", "expected-R_v", "expected-collection_root"]);
+  assert.equal(checkCommittedPurchase({ ...input, expected: undefined }).ok, false);
+  const named = checkCommittedPurchase({ ...input, expected: rest, verifiedElsewhere: ["expected-K_hot", "expected-R_v", "expected-N", "expected-collection_root"] });
+  assert.equal(named.ok, true);
+});
+
+test("change outputs follow §4.4 item 4: P2MR and not dust, OP_RETURN or PayToAnchor (L-4)", () => {
+  const { input, commitment } = setup();
+  const withOutput = (value: bigint, script: Uint8Array): Tx => ({ ...commitment, outputs: [...commitment.outputs, { value, script }] });
+  assert.ok(codes({ ...input, commitment: withOutput(2_854n, p2mr(new Uint8Array(32).fill(0x61))) }).includes("dust"));
+  assert.deepEqual(codes({ ...input, commitment: withOutput(2_855n, p2mr(new Uint8Array(32).fill(0x61))) }), []);
+  assert.ok(codes({ ...input, commitment: withOutput(5_000n, Uint8Array.of(0x00, 0x14, ...new Uint8Array(20))) }).includes("output-script"));
+  assert.deepEqual(codes({ ...input, commitment: withOutput(0n, Uint8Array.of(0x51, 0x02, 0x4e, 0x73)) }), []);
+  assert.deepEqual(changeOutputProblems({ value: 0n, script: Uint8Array.of(0x6a, 0x01, 0x00) }, 2), []);
 });

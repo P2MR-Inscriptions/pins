@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import test from "node:test";
-import { sha256, sha256Text } from "./sha256.ts";
+import { hmacSha256, sha256, sha256Text } from "./sha256.ts";
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
 
@@ -21,4 +21,14 @@ test("sha256 matches node:crypto at every length up to 300 bytes and on split in
   }
   const big = randomBytes(100_000);
   assert.equal(hex(sha256(big)), createHash("sha256").update(big).digest("hex"));
+});
+
+test("hmacSha256 matches RFC 4231 test case 2 and node:crypto", () => {
+  const text = (value: string): Uint8Array => new TextEncoder().encode(value);
+  assert.equal(hex(hmacSha256(text("Jefe"), text("what do ya want "), text("for nothing?"))), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+  for (let length = 0; length <= 100; length += 7) {
+    const key = randomBytes(32);
+    const data = randomBytes(length);
+    assert.equal(hex(hmacSha256(key, data)), createHmac("sha256", key).update(data).digest("hex"));
+  }
 });

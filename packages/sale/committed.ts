@@ -22,7 +22,7 @@ import {
   type P2mrSpentOutput,
   type P2mrTransaction,
 } from "@qbit-oss/protocol";
-import { sha256 } from "./sha256.ts";
+import { hmacSha256, sha256 } from "./sha256.ts";
 
 /** The `0x83` type of a cold signature (`SIGHASH_SINGLE | SIGHASH_ANYONECANPAY`, §6.2.4 item 7). */
 export const COLD_SIGHASH = 0x83;
@@ -770,11 +770,7 @@ export function refundKindOf(built: Built, tx: Tx): RefundKind | null {
 export function refundSecret(serverSecret: Uint8Array, templateId: Uint8Array): Uint8Array {
   if (serverSecret.length !== 32) throw new Error("server_secret is 32 bytes");
   if (templateId.length !== 32) throw new Error("template_id is 32 bytes");
-  const block = new Uint8Array(64);
-  block.set(serverSecret);
-  const inner = block.map((byte) => byte ^ 0x36);
-  const outer = block.map((byte) => byte ^ 0x5c);
-  return sha256(outer, sha256(inner, new TextEncoder().encode("pins-6/refund"), templateId));
+  return hmacSha256(serverSecret, new TextEncoder().encode("pins-6/refund"), templateId);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -784,7 +780,14 @@ export function refundSecret(serverSecret: Uint8Array, templateId: Uint8Array): 
  * What an issuer's indexer and node say about one output. `offsets` lists the offsets of the inscribed bits it holds
  * (empty: none). `undefined` for a field means unknown, which every check here treats as a failure.
  */
-export type OutputFacts = { unspent: boolean | undefined; value: bigint | undefined; script: Uint8Array | undefined; offsets: readonly bigint[] | undefined };
+export type OutputFacts = {
+  unspent: boolean | undefined;
+  value: bigint | undefined;
+  script: Uint8Array | undefined;
+  offsets: readonly bigint[] | undefined;
+  /** Confirmations of the output, 0 for one only in the mempool. */
+  confirmations: number | undefined;
+};
 
 export type ItemTransfer = {
   /** The items, in ascending item number (§6.2.4 item 2). Item `i` is input `i` and output `i`. */
@@ -813,7 +816,8 @@ export function transferTx(transfer: ItemTransfer): Tx {
 /**
  * The preflight of a migration or a sweep (§6.2.4 items 3 and 4), with facts from the issuer's own node and indexer.
  * Each item is unspent, holds exactly `v_U` at the expected script and carries one inscribed bit, at offset 0; the
- * funding input holds no inscribed bit; the change is above dust; FIFO takes each item to offset 0 of its own output
+ * funding input is confirmed, at a known script, and holds no inscribed bit; the item output script is P2MR and is not
+ * the script the items are at now; the change is above dust; FIFO takes each item to offset 0 of its own output
  * and puts no inscribed bit in the fee or in the change; the transaction, witnesses included, fits in
  * `MAX_TX_BYTES`. Any unknown fact is a problem.
  */
@@ -827,6 +831,8 @@ export function checkTransfer(
     problems.push({ code, message });
   };
   if (transfer.items.length === 0) problem("items", "no item to move");
+  if (!isP2mrScript(transfer.itemOutputScript)) problem("item-output-script", "the item output script must be P2MR");
+  else if (sameBytes(transfer.itemOutputScript, expected.itemScript)) problem("item-output-script", "the item output script is the script the items are at now");
   const seen = new Set<string>();
   for (const [index, item] of transfer.items.entries()) {
     const key = `${item.txid}:${item.vout}`;
@@ -852,7 +858,11 @@ export function checkTransfer(
     if (funding.value === undefined || funding.value !== transfer.funding.value) problem("value", "the funding input value is not the value on chain");
     if (!funding.offsets) problem("indexer", "the indexer does not know the funding input");
     else if (funding.offsets.length > 0) problem("funding-inscribed", "the funding input carries an inscribed bit: it would reach the fee or the change");
-    if (funding.script && sameBytes(funding.script, expected.itemScript)) problem("funding-script", "the funding input is at the item script");
+    if (!funding.script) problem("unknown", "the script of the funding input is unknown");
+    else if (sameBytes(funding.script, expected.itemScript)) problem("funding-script", "the funding input is at the item script");
+    else if (!sameBytes(funding.script, transfer.funding.script)) problem("funding-script", "the funding input script is not the script on chain");
+    if (funding.confirmations === undefined) problem("unknown", "the confirmations of the funding input are unknown");
+    else if (funding.confirmations < 1) problem("funding-unconfirmed", "the funding input is not confirmed (§6.2.4 item 4)");
   }
   if (sameBytes(transfer.changeScript, expected.itemScript) || sameBytes(transfer.changeScript, transfer.itemOutputScript)) problem("change-script", "the change must not go to the item script or the item output script");
   if (transfer.fee <= 0n) problem("fee", "the fee must be positive");

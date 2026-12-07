@@ -1,6 +1,24 @@
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 # Specification changelog
 
+## 1.3.0 (draft)
+
+This is version 1.3.0 of the specifications, not of the tools. The tools have their own numbers in the root `CHANGELOG.md`: tools 1.3.0 shipped specifications 1.2.0, and these specifications ship with tools 1.3.2 at release.
+
+PINS-5 is 1.3.0 and PINS-6 is 1.2.0. PINS-1 and PINS-4 stay 1.1.0, and PINS-2 and PINS-3 stay 1.0.0. One OPTIONAL procedure is added for the primary sale of a collection. Nothing is changed for procedure 1, for inscribing, for indexing or for ownership.
+
+- PINS-6 §6.2, procedure 2, the committed purchase:
+  - The buyer signs one commitment with two P2MR outputs, a payment and a fee reserve.
+  - Those outputs can only deliver the assigned items (`OP_CHECKTEMPLATEVERIFY` and a hot-key signature on each output, fee tiers ×1, ×2 and ×4, one every `B` blocks), be refunded now with a refund secret, or be refunded by anyone `N` blocks after the commitment confirms (`OP_CHECKSEQUENCEVERIFY`, recommended `N` = 144).
+  - Before the sale, every unsold item moves once, in a grouping that does not depend on the sale order, into an output with two leaves: a 2-of-2 leaf, needing an offline cold key's `0x83` signature (made once per item, it fixes the price) and the sale signer's hot `SIGHASH_DEFAULT` signature (made per delivery, it binds the item to one commitment); and a cold-only sweep leaf for the close and the kill switch. No `0x83` listing is published.
+  - The section fixes the sale terms, the template, the commitment, the delivery with its FIFO layout and its fee from the measured size, the leaves and their tree, the refunds, the hot signature message, the rules of the isolated sale signer (it alone decides a refund now and releases `s_r` only for it), assignment, the withdrawal of the items of a dead delivery (never offered again), the kill switch (a `sale stopped` entry in the template feed, refunds now of every open commitment until every issued template has expired, then the sweep), the failure and refund cases, the public template feed and buyer software checks (the buyer keeps nothing by hand), the migration preflight, size and funding, the cold key, sweep signatures made only when the sweep is built (never in advance, never `0x83`), refund fees at the feerate of `D_4`, a `cap` that does not count withdrawn items, the sale record, and the real-item limit: the commitment does not prove on chain that the delivery carries a real item of the collection.
+- PINS-6 §6: the list of version 1.1.1 is procedure 1, word for word. §6.1 says how a sale picks a procedure. New Qbit facts in §2, new signature roles in §7, new security considerations in §8, including what a stolen hot key allows, and TV6-4 to TV6-10 in §9. §2 cites every source in one style.
+- PINS-5 §8.4: a procedure-2 sale takes the first free items of `order` at each assignment, and an assigned item is never free again. The rule of procedure 1 is unchanged. §2 and §8.1: the items of a procedure-2 sale leave `K_sale` at the migration. §8.5: the sale record is published with the sale reveal. §10: one note on the two sale keys.
+- No new envelope, record, schema, field or genesis key. A delivery is an ordinary PINS-3 transfer to the buyer's receive output at offset 0. Commitments and refunds are plain bits. The `0x83` listing of procedure 1 is unchanged. Every earlier test vector is unchanged.
+- Test vectors: `regtest/committed-purchase.json`, checked by `packages/protocol/committed-purchase-record.test.ts`. `STANDARDS` reports PINS-5 1.3.0 and PINS-6 1.2.0.
+
+The indexer reads nothing new: the replay to block 171,486 gives the same `stateHash` `2d8255401cc9bace5eeba394b83eb38865ec6713b8d2a8578009b77b76424112`, 10,002 P2MR Inscriptions and 10,000 authentic items.
+
 ## Unreleased (references only)
 
 No version changes: PINS-1 to PINS-6 keep their numbers. No MUST or SHOULD changes, and every test vector is unchanged.

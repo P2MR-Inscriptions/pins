@@ -133,8 +133,22 @@ export function applyEvent(sends: Map<string, Send>, line: LedgerLine, mainnet: 
       verifiedB: [],
       events: 1,
     };
-    if (typeof line.accelerates === "string") send.accelerates = line.accelerates;
-    if (typeof line.releases === "string") send.releases = line.releases;
+    if (typeof line.accelerates === "string") {
+      const target = sends.get(line.accelerates);
+      if (send.sendKind !== "cpfp") throw new Error("only a cpfp send may accelerate another send");
+      if (!target) throw new Error(`send ${line.accelerates} is not in the ledger`);
+      if (target.change !== send.funding) throw new Error(`a cpfp of send ${target.sendId} must spend its change ${target.change}`);
+      if (!["broadcast", "seen"].includes(target.state)) throw new Error(`send ${target.sendId} is ${target.state}, not waiting in the mempool`);
+      send.accelerates = line.accelerates;
+    }
+    if (typeof line.releases === "string") {
+      const target = sends.get(line.releases);
+      if (send.sendKind !== "release") throw new Error("only a release send may release another send's coin");
+      if (!target) throw new Error(`send ${line.releases} is not in the ledger`);
+      if (target.funding !== send.funding) throw new Error(`a release of send ${target.sendId} must spend its funding coin ${target.funding}`);
+      if (!["signing-holder", "holder-signed", "signing-funding", "signed", "broadcast", "seen", "reorged", "parent-missing"].includes(target.state)) throw new Error(`send ${target.sendId} is ${target.state}: nothing to release`);
+      send.releases = line.releases;
+    }
     // Nothing may be reserved twice.
     for (const other of sends.values()) {
       if (!isLive(other)) continue;

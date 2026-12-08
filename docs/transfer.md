@@ -137,7 +137,14 @@ saved from an admin panel (`--bundle b.json`, kind `pins-transfer-bundle/1`). Th
 operator's own `--policy` file, never from the bundle; the bundle's network, holder key and funding key must match it
 exactly, or `verify-psbt` refuses.
 
-RPC credentials are never taken as arguments: `--rpc-user` and `--rpc-password` are refused. Use `QBIT_RPC_USER` and
+Running `plan` again with the same request rebuilds the PSBT from fresh facts, checks it against the recorded hash and
+rewrites the file (for a lost file); if the chain changed, void the send and plan a new request. `--releases SEND` is
+only for a release request and must name a send that is signed or later and not settled, with the same funding coin;
+`--accelerates SEND` is only for a cpfp request and must name a send waiting in the mempool whose change it spends.
+
+RPC credentials are never taken as arguments: any RPC flag naming a user, password, auth, login, token or cookie value
+(`--rpc-user`, `--rpcpassword`, `--rpc-auth`, ...), an RPC URL with a user or password in it, and single-dash forms
+such as `-rpcpassword=...` are refused without echoing the value. Use `QBIT_RPC_USER` and
 `QBIT_RPC_PASSWORD`, `--rpc-cookie-file`, `--rpc-datadir` or `--rpc-conf` (a node configuration file).
 
 ## Independent facts for `verify-psbt`

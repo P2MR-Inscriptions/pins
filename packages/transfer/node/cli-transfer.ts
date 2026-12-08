@@ -49,7 +49,11 @@ export function parseFlags(args: string[]): { command: string; flag: Flags } {
   const flag: Flags = {};
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i];
-    if (!arg.startsWith("--")) throw new Error(`unexpected argument ${arg}`);
+    if (!arg.startsWith("--")) {
+      // Never echo an argument that could hold a credential (such as -rpcpassword=...).
+      if (/^-+rpc/i.test(arg) || arg.includes("=")) throw new Error("unexpected argument (not shown); RPC credentials are never taken on the command line");
+      throw new Error(`unexpected argument ${arg}`);
+    }
     const eq = arg.indexOf("=");
     if (eq > 0) flag[arg.slice(2, eq)] = arg.slice(eq + 1);
     else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--")) flag[arg.slice(2)] = rest[++i];
@@ -339,11 +343,29 @@ export async function run(args: string[], out: (line: string) => void = console.
         const existing = store.byRequest(request.requestId);
         if (existing) {
           if (existing.requestDigest !== digest) throw new Error(`request ${request.requestId} was planned with other content`);
-          out(`already planned: send ${existing.sendId}`);
+          // Re-plan: rebuild the same PSBT from fresh facts, check it against the recorded hash, rewrite the file.
+          const again = planTransfer(request, await freshFacts(request, rpcFor()), pf.policy, store.view(existing.sendId));
+          if (!again.ok || again.built.psbtSha256 !== existing.psbtSha256) {
+            show(again.problems, out);
+            out(`already planned: send ${existing.sendId}. The PSBT cannot be rebuilt as recorded (the chain changed); void the send and plan a new request.`);
+            return 1;
+          }
+          const dir = need(flag, "out");
+          mkdirSync(dir, { recursive: true });
+          const file = join(dir, `${existing.sendId}.psbt`);
+          writeFileSync(`${file}.tmp`, again.built.psbt);
+          renameSync(`${file}.tmp`, file);
+          out(`already planned: send ${existing.sendId} (${existing.state}); the PSBT was rebuilt and matches the recorded hash`);
+          out(`psbt ${file}`);
+          for (const line of printout(again.built.psbt, request, again.built.fee, { caps: pf.policy.caps, policyDigest: pf.digest, requestDigest: digest, weight: requestWeight(request) })) out(line);
+          out(`ledger head ${store.head().seq}:${store.head().hash}`);
           return 0;
         }
-        const facts = await freshFacts(request, rpcFor());
         const releases = typeof flag.releases === "string" ? flag.releases : undefined;
+        const accelerates = typeof flag.accelerates === "string" ? flag.accelerates : undefined;
+        if (flag.releases !== undefined && (request.kind !== "release" || releases === undefined)) throw new Error("--releases SEND is only for a release request");
+        if (flag.accelerates !== undefined && (request.kind !== "cpfp" || accelerates === undefined)) throw new Error("--accelerates SEND is only for a cpfp request");
+        const facts = await freshFacts(request, rpcFor());
         const result = planTransfer(request, facts, pf.policy, store.view(releases));
         if (!show(result.problems, out) || !result.ok) return 1;
         const fields: Record<string, unknown> = {
@@ -352,7 +374,7 @@ export async function run(args: string[], out: (line: string) => void = console.
           feeRateMilli: String(request.feeRateMilli), inputListHash: result.built.inputListHash,
         };
         if (releases) fields.releases = releases;
-        if (typeof flag.accelerates === "string") fields.accelerates = flag.accelerates;
+        if (accelerates) fields.accelerates = accelerates;
         // The file first (under a temporary name), so a planned send always has its PSBT.
         const dir = need(flag, "out");
         mkdirSync(dir, { recursive: true });

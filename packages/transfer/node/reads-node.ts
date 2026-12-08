@@ -10,11 +10,15 @@ import { checkLogin, cookieFileIn, httpRpc, type Rpc, type RpcAuth } from "../..
 import type { ChainReads } from "../reads.ts";
 import type { Network, OutputFact } from "../types.ts";
 
-const FORBIDDEN = ["rpc-user", "rpc-password", "rpcuser", "rpcpassword"];
+/** Flags that would carry a credential: any rpc flag naming a user, password, auth or a cookie value (a cookie file path is fine). */
+const CREDENTIAL_FLAG = /^-*rpc[-_]?(.*[-_])?(user(name)?|pass(word)?|auth|login|secret|cookie|token)$/i;
 
-/** Refuse credentials given as arguments. */
+/** Refuse credentials given as arguments, including a user and password inside the RPC URL. */
 export function refuseCredentialFlags(flag: Record<string, unknown>): void {
-  for (const name of FORBIDDEN) if (flag[name] !== undefined) throw new Error(`--${name} is refused: RPC credentials are never taken on the command line; use QBIT_RPC_USER and QBIT_RPC_PASSWORD, --rpc-cookie-file, --rpc-datadir or --rpc-conf`);
+  for (const name of Object.keys(flag)) if (CREDENTIAL_FLAG.test(name)) throw new Error(`--${name} is refused: RPC credentials are never taken on the command line; use QBIT_RPC_USER and QBIT_RPC_PASSWORD, --rpc-cookie-file, --rpc-datadir or --rpc-conf`);
+  for (const [name, value] of Object.entries(flag)) {
+    if (typeof value === "string" && /^[a-z][a-z0-9+.-]*:\/\/[^/@]*@/i.test(value)) throw new Error(`--${name} is refused: a URL with a user or password in it; RPC credentials are never taken on the command line`);
+  }
 }
 
 /** `rpcuser` and `rpcpassword` from a node configuration file (the last value wins, as the node reads it). */

@@ -207,6 +207,16 @@ for (const net of ["regtest", "mainnet"] as Net[]) {
       const send = pick(plan.lines, "send");
       const psbtFile = pick(plan.lines, "psbt");
       const head1 = pick(plan.lines, "ledger head");
+      // Re-plan: the same request rebuilds the same PSBT and rewrites a lost file; --releases on a gift is refused.
+      const firstBytes = readFileSync(psbtFile);
+      rmSync(psbtFile);
+      const again = await cli(["plan", ...server, "--request", request, "--out", join(dir, "out")], deps);
+      assert.equal(again.code, 0, again.lines.join("\n"));
+      assert.ok(again.lines.some((l) => /rebuilt and matches the recorded hash/.test(l)));
+      assert.deepEqual(readFileSync(psbtFile), firstBytes);
+      assert.equal(pick(again.lines, "ledger head"), head1);
+      writeFileSync(join(dir, "gift-2.json"), JSON.stringify({ requestId: "e2e-x", network: net, kind: "gift", items: w.items.slice(0, 1).map((x) => ({ ...x, recipient: recipients[0] })), funding: `${w.fund.txid}:1`, feeRateMilli: "1000" }));
+      await assert.rejects(cli(["plan", ...server, "--request", join(dir, "gift-2.json"), "--releases", send, "--out", join(dir, "out")], deps), /only for a release request/);
       // verify-psbt a on the operator's computer, then attest a; a forged or mismatched verdict is refused.
       const a = await operator("a", head1, ["--request", request, "--psbt", psbtFile]);
       assert.equal(a.code, 0, a.lines.join("\n"));

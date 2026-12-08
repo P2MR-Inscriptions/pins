@@ -123,6 +123,13 @@ test("ledger: network first, gates, verdicts, every state, release by proof, reo
     assert.throws(() => store.append(a.send, "voided"), /before the first signing/);
     store.append(a.send, "holder-signed", { psbtSha256: "c".repeat(64) });
     store.append(a.send, "signing", { pass: "funding" });
+    // --releases and --accelerates must name a fitting send.
+    const rel = (id: string, funding: string, extra: Record<string, unknown>) => ({ ...planned(id, funding).fields, sendKind: "release", ...extra });
+    assert.throws(() => store.check(planned("rx", `${txidOf(9)}:0`).send, "planned", rel("rx", `${txidOf(9)}:0`, { releases: "nope" })), /not in the ledger/);
+    assert.throws(() => store.check(planned("ry", `${txidOf(7)}:0`).send, "planned", rel("ry", `${txidOf(7)}:0`, { releases: a.send })), /must spend its funding coin/);
+    const giftZ = planned("rz", `${txidOf(7)}:0`, [{ ...item, inscription: `${txidOf(5)}i0`, outpoint: `${txidOf(5)}:0` }]);
+    assert.throws(() => store.check(giftZ.send, "planned", { ...giftZ.fields, releases: a.send }), /only a release send/);
+    assert.throws(() => store.check(planned("rw", `${txidOf(7)}:0`).send, "planned", { ...planned("rw", `${txidOf(7)}:0`).fields, sendKind: "cpfp", accelerates: a.send }), /must spend its change/);
     assert.throws(() => store.append(a.send, "signed", { txid: a.unsignedTxid, rawtxSha256: "0".repeat(64), rawtx: "0200" }), /rawtxSha256/);
     store.append(a.send, "signed", { txid: a.unsignedTxid, rawtxSha256: sha("0200"), rawtx: "0200" });
     assert.throws(() => store.check(a.send, "broadcast", { txid: a.unsignedTxid }), /verified-b/);
@@ -215,6 +222,11 @@ test("attestation: only the operator's key makes a verdict, and it binds every f
 test("CLI: credentials never on the command line; policy floors; mainnet uses only the traced official explorer", () => {
   assert.throws(() => parseFlags(["plan", "--rpc-user", "u"]), /never taken on the command line/);
   assert.throws(() => parseFlags(["plan", "--rpc-password=p"]), /never taken on the command line/);
+  for (const bad of [["--rpcuser", "u"], ["--rpc_password", "p"], ["--rpc-auth", "u:p"], ["--rpc-cookie", "c"], ["--RPCPASSWORD=p"], ["--rpc-pass", "p"], ["--rpc", "http://u:p@127.0.0.1:1/"]]) {
+    assert.throws(() => parseFlags(["plan", ...bad]), /never taken on the command line/, bad.join(" "));
+  }
+  assert.throws(() => parseFlags(["plan", "-rpcpassword=hunter2"]), (e: Error) => /not shown/.test(e.message) && !e.message.includes("hunter2"));
+  assert.doesNotThrow(() => parseFlags(["plan", "--rpc", "http://127.0.0.1:1/", "--rpc-cookie-file", "/x", "--rpc-datadir", "/d", "--rpc-conf", "/c"]));
   assert.throws(() => rpcAuth({}, "regtest", {}), /missing the RPC login/);
   assert.deepEqual(rpcAuth({}, "regtest", { QBIT_RPC_USER: "u", QBIT_RPC_PASSWORD: "p" }), { user: "u", password: "p" });
   const dir = mkdtempSync(join(tmpdir(), "conf-"));

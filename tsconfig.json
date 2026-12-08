@@ -19,6 +19,7 @@
     "packages/protocol",
     "packages/sale",
     "packages/sale-engine",
+    "packages/transfer",
     "packages/collection/canonical.mjs",
     "scripts",
     "packages/collection/example.mjs"

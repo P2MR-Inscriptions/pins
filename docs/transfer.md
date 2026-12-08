@@ -34,7 +34,9 @@ Both caps are caller options with defaults:
 
 Leaving a cap out means its default, never "no cap": only the explicit value `"disabled"` turns a cap off
 (`resolveCaps`, `capFromText` for text such as an environment value). The `maxfeerate` given to `sendrawtransaction`
-follows the configured rate cap. The most items one transfer may move is derived from the caps and the funding coin
+follows the configured rate cap. On mainnet neither cap can be `"disabled"` (the policy is refused) and the node's
+`maxfeerate` is never 0; on testnet4 and regtest a disabled rate cap sends `maxfeerate` 0 and every command says so.
+`broadcast` also compares the fee and rate the node computes in `testmempoolaccept` with the caps. The most items one transfer may move is derived from the caps and the funding coin
 (`itemCap`): 63 at 1 bit/WU and 11 at 5 bits/WU with a 250,000-bit coin, never more than 104. A request over the cap is
 refused, never split.
 
@@ -43,23 +45,37 @@ refused, never split.
 `preflight` runs P1 to P16 on facts gathered by injected readers (`gatherFacts`); `verifyTransferPsbt` runs P17 (shape,
 leaves, fee and change recomputed from the PSBT) and P18 (first-in-first-out map); `checkHolderPass` and
 `finishTransfer` run P19 and P20 (every signature checked against the digest computed here; finalizing does not
-verify). Every check fails closed. The operator's computer runs all of them except the ledger rows P8 and P15.
+verify). Every check fails closed. The operator's computer runs all of them except the ledger rows P8 and P15. The
+fresh re-run before broadcast (P22) repeats P1 to P8 and P13 to P15 on new facts.
+
+A move carries exactly one collection record, to the cold address, which must be a P2MR address that is neither the
+holder nor the funding address.
 
 ## Records are never gifts (P5)
 
 A P2MR Inscription is treated as a collection record when a field value contains a schema text the indexer reports in
 `/status.schemas`, or when it was revealed in one of the policy's `recordTxids` (the genesis reveal). The second rule is
 needed because the reference inscriber writes the leaf list with no field 5: like the indexer, the transfer finds it by
-the genesis reveal it shares. In a move the rule is inverted: the item must be exactly the listed record.
+the genesis reveal it shares, so `recordTxids` is required in every policy. In a move the rule is inverted: the item
+must be exactly the listed record.
 
 ## Ledger
 
 `pins-transfer-ledger/2`: JSON lines, one ledger per holder address, one writer (a directory lock). Each line is
-`{v, seq, prev, at, send, kind, ...}` where `prev` is the SHA-256 of the exact bytes of the previous line. Events:
-`planned`, `verified-a`, `signing`, `holder-signed`, `signed`, `verified-b`, `broadcast`, `seen`, `confirmed`, `final`,
-`reorged`, `conflicted`, `parent-missing`, `released`, `voided`, `postcheck`.
+`{v, seq, prev, at, send, kind, ...}` where `prev` is the SHA-256 of the exact bytes of the previous line. The first
+line, `opened`, records the ledger's network; every command refuses a ledger of another network than its policy, and
+the mainnet gates follow the ledger's own network. Events: `opened`, `planned`, `verified-a`, `signing`,
+`holder-signed`, `signed`, `verified-b`, `broadcast`, `seen`, `confirmed`, `final`, `reorged`, `conflicted`,
+`parent-missing`, `released`, `voided`.
 
-Rules enforced by the state machine itself: on mainnet (from configuration), signing needs `verified-a` for the exact
+The hash chain is unkeyed: it shows a changed or missing line, not a whole ledger rewritten consistently. The anchor
+is the head the operator types into `verify-psbt` (`--ledger-head`), which every verdict signs. A torn last line is cut
+off at open and reported with a warning.
+
+The signed raw transaction is stored at `signed`, before verdict B. Anyone who can read the ledger could broadcast it
+outside the CLI; keep the ledger readable by the service account only.
+
+The ledger rules: on mainnet, signing needs `verified-a` for the exact
 PSBT and broadcasting needs `verified-b` for the exact transaction; a send can be voided only before its first signing;
 after that its items and funding coin stay reserved until it is final or released by proof (a conflicting spend with 6
 confirmations). A request id is bound to the digest of its content.
@@ -73,11 +89,48 @@ node --experimental-strip-types packages/transfer/node/cli-transfer.ts <command>
 | Command | Where | What |
 |---|---|---|
 | `plan` | server | preflight on the server's node and indexer, build the PSBT, record `planned` |
-| `verify-psbt --stage a\|b` | operator's computer | independent facts, P1–P20 without the ledger rows, print every output, the fee, the txid and the code |
-| `confirm-code` | server | record `verified-a` or `verified-b` after the typed code matches |
+| `verify-psbt init` | operator's computer, once | create the attestation key and pin the policy digest |
+| `verify-psbt --stage a\|b` | operator's computer | independent facts, P1–P20 without the ledger rows; print the digests, every input and output, the fee and rate, the caps and any override; sign a verdict |
+| `attest` | server | record `verified-a` or `verified-b` when the verdict's signature verifies |
 | `signing`, `holder-signed`, `signed` | server | record the wallet passes, with P19 and P20 |
-| `broadcast` | server | P22 fresh re-run, P21 `testmempoolaccept`, then `sendrawtransaction` with the configured `maxfeerate` |
-| `reconcile`, `release`, `void`, `status` | server | chain facts into the ledger, release by proof, void before signing, show the head |
+| `broadcast` | server | the gate, P22 fresh re-run, P21 `testmempoolaccept` with the fee checked against the caps, then `sendrawtransaction`; the ledger records `broadcast` only after the node took it |
+| `reconcile`, `release`, `void`, `status` | server | chain facts into the ledger, release by proof, void before signing, show the network and the head |
+
+### Attestation: the verdict
+
+The server never prints or computes a code. `verify-psbt init --config DIR --policy p.json` runs once on the operator's
+computer: it creates an ed25519 key there (it controls no funds and never leaves that computer) and pins the digest of
+the operator's policy file. Put the printed public key in the server's policy as `attestationKey` (the policy digest
+leaves that field out, so both copies of the policy keep one digest).
+
+Every passing `verify-psbt` prints a verdict, `<stage><head seq>.<signature>`: an ed25519 signature over the stage, the
+network, the PSBT's sha256 (stage a) or the signed transaction's sha256 (stage b), the policy digest, the request digest
+and the ledger head it was given (`--ledger-head SEQ:HASH`, as the server shows it). `attest` rebuilds that message
+from the server's own ledger and policy and records the verified event only when the signature verifies, so a verdict
+for another PSBT, transaction, request, policy or ledger is refused. `verify-psbt` refuses a policy file whose digest is
+not the pinned one.
+
+Stage b accepts the signed PSBT (finalized or not) or the raw transaction (`--rawtx FILE`, hex). It rebuilds the
+expected transaction from the request and the chain's values, requires the same txid, and checks every witness is
+exactly [signature, expected leaf script, expected control block] with a valid signature by the expected key.
+
+Overrides never come from a request or bundle alone: a request that allows duplicate recipients needs the operator's
+own `--accept-duplicates`, and a move needs `--allow-move`, both on `plan` and on `verify-psbt`. The printout shows them
+first, as `!!! OVERRIDE: … !!!`.
+
+### Reconcile and `-txindex`
+
+`reconcile` handles each send on its own (an RPC error is reported and the others go on; the exit code is then 1). A
+confirmed send is checked again at its recorded height: if the block hash there changed, it records `reorged`; it
+records `final` only with the same block hash and 6 confirmations. It finds a send in the mempool
+(`getmempoolentry`) or in a block through one of its own unspent outputs (`gettxout`, then `getrawtransaction` with the
+block hash), so no `-txindex` is needed. When an input is gone and the send is nowhere, it records `conflicted`, or
+`parent-missing` for a CPFP whose parent left the mempool. Only a confirmed send whose outputs are all spent needs
+`-txindex` to be found; without it, that send stays as it is. `release --spent-by TXID --block HASH` reads the
+conflicting transaction in that block, so it needs no `-txindex` either.
+
+A CPFP plan needs the indexer to know the unconfirmed change it spends; an indexer that does not index the mempool
+refuses it (fail closed).
 
 `verify-psbt` takes the request and the PSBT either as two files (`--request r.json --psbt FILE`) or as one bundle
 saved from an admin panel (`--bundle b.json`, kind `pins-transfer-bundle/1`). The policy always comes from the
@@ -100,8 +153,26 @@ RPC credentials are never taken as arguments: `--rpc-user` and `--rpc-password` 
   funding-only ancestry (the change of sends recorded in the operator's ledger copy, checked against the head the
   operator recorded) to a coin on the operator's funding allow-list. Any unavailable fact refuses. `--pins-indexer` and
   any other explorer are refused on mainnet.
+- Every transaction is read as raw bytes (`/tx/:txid/hex`) that must hash to its txid; values, scripts and witnesses
+  come only from those bytes. Each "spent by" answer is checked against the spending transaction's own input. Envelopes
+  are decoded in every transaction of the trace and of the funding ancestry, with the indexer's own rules (annex
+  stripped, leaf version 0xc0, the indexer's pointer reading, copied byte for byte and checked by a parity test); any
+  envelope there fails closed. The funding allow-list coin is the accepted root: the transaction that created it must
+  reveal no envelope.
 - **Testnet4 and regtest:** the same tracing (`--facts traced`, with `--explorer` on regtest), or a PINS indexer the
   operator names (`--facts indexer --pins-indexer URL`).
+
+### What each source observes
+
+| Fact | Server (node + indexer) | `verify-psbt`, traced | `verify-psbt`, indexer |
+|---|---|---|---|
+| Chain (P1) | node | not observed: taken from the explorer URL (on mainnet only the official one is accepted) | same |
+| Syncing (P1) | node | a tip older than 6 hours counts as syncing (fail closed) | same |
+| Indexer standards (P1), one tip (P2) | indexer | not observed: reported as "not checked by this source", checked on the server | indexer |
+| Items: place, offset 0, sole occupant (P6, P7) | node + indexer | traced (fail closed) | explorer + indexer |
+| Whole holder list (P3) | indexer | not observed: this send's items and the canaries are traced; the rest is checked on the server | indexer |
+| Funding coin holds no P2MR Inscription (P14) | indexer | traced through its ancestry (fail closed) | indexer |
+| Other coins at the funding address (P14, a warning) | indexer | not observed, checked on the server | indexer |
 
 The known-answer check (P3) rests on the allow-list snapshot, built once at freeze from the collection's genesis and
 leaf list and verified by the replay.

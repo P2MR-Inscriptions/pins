@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# The signer's own node (deployment option B): pruned, no wallet, RPC on loopback only, run as its own user. Its
+# cookie is readable through the group qbit-sale-cookie, whose only member is the signer (docs/SECURITY.md).
+[Unit]
+Description=Qbit node of the sale signer
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/srv/sale-node
+# A crash loop stops after 5 restarts in 900 s: the service stays failed until someone looks (docs/RUNBOOK.md, Monitoring).
+StartLimitIntervalSec=900
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=qbit-sale-node
+Group=qbit-sale-node
+ExecStart=/usr/local/bin/qbitd -conf=/etc/qbit/sale-node.conf -datadir=/srv/sale-node
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=600
+# The cookie directory: group qbit-sale-cookie, setgid, so the cookie (rpccookieperms=group, mode 0640) belongs to
+# that group. The data directory stays 0700. Only the "+" line runs with privileges, before the node starts.
+RuntimeDirectory=qbit-sale-node
+RuntimeDirectoryMode=2750
+ExecStartPre=+/bin/chgrp qbit-sale-cookie /run/qbit-sale-node
+LimitCORE=0
+# Memory budget on an 8 GB host: this node 2G, the signer 1.5G, the rest for the site services.
+MemoryMax=2G
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/srv/sale-node
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

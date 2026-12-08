@@ -18,6 +18,7 @@
     "packages/inscriber",
     "packages/protocol",
     "packages/sale",
+    "packages/sale-engine",
     "packages/collection/canonical.mjs",
     "scripts",
     "packages/collection/example.mjs"

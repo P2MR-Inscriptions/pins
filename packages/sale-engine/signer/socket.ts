@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The signer's only interface: a Unix socket, one JSON object per line each way. Methods:
+ *   status                   counts and flags, the unsold address; no keys, no secrets
+ *   feed {from?}             the public feed entries from index `from` (default 0), with its length and head
+ *   template {q, R_r, R_b}   issue a template (scripts as hex); written to the feed before it is returned
+ *   commitment {txid}        what happened to one commitment; also a hint to read the chain now
+ * There is no method that signs, and none that takes a transaction.
+ *
+ * Limits: lines over 16 KiB close the connection; at most MAX_CONNECTIONS connections at
+ * once, MAX_IN_FLIGHT requests per connection; an idle connection closes after IDLE_MS and any connection after
+ * MAX_LIFETIME_MS, however busy. A feed answer carries at most MAX_FEED_ENTRIES entries (about 1.5 MB); the site reads
+ * the rest with `from`. Back-pressure: while more than PAUSE_BYTES of answers wait for the client to read them, no
+ * new request is read from it; past HARD_BYTES the connection is closed, so a client that never reads cannot grow
+ * the signer's memory (the unit also sets MemoryMax=).
+ *
+ * The socket is created under a umask of 0117, so it is never wider than 0660, not even for an instant. The unit
+ * puts it in a 0750 runtime directory shared only with the site's group.
+ */
+import { existsSync, unlinkSync } from "node:fs";
+import { connect, createServer, type Server, type Socket } from "node:net";
+import { SaleRefusal, type Engine } from "./engine.ts";
+import type { FeedStore } from "./feed-store.ts";
+
+const MAX_LINE = 16 * 1024;
+/** Read but not yet handled bytes while a connection is paused: at most a few socket reads. */
+const MAX_PENDING = 1024 * 1024;
+export const MAX_CONNECTIONS = 16;
+export const MAX_IN_FLIGHT = 4;
+export const MAX_FEED_ENTRIES = 1_000;
+const IDLE_MS = 30_000;
+export const MAX_LIFETIME_MS = 5 * 60_000;
+export const PAUSE_BYTES = 1024 * 1024;
+export const HARD_BYTES = 8 * 1024 * 1024;
+const TXID = /^[0-9a-f]{64}$/;
+
+export type Request = { id?: unknown; method?: unknown; params?: Record<string, unknown> };
+export type Extra = { unsoldAddress: string };
+
+export async function handle(
+  engine: Engine,
+  feed: FeedStore,
+  request: Request,
+  wake: () => void,
+  extra: Extra = { unsoldAddress: "" },
+): Promise<unknown> {
+  const params = request.params && typeof request.params === "object" ? request.params : {};
+  switch (request.method) {
+    case "status":
+      return { ...engine.status(), operator: engine.operatorStatus(), unsoldAddress: extra.unsoldAddress };
+    case "feed": {
+      const from = params.from === undefined ? 0 : Number(params.from);
+      const doc = feed.document;
+      if (!Number.isInteger(from) || from < 0 || from > doc.entries.length)
+        throw new SaleRefusal("from", "from must be an entry index of the feed.");
+      return {
+        schema: doc.schema,
+        from,
+        length: doc.entries.length,
+        head: feed.state.head,
+        entries: doc.entries.slice(from, from + MAX_FEED_ENTRIES),
+      };
+    }
+    case "template":
+      return engine.issueTemplate({
+        q: Number(params.q),
+        R_r: String(params.R_r ?? ""),
+        R_b: String(params.R_b ?? ""),
+      });
+    case "commitment": {
+      // The commitment's txid or its template id: both are 64 hex characters.
+      const txid = String(params.txid ?? "").toLowerCase();
+      if (!TXID.test(txid)) throw new SaleRefusal("txid", "Not a transaction or request id.");
+      wake();
+      return engine.commitment(txid);
+    }
+    default:
+      throw new SaleRefusal("method", "Unknown method.");
+  }
+}
+
+/** True when something accepts connections at `path` (a live signer). */
+export function socketAnswers(path: string): Promise<boolean> {
+  if (!existsSync(path)) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const socket = connect(path);
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+}
+
+export function serve(
+  path: string,
+  engine: Engine,
+  feed: FeedStore,
+  wake: () => void,
+  extra: Extra,
+  limits: { pauseBytes: number; hardBytes: number } = { pauseBytes: PAUSE_BYTES, hardBytes: HARD_BYTES },
+): Server {
+  if (existsSync(path)) unlinkSync(path);
+  const server = createServer((socket: Socket) => {
+    let buffer = "";
+    let inFlight = 0;
+    socket.setEncoding("utf8");
+    socket.setTimeout(IDLE_MS, () => socket.destroy());
+    const lifetime = setTimeout(() => socket.destroy(), MAX_LIFETIME_MS);
+    lifetime.unref();
+    socket.once("close", () => clearTimeout(lifetime));
+    const reply = (value: unknown): void => {
+      if (socket.destroyed) return;
+      socket.write(`${JSON.stringify(value)}\n`);
+      // a client that does not read its answers is paused, then cut off.
+      if (socket.writableLength > limits.hardBytes) socket.destroy();
+      else if (socket.writableLength > limits.pauseBytes && !socket.isPaused()) {
+        socket.pause();
+        socket.once("drain", () => {
+          if (socket.destroyed) return;
+          socket.resume();
+          pump();
+        });
+      }
+    };
+    socket.on("data", (chunk: string) => {
+      buffer += chunk;
+      pump();
+      // One line over MAX_LINE, or more than MAX_PENDING of whole lines waiting while paused, closes the connection.
+      const open = buffer.length - (buffer.lastIndexOf("\n") + 1);
+      if (open > MAX_LINE || buffer.length > MAX_PENDING) socket.destroy();
+    });
+    // Lines already read wait while the connection is paused.
+    function pump(): void {
+      let newline: number;
+      while (!socket.isPaused() && !socket.destroyed && (newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        let request: Request;
+        try {
+          request = JSON.parse(line) as Request;
+        } catch {
+          reply({ ok: false, error: "Send one JSON object per line.", code: "json" });
+          continue;
+        }
+        if (inFlight >= MAX_IN_FLIGHT) {
+          reply({
+            id: request.id ?? null,
+            ok: false,
+            code: "busy",
+            error: "Too many requests on this connection.",
+          });
+          continue;
+        }
+        inFlight += 1;
+        handle(engine, feed, request, wake, extra)
+          .then(
+            (result) => reply({ id: request.id ?? null, ok: true, result }),
+            (error: unknown) => {
+              const refusal = error instanceof SaleRefusal;
+              if (!refusal)
+                process.stderr.write(
+                  `request failed: ${error instanceof Error ? error.message : "unknown"}\n`,
+                );
+              reply({
+                id: request.id ?? null,
+                ok: false,
+                code: refusal ? error.code : "internal",
+                error: refusal ? error.message : "The signer could not handle this request.",
+              });
+            },
+          )
+          .finally(() => {
+            inFlight -= 1;
+          });
+      }
+    }
+    socket.on("error", () => undefined);
+  });
+  server.maxConnections = MAX_CONNECTIONS;
+  const previous = process.umask(0o117);
+  try {
+    server.listen(path);
+  } finally {
+    process.umask(previous);
+  }
+  return server;
+}

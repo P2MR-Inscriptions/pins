@@ -19,3 +19,5 @@ export * from "./explorer.ts";
 export * from "./indexer-http.ts";
 export * from "./independent.ts";
 export * from "./plan.ts";
+export * from "./rawtx.ts";
+export * from "./indexer-rules.ts";

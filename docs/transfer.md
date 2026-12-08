@@ -133,6 +133,10 @@ A CPFP plan spends the change of a send still in the mempool, which no indexer h
 with a warning: the coin is the recorded change of a send this ledger verified (P17: every item bit lands in an item
 output) and that send is `broadcast` or `seen`. Any other funding coin the indexer does not know is refused.
 
+`--funding-allow FILE` (testnet4 and regtest only; refused on mainnet) replaces the policy's funding coins. Its sha256
+is printed and bound into the verdict; pass it to `attest` with `--funding-allow-sha256`. Item labels in the printout
+come from the operator's pinned policy (or the P2MR Inscription id), never from the request or bundle.
+
 `verify-psbt` takes the request and the PSBT either as two files (`--request r.json --psbt FILE`) or as one bundle
 saved from an admin panel (`--bundle b.json`, kind `pins-transfer-bundle/1`). The policy always comes from the
 operator's own `--policy` file, never from the bundle; the bundle's network, holder key and funding key must match it
@@ -161,8 +165,9 @@ such as `-rpcpassword=...` are refused without echoing the value. Use `QBIT_RPC_
   funding-only ancestry (the change of sends recorded in the operator's ledger copy, checked against the head the
   operator recorded) to a coin on the operator's funding allow-list. Any unavailable fact refuses. `--pins-indexer` and
   any other explorer are refused on mainnet.
-- Every transaction is read as raw bytes (`/tx/:txid/hex`) that must hash to its txid; values, scripts and witnesses
-  come only from those bytes. Each "spent by" answer is checked against the spending transaction's own input. Envelopes
+- Every transaction is read as raw bytes (`/tx/:txid/hex`) that must hash to its txid; values and scripts come only
+  from those bytes. The txid does not commit to witnesses, so the witness bytes (and the envelopes decoded from them)
+  rest on the explorer's word; the server's own node and indexer check the same items independently. Each "spent by" answer is checked against the spending transaction's own input. Envelopes
   are decoded in every transaction of the trace and of the funding ancestry, with the indexer's own rules (annex
   stripped, leaf version 0xc0, the indexer's pointer reading, copied byte for byte and checked by a parity test); any
   envelope there fails closed. The funding allow-list coin is the accepted root: the transaction that created it must

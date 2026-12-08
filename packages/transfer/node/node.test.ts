@@ -54,7 +54,7 @@ test("copy parity: leaf script and pointer rules are the indexer's, byte for byt
   const pins = readFileSync(join(root, "../indexer/pins.ts"), "utf8");
   assert.ok(chain.includes(copied("leafScript")), "leafScript differs from packages/indexer/chain.ts");
   assert.ok(pins.includes(copied("readPointer")), "readPointer differs from packages/indexer/pins.ts");
-  // Behaviour: an annex is stripped, a reserved leaf version is no P2MR Inscription, an empty pointer is 0.
+  // Behavior: an annex is stripped, a reserved leaf version is no P2MR Inscription, an empty pointer is 0.
   const s = new Uint8Array([0xaa]);
   assert.deepEqual(leafScript([new Uint8Array([1]), s, new Uint8Array([0xc0]), new Uint8Array([0x50, 1])]), s);
   assert.equal(leafScript([new Uint8Array([1]), s, new Uint8Array([0xc2])]), undefined);
@@ -379,3 +379,18 @@ function planned(requestId: string, fundingCoin: string, items: { inscription: s
 }
 
 import { createHash } from "node:crypto";
+
+test("reconcile: a send with every output spent is unknown without -txindex, never a conflict", async () => {
+  const { locate } = await import("./cli-transfer.ts");
+  const send = { sendId: "s", sendKind: "gift", txid: "a".repeat(64), items: [{ inscription: `${"b".repeat(64)}i0`, outpoint: `${"b".repeat(64)}:0`, recipient: "x" }], funding: `${"c".repeat(64)}:0` } as never;
+  const rpc = (txindexError: string) => ({
+    call: async (method: string) => {
+      if (method === "getmempoolentry") throw new Error("Transaction not in mempool");
+      if (method === "gettxout") return null;
+      if (method === "getrawtransaction") throw new Error(txindexError);
+      throw new Error(method);
+    },
+  });
+  assert.deepEqual(await locate(rpc("No such mempool transaction. Use -txindex or provide a block hash to enable blockchain transaction queries.") as never, send, 100), { kind: "unknown", input: `${"b".repeat(64)}:0` });
+  assert.equal((await locate(rpc("No such mempool or blockchain transaction") as never, send, 100)).kind, "conflict");
+});

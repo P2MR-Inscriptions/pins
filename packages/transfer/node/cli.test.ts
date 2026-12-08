@@ -190,6 +190,7 @@ for (const net of ["regtest", "mainnet"] as Net[]) {
       const op = join(dir, "operator");
       const init = await cli(["verify-psbt", "init", "--config", op, "--policy", operatorPolicy], { fetcher: w.fetcher });
       const key = pick(init.lines, "attestation key");
+      for (const prefix of ["network ", "Reserve address ", "Funding address ", "fee cap ", "cold address ", "allow-list ", "funding coins ", "policy digest "]) assert.ok(init.lines.some((l) => l.startsWith(prefix)), `init prints ${prefix}`);
       const serverPolicy = join(dir, "server-policy.json");
       writeFileSync(serverPolicy, JSON.stringify({ ...base, attestationKey: key }));
       const ledger = join(dir, "ledger");
@@ -268,8 +269,22 @@ for (const net of ["regtest", "mainnet"] as Net[]) {
       assert.equal((await cli(["void", ...server, "--send", pick(r1.lines, "send")], deps)).code, 0);
       const r2 = await cli(["plan", ...server, "--request", rel("rel-2", 2), "--out", join(dir, "out")], deps);
       const s2 = pick(r2.lines, "send");
-      const verdict2 = pick((await operator("a", pick(r2.lines, "ledger head"), ["--request", join(dir, "rel-2.json"), "--psbt", pick(r2.lines, "psbt"), "--ledger-copy", join(ledger, "ledger.jsonl")])).lines, "verdict");
-      assert.equal((await cli(["attest", ...server, "--send", s2, "--stage", "a", "--verdict", verdict2], deps)).code, 0);
+      const r2args = ["--request", join(dir, "rel-2.json"), "--psbt", pick(r2.lines, "psbt"), "--ledger-copy", join(ledger, "ledger.jsonl")];
+      // --funding-allow: refused on mainnet; elsewhere its sha256 is printed and bound into the verdict.
+      const allowFile = join(dir, "funding-allow.json");
+      writeFileSync(allowFile, JSON.stringify(base.fundingAllow));
+      if (net === "mainnet") {
+        await assert.rejects(operator("a", pick(r2.lines, "ledger head"), [...r2args, "--funding-allow", allowFile]), /refused on mainnet/);
+        await assert.rejects(cli(["attest", ...server, "--send", s2, "--stage", "a", "--verdict", "a1." + "A".repeat(86), "--funding-allow-sha256", "0".repeat(64)], deps), /never on mainnet/);
+      }
+      const v2 = await operator("a", pick(r2.lines, "ledger head"), net === "mainnet" ? r2args : [...r2args, "--funding-allow", allowFile]);
+      const verdict2 = pick(v2.lines, "verdict");
+      if (net !== "mainnet") {
+        const fileSha = createHash("sha256").update(readFileSync(allowFile)).digest("hex");
+        assert.ok(v2.lines.some((l) => l.startsWith(`funding allow-list file sha256 ${fileSha}`)), v2.lines.join("\n"));
+        await assert.rejects(cli(["attest", ...server, "--send", s2, "--stage", "a", "--verdict", verdict2], deps), /does not match/);
+        assert.equal((await cli(["attest", ...server, "--send", s2, "--stage", "a", "--verdict", verdict2, "--funding-allow-sha256", fileSha], deps)).code, 0);
+      } else assert.equal((await cli(["attest", ...server, "--send", s2, "--stage", "a", "--verdict", verdict2], deps)).code, 0);
       assert.equal((await cli(["signing", ...server, "--send", s2, "--pass", "funding"], deps)).code, 0);
       const other = w.add(mk([{ txid: w.fund.txid, vout: 2 }], [{ value: 249_000n, script: w.F.scriptHex }]), w.state.tip + 1);
       w.state.tip += 6;

@@ -190,6 +190,7 @@ export function independentSource(flag: Flags, pf: PolicyFile, fetcher: typeof f
   if (pf.network === "mainnet") {
     if (facts !== "traced") throw new Error("on mainnet, verify-psbt uses only provenance tracing through the official explorer");
     if (flag["pins-indexer"] !== undefined) throw new Error("--pins-indexer is refused on mainnet");
+    if (flag["funding-allow"] !== undefined) throw new Error("--funding-allow is refused on mainnet: the funding coins come only from the pinned policy");
     if (flag.explorer !== undefined && flag.explorer !== official) throw new Error(`on mainnet the explorer is ${official} only`);
   }
   const explorer = typeof flag.explorer === "string" ? flag.explorer : official;
@@ -208,8 +209,13 @@ export function independentSource(flag: Flags, pf: PolicyFile, fetcher: typeof f
     if (head.hash !== expected.hash || head.seq !== expected.seq) throw new Error(`the ledger copy ends at ${head.seq}:${head.hash}, not the head ${expected.seq}:${expected.hash} you recorded`);
     for (const s of sends.values()) if (s.txid) engineChange.set(s.change, { funding: s.funding, items: s.items.length });
   }
-  const fundingAllow = typeof flag["funding-allow"] === "string" ? (JSON.parse(readFileSync(flag["funding-allow"], "utf8")) as string[]) : pf.fundingAllow;
+  const fundingAllow = flag["funding-allow"] === undefined ? pf.fundingAllow : (JSON.parse(readFileSync(need(flag, "funding-allow"), "utf8")) as string[]);
   return tracedIndependentFacts({ network: pf.network, chain, txs: explorerTxs(explorer, fetcher), decode: (script) => parseEnvelopes(script), allow: pf.allow, fundingAllow, engineChange });
+}
+
+/** The request digest a verdict signs when a separate funding allow-list file was used. */
+export function fundingAllowBound(requestDigestHex: string, fileSha256: string): string {
+  return canonicalDigest({ requestDigest: requestDigestHex, fundingAllowSha256: fileSha256 });
 }
 
 function headOf(flag: Flags): { seq: number; hash: string } {
@@ -257,12 +263,24 @@ async function verifyPsbt(flag: Flags, out: (line: string) => void, fetcher: typ
     const { sends } = replay(readFileSync(flag["ledger-copy"], "utf8").split("\n").filter((l) => l.length > 0));
     sentView = { ...EMPTY_LEDGER_VIEW, sentItem: viewOf(sends).sentItem };
   }
+  // Labels shown to the operator come from the pinned policy, never from the request or bundle.
+  for (const item of request.items) {
+    const row = pf.allow.find((r) => r.inscription === item.inscription);
+    if (row?.label) item.label = row.label;
+    else delete item.label;
+  }
   const problems = preflight(request, facts, pf.policy, { ledger: sentView });
   const values = { items: isSelfSpend(request) ? [] : request.items.map((i) => facts.items[i.outpoint]?.value ?? -1n), funding: facts.funding.value ?? -1n };
   const indexed = { ...facts.itemsIndexed, [request.funding]: facts.fundingIndexed };
   const expect = { request, values, caps: pf.policy.caps, changeFloor: pf.policy.changeFloor, indexed };
   const fee = feeFor(requestWeight(request), request.feeRateMilli);
-  const reqDigest = requestDigest(request as unknown as Record<string, unknown>);
+  // A separate funding allow-list (testnet4 and regtest only) is bound into the verdict through the request digest.
+  let reqDigest = requestDigest(request as unknown as Record<string, unknown>);
+  if (flag["funding-allow"] !== undefined) {
+    const fileSha = shaHex(readFileSync(need(flag, "funding-allow")));
+    out(`funding allow-list file sha256 ${fileSha} (give it to attest with --funding-allow-sha256)`);
+    reqDigest = fundingAllowBound(reqDigest, fileSha);
+  }
   let subject: string;
   let shown: Uint8Array;
   if (stage === "a") {
@@ -310,7 +328,16 @@ export async function run(args: string[], out: (line: string) => void = console.
     const { flag } = parseFlags(["init", ...args.slice(2)]);
     const pf = loadPolicy(need(flag, "policy"));
     const key = initOperator(need(flag, "config"), pf.digest, pf.network);
+    out(`network ${pf.network}`);
+    out(`Reserve address ${coinOfKey(pf.holderKey, pf.network).address}`);
+    out(`Funding address ${coinOfKey(pf.fundingKey, pf.network).address}`);
+    out(`fee cap ${String(pf.policy.caps.maxFee)} bits; fee-rate cap ${String(pf.policy.caps.maxFeeRateMilli)} milli-bits/WU; minimum rate ${pf.policy.minFeeRateMilli} milli-bits/WU`);
+    out(`cold address ${pf.policy.coldAddress ?? "none"}`);
+    out(`allow-list ${pf.allow.length} rows, sha256 ${canonicalDigest(pf.allow.map((r) => ({ ...r, value: String(r.value) })) as unknown as Record<string, unknown>)}`);
+    out(`funding coins ${pf.fundingAllow.length}: ${pf.fundingAllow.join(", ") || "none"}`);
+    out(`record txids ${pf.policy.recordTxids?.join(", ")}`);
     out(`policy digest ${pf.digest} pinned for ${pf.network}`);
+    out("Check every line above against what you expect before you use this key.");
     out(`attestation key ${key}`);
     out("Put this key in the server policy as attestationKey. It controls no funds; the private key stays on this computer.");
     return 0;
@@ -394,13 +421,15 @@ export async function run(args: string[], out: (line: string) => void = console.
         const stage = need(flag, "stage");
         if (stage !== "a" && stage !== "b") throw new Error("--stage is a or b");
         if (!pf.attestationKey) throw new Error("the policy has no attestationKey: set up verify-psbt first");
+        const allowSha = flag["funding-allow-sha256"];
+        if (allowSha !== undefined && (typeof allowSha !== "string" || !/^[0-9a-f]{64}$/.test(allowSha) || pf.network === "mainnet")) throw new Error("--funding-allow-sha256 is a sha256, and never on mainnet");
         const verdict = parseVerdict(need(flag, "verdict"));
         if (verdict.stage !== stage) throw new Error(`that verdict is for stage ${verdict.stage}`);
         const headHash = store.hashAt(verdict.headSeq);
         if (!headHash || verdict.headSeq < send.plannedSeq) throw new Error("the verdict names a ledger head this send was not planned under");
         const subject = stage === "a" ? send.psbtSha256 : send.rawtxSha256;
         if (!subject) throw new Error(`send ${send.sendId} is ${send.state}; there is nothing signed to attest`);
-        const fields = { stage, network: pf.network, subject, policyDigest: pf.digest, requestDigest: send.requestDigest, headHash } as const;
+        const fields = { stage, network: pf.network, subject, policyDigest: pf.digest, requestDigest: typeof allowSha === "string" ? fundingAllowBound(send.requestDigest, allowSha) : send.requestDigest, headHash } as const;
         if (!verdictValid(pf.attestationKey, fields, verdict.signature)) throw new Error(`the verdict does not match this send: do not ${stage === "a" ? "sign" : "send"}`);
         const text = need(flag, "verdict").replace(/\s+/g, "");
         if (stage === "a") store.append(send.sendId, "verified-a", { verdict: text, psbtSha256: send.psbtSha256 });
@@ -561,6 +590,8 @@ export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string
         if (send.state !== "conflicted") store.append(send.sendId, "conflicted", { input: where.input, spentBy: "another transaction" });
       } else if (where.kind === "parent-missing") {
         if (send.state !== "parent-missing") store.append(send.sendId, "parent-missing", { input: where.input });
+      } else if (where.kind === "unknown") {
+        out(`send ${s.sendId}: input ${where.input} is spent and every output too; without -txindex the node cannot say whether the send is in a block. Left as ${send.state}.`);
       }
     } catch (error) {
       failed += 1;
@@ -571,9 +602,9 @@ export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string
   return failed > 0 ? 1 : 0;
 }
 
-type Where = { kind: "block"; height: number; blockHash: string } | { kind: "mempool" } | { kind: "conflict"; input: string } | { kind: "parent-missing"; input: string } | { kind: "nowhere" };
+type Where = { kind: "block"; height: number; blockHash: string } | { kind: "mempool" } | { kind: "conflict"; input: string } | { kind: "parent-missing"; input: string } | { kind: "nowhere" } | { kind: "unknown"; input: string };
 
-async function locate(rpc: Rpc, send: Send, tip: number): Promise<Where> {
+export async function locate(rpc: Rpc, send: Send, tip: number): Promise<Where> {
   try {
     await rpc.call("getmempoolentry", [send.txid]);
     return { kind: "mempool" };
@@ -607,11 +638,19 @@ async function locate(rpc: Rpc, send: Send, tip: number): Promise<Where> {
       if (!parentKnown) return { kind: "parent-missing", input };
     }
     // An input is gone. If the send itself is in a block (all outputs spent), only -txindex shows it.
+    // Without -txindex the node cannot say whether the send is in a block with every output spent: that is unknown,
+    // never a conflict.
+    let noIndex = false;
     const tx = await rpc.call<{ blockhash?: string; confirmations?: number } | null>("getrawtransaction", [send.txid, true]).catch((error: Error) => {
-      if (/No such mempool or blockchain transaction|-txindex/i.test(error.message)) return null;
+      if (/-txindex/i.test(error.message)) {
+        noIndex = true;
+        return null;
+      }
+      if (/No such mempool or blockchain transaction/i.test(error.message)) return null;
       throw error;
     });
     if (tx?.blockhash && (tx.confirmations ?? 0) > 0) return { kind: "block", height: tip - (tx.confirmations as number) + 1, blockHash: tx.blockhash };
+    if (noIndex) return { kind: "unknown", input };
     return { kind: "conflict", input };
   }
   return { kind: "nowhere" };

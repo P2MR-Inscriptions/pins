@@ -63,6 +63,8 @@ export type Policy = {
   fundingConfirmations: number;
   changeFloor: bigint;
   mainnet: boolean;
+  /** P5: reveal txids of the collection's records (the genesis reveal, which also reveals the leaf list). */
+  recordTxids?: string[];
   /** P3: the collection view that must not change, when the caller pins one. */
   collection?: { root: string; supply: number; authentic: number } | null;
 };

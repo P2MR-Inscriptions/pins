@@ -97,6 +97,7 @@ export function loadPolicy(path: string): PolicyFile {
     collection: (p.collection as Policy["collection"]) ?? null,
   };
   if (typeof p.coldAddress === "string") policy.coldAddress = p.coldAddress;
+  if (Array.isArray(p.recordTxids)) policy.recordTxids = (p.recordTxids as unknown[]).map(String);
   return { policy, network, holderKey: String(p.holderKey), fundingKey: String(p.fundingKey), allow, fundingAllow: (p.fundingAllow as string[]) ?? [] };
 }
 

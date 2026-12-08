@@ -45,6 +45,13 @@ leaves, fee and change recomputed from the PSBT) and P18 (first-in-first-out map
 `finishTransfer` run P19 and P20 (every signature checked against the digest computed here; finalizing does not
 verify). Every check fails closed. The operator's computer runs all of them except the ledger rows P8 and P15.
 
+## Records are never gifts (P5)
+
+A P2MR Inscription is treated as a collection record when a field value contains a schema text the indexer reports in
+`/status.schemas`, or when it was revealed in one of the policy's `recordTxids` (the genesis reveal). The second rule is
+needed because the reference inscriber writes the leaf list with no field 5: like the indexer, the transfer finds it by
+the genesis reveal it shares. In a move the rule is inverted: the item must be exactly the listed record.
+
 ## Ledger
 
 `pins-transfer-ledger/2`: JSON lines, one ledger per holder address, one writer (a directory lock). Each line is

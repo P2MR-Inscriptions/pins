@@ -71,6 +71,7 @@ test("every preflight failure path", () => {
   const record = facts();
   record.inscriptions[ITEM[0].inscription].fields.push({ tag: 5, value: Buffer.from('{"schema":"pins-collection/1"}').toString("hex") });
   assert.ok(run(request(), record).includes("P5"));
+  assert.ok(run(request(), facts(), policy({ recordTxids: [ITEM[1].inscription.slice(0, 64)] })).includes("P5"));
   const spent = facts();
   spent.items[ITEM[0].outpoint] = { ...spent.items[ITEM[0].outpoint], mempoolSpent: true };
   assert.ok(run(request(), spent).includes("P6"));
@@ -134,6 +135,12 @@ test("record kinds come from the schema texts in the fields", () => {
   assert.equal(recordKindOf({ id: "x", contentType: "", flags: [], fields: [{ tag: 5, value: hex("pins-leaflist/1") }] }, schemas), "leaf-list");
   assert.equal(recordKindOf({ id: "x", contentType: "", flags: [], fields: [{ tag: 5, value: hex("pins-price/1") }] }, schemas), "record");
   assert.equal(recordKindOf({ id: "x", contentType: "image/png", flags: [], fields: [{ tag: 1, value: hex("image/png") }] }, schemas), null);
+  // The reference leaf list has no field 5: it is a record because it shares the genesis reveal.
+  const g = "15d6f9c48865b579f7d1144e4d2d71d905c6fe04458bebc814052a3e39a07784";
+  const leafList = { id: `${g}i1`, contentType: "application/octet-stream", flags: [], fields: [{ tag: 1, value: hex("application/octet-stream") }, { tag: 2, value: "01" }] };
+  assert.equal(recordKindOf(leafList, schemas), null);
+  assert.equal(recordKindOf(leafList, schemas, [g]), "leaf-list");
+  assert.equal(recordKindOf({ ...leafList, contentType: "image/png" }, schemas, [g]), "record");
 });
 
 test("plan, both passes, finish; tampering is caught", () => {

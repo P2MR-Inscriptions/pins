@@ -117,7 +117,7 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
     else if (fact.contentType !== row.contentType) add("P4", `Item ${label(i)} is not on the allow-list.`, i);
     // P5
     if (fact) {
-      const kind = recordKindOf(fact, facts.schemas);
+      const kind = recordKindOf(fact, facts.schemas, policy.recordTxids ?? []);
       if (request.kind === "move") {
         if (!row || !row.recordKind || kind !== row.recordKind) add("P5", `In a move, item ${label(i)} must be exactly the listed record.`, i);
       } else if (kind !== null) add("P5", `P2MR Inscription ${item.inscription} is a collection record and is never sent.`, i);

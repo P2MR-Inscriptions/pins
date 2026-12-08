@@ -102,11 +102,11 @@ let active: SaleCollectionConfig | null = null;
  * entry point before it imports signer/main.ts or signer/cli.ts; otherwise they read the file named by
  * <NAMESPACE>_SALE_COLLECTION.
  */
-export function useCollection(config: SaleCollectionConfig): void {
+export function setCollection(config: SaleCollectionConfig): void {
   active = collectionConfig(config);
 }
 
-/** The collection config of this process: the one given with useCollection, or the file named in the environment. */
+/** The collection config of this process: the one given with setCollection, or the file named in the environment. */
 export function activeCollection(env: Record<string, string | undefined>): SaleCollectionConfig {
   if (active) return active;
   const file = env[envName("SALE_COLLECTION")]?.trim();

@@ -490,7 +490,7 @@ function feedTerms(path: string): SaleTerms {
   return termsOf(terms);
 }
 
-/** The setup's command line (the header above). A site entry point may call it after useCollection. */
+/** The setup's command line (the header above). A site entry point may call it after setCollection. */
 export async function runSetup(argv: string[]): Promise<void> {
   const [command, ...rest] = argv;
   const { values } = parseArgs({

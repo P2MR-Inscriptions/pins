@@ -56,7 +56,7 @@ export function orderItems(secret: Buffer, saleCommitment: string, blockHashRpc:
   return { items: ordered, digest: orderDigest(ordered, orderDigestTag) };
 }
 
-/** The order tool's command line (the header above). A site entry point may call it after useCollection. */
+/** The order tool's command line (the header above). A site entry point may call it after setCollection. */
 export function runOrder(argv: string[]): void {
   const { values } = parseArgs({ args: argv, options: { collection: { type: "string" }, "secret-file": { type: "string" }, "sale-commitment": { type: "string" }, "block-hash": { type: "string" }, items: { type: "string" }, out: { type: "string" } } });
   for (const name of ["secret-file", "sale-commitment", "block-hash", "items", "out"] as const) if (!values[name]) throw new Error(`--${name} is required`);
@@ -65,7 +65,7 @@ export function runOrder(argv: string[]): void {
   if ((statSync(file).mode & 0o077) !== 0) throw new Error(`${file} can be read by other users; chmod 600 it`);
   const secret = Buffer.from(readFileSync(file, "utf8").trim(), "hex");
   const list = JSON.parse(readFileSync(values.items as string, "utf8")) as SaleItem[];
-  // The collection: --collection <file>, or the one a site entry point gave (useCollection), or <NAMESPACE>_SALE_COLLECTION.
+  // The collection: --collection <file>, or the one a site entry point gave (setCollection), or <NAMESPACE>_SALE_COLLECTION.
   const collection = values.collection ? loadCollectionConfig(values.collection) : activeCollection(process.env);
   const { items, digest } = orderItems(secret, values["sale-commitment"] as string, values["block-hash"] as string, list, collection.orderDigestTag);
   secret.fill(0);

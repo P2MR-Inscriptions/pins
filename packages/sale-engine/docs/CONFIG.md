@@ -40,7 +40,7 @@ The defaults suit one signer host of four cores: with `N` 1440 and `B` 30 the ad
 written to the feed fix the parameters for the sale; a signer refuses a feed whose terms differ from its own.
 
 Tools find the collection config in this order: `--collection <file>` (setup and order tools), a site entry point
-that calls `useCollection(config)`, then the file named by `PINS_SALE_COLLECTION`.
+that calls `setCollection(config)`, then the file named by `PINS_SALE_COLLECTION`.
 
 ## Settings
 

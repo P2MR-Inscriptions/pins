@@ -42,7 +42,7 @@ const refuse = (reason: string): never => {
 };
 
 const config = signerConfig(process.env);
-// The collection: from useCollection (a site entry point) or the file named by <NAMESPACE>_SALE_COLLECTION.
+// The collection: from setCollection (a site entry point) or the file named by <NAMESPACE>_SALE_COLLECTION.
 const COLLECTION = (() => {
   try {
     return activeCollection(process.env);

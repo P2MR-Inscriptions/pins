@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# The sale signer of procedure 2 (PINS-6 §6.2): holds K_hot and server_secret, answers only on its Unix socket,
+# and talks only to its own node (pins-sale-node.service) over loopback. It signs nothing but the deliveries of
+# commitments it has read on chain; there is no generic signing method.
+#
+# Users and groups (create them first; see packages/sale-engine/docs/RUNBOOK.md):
+#  pins-sale    the signer's user; member of qbit-sale-cookie only
+#   qbit-sale-cookie     can read the signer node's cookie; no other member
+#  sale-site    the site's group; may connect to the socket, nothing else
+# The store (/srv/sale-store) is on an encrypted (LUKS) volume, owned by pins-sale, mode 0700.
+[Unit]
+Description=Sale signer
+Requires=pins-sale-node.service
+After=pins-sale-node.service
+RequiresMountsFor=/srv/sale-store
+# A crash loop stops after 5 restarts in 600 s: the service stays failed until someone looks (docs/RUNBOOK.md, Monitoring).
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=pins-sale
+Group=pins-sale
+EnvironmentFile=/etc/pins-sale/sale-signer.env
+# Keys are systemd credentials, never environment variables or files the user can read elsewhere.
+LoadCredential=sale-hot-key:/etc/pins-sale/credentials/sale-hot-key
+LoadCredential=sale-server-secret:/etc/pins-sale/credentials/sale-server-secret
+Environment=PINS_SALE_COLLECTION=/etc/pins-sale/collection.json
+Environment=PINS_SALE_STORE=/srv/sale-store
+Environment=PINS_SALE_SOCKET=/run/pins-sale/sale.sock
+Environment=PINS_SALE_NODE_DATADIR=/srv/sale-node
+Environment=PINS_SALE_NODE_COOKIE=/run/qbit-sale-node/cookie
+ExecStart=/usr/bin/node --experimental-strip-types /opt/pins/packages/sale-engine/signer/main.ts
+WorkingDirectory=/opt/pins
+Restart=on-failure
+RestartSec=10
+# The socket directory: group sale-site, setgid, so the socket (created 0660 under UMask=0117) belongs to the
+# site's group too. Only the "+" line runs with privileges, before the service starts.
+RuntimeDirectory=pins-sale
+RuntimeDirectoryMode=2750
+ExecStartPre=+/bin/chgrp sale-site /run/pins-sale
+SupplementaryGroups=qbit-sale-cookie
+UMask=0117
+# No key in a core file or in swap; memory bounded (docs/SECURITY.md).
+LimitCORE=0
+MemorySwapMax=0
+MemoryMax=1500M
+TasksMax=64
+# Sandbox.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/srv/sale-store
+ReadOnlyPaths=/run/qbit-sale-node
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# The node is on loopback; nothing else is reachable.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# Node's JIT needs writable executable memory, so MemoryDenyWriteExecute is not set.
+
+[Install]
+WantedBy=multi-user.target

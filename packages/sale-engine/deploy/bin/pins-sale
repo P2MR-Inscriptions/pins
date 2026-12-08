@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# The sale signer's operator CLI (packages/sale-engine/signer/cli.ts): pins-sale status [--json] | stop | resume | record.
+# Run with sudo. It runs the CLI as the signer's user, with the signer's settings and its node cookie group, in a
+# transient unit, and returns the CLI's exit code (status: 0 OK, 1 WARNING, 2 CRITICAL). No key is read.
+exec systemd-run --quiet --wait --pipe --collect \
+  -p User=pins-sale \
+  -p SupplementaryGroups=qbit-sale-cookie \
+  -p EnvironmentFile=/etc/pins-sale/sale-signer.env \
+  -p Environment=PINS_SALE_COLLECTION=/etc/pins-sale/collection.json \
+  -p Environment=PINS_SALE_STORE=/srv/sale-store \
+  -p Environment=PINS_SALE_SOCKET=/run/pins-sale/sale.sock \
+  -p Environment=PINS_SALE_NODE_DATADIR=/srv/sale-node \
+  -p Environment=PINS_SALE_NODE_COOKIE=/run/qbit-sale-node/cookie \
+  -p WorkingDirectory=/opt/pins \
+  -p NoNewPrivileges=yes \
+  /usr/bin/node --experimental-strip-types packages/sale-engine/signer/cli.ts "$@"

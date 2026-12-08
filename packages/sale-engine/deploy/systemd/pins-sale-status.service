@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Read-only health check of the sale signer (cli.ts status). Started by pins-sale-status.timer. It exits 1 on
+# WARNING and 2 on CRITICAL, so the unit shows as failed; point OnFailure= at your own alert unit to be told.
+[Unit]
+Description=Sale signer status check
+After=pins-sale-signer.service
+RequiresMountsFor=/srv/sale-store
+
+[Service]
+Type=oneshot
+User=pins-sale
+SupplementaryGroups=qbit-sale-cookie
+EnvironmentFile=/etc/pins-sale/sale-signer.env
+# The same settings as pins-sale-signer.service.
+Environment=PINS_SALE_COLLECTION=/etc/pins-sale/collection.json
+Environment=PINS_SALE_STORE=/srv/sale-store
+Environment=PINS_SALE_SOCKET=/run/pins-sale/sale.sock
+Environment=PINS_SALE_NODE_DATADIR=/srv/sale-node
+Environment=PINS_SALE_NODE_COOKIE=/run/qbit-sale-node/cookie
+WorkingDirectory=/opt/pins
+ExecStart=/usr/bin/node --experimental-strip-types /opt/pins/packages/sale-engine/signer/cli.ts status
+# Hardening as pins-sale-signer.service (docs/SECURITY.md); read-only on everything, no key.
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# The signer's socket and the node on loopback only.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources

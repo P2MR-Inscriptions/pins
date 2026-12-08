@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Every CLI command end to end on a simulated chain (a fake node RPC, a fake indexer and a fake explorer behind an
+ * injected fetch): plan, verify-psbt a, attest a, both signing passes, signed, verify-psbt b on a wallet-finalized
+ * PSBT, attest b, broadcast, reconcile to final, release, void and status. Once on regtest with indexer facts, once on
+ * mainnet with traced facts from the (faked) official explorer and the mainnet gates on.
+ */
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { bytesToHex, finalizeP2mrPsbt, p2mrAddressFromPubkey, serializePsbt } from "@qbit-oss/protocol";
+import type { Rpc } from "../../indexer/rpc.ts";
+import { buildEnvelope, revealLeaf } from "../../inscriber/script.ts";
+import { coinOfKey } from "../keys.ts";
+import { readPsbt } from "../psbt.ts";
+import { parseRawTx, serializeTx, txidOfRaw, type RawTx } from "../rawtx.ts";
+import { fundingKey, fundingPair, holderKey, holderPair, otherPair, signInputs } from "../test/fixture.ts";
+import { run } from "./cli-transfer.ts";
+
+const hexBytes = (h: string) => Uint8Array.from((h.match(/../g) ?? []).map((x) => parseInt(x, 16)));
+const blockHash = (h: number) => createHash("sha256").update(`block ${h}`).digest("hex");
+const filler = (n: number) => n.toString(16).padStart(2, "0").repeat(32);
+
+function mk(inputs: { txid: string; vout: number; witness?: Uint8Array[] }[], outputs: { value: bigint; script: string }[]): RawTx {
+  const tx = { version: 2, locktime: 0, inputs: inputs.map((i) => ({ txid: i.txid, vout: i.vout, script: new Uint8Array(), sequence: 0xfffffffd, witness: i.witness ?? [] })), outputs: outputs.map((o) => ({ value: o.value, script: hexBytes(o.script) })) };
+  return { ...tx, txid: txidOfRaw(tx) };
+}
+
+type Net = "regtest" | "mainnet";
+
+function world(net: Net) {
+  const H = coinOfKey(holderKey, net);
+  const F = coinOfKey(fundingKey, net);
+  const leaf = revealLeaf(H.key, [buildEnvelope([{ tag: 1, value: new TextEncoder().encode("image/png") }], new Uint8Array([7]))]);
+  const txs = new Map<string, RawTx>();
+  const height = new Map<string, number>();
+  const add = (tx: RawTx, h: number | null) => {
+    txs.set(tx.txid, tx);
+    if (h !== null) height.set(tx.txid, h);
+    return tx;
+  };
+  const reveals = [0, 1].map((i) => {
+    const commit = add(mk([{ txid: filler(0x10 + i), vout: 0 }], [{ value: 10_000n, script: H.scriptHex }]), 80);
+    return add(mk([{ txid: commit.txid, vout: 0, witness: [new Uint8Array([0]), leaf, new Uint8Array([0xc0])] }], [{ value: 10_000n, script: H.scriptHex }]), 81);
+  });
+  const seed = add(mk([{ txid: filler(0x30), vout: 0 }], [{ value: 900_000n, script: F.scriptHex }]), 80);
+  const fund = add(mk([{ txid: seed.txid, vout: 0 }], [250_000n, 250_000n, 250_000n].map((value) => ({ value, script: F.scriptHex }))), 82);
+  const mempool = new Set<string>();
+  const state = { tip: 100 };
+  const spentBy = (txid: string, vout: number): { txid: string; vin: number } | null => {
+    for (const t of txs.values()) {
+      const vin = t.inputs.findIndex((x) => x.txid === txid && x.vout === vout);
+      if (vin >= 0 && (height.has(t.txid) || mempool.has(t.txid))) return { txid: t.txid, vin };
+    }
+    return null;
+  };
+  const confs = (txid: string) => (height.has(txid) ? state.tip - height.get(txid)! + 1 : 0);
+  const items = reveals.map((r, i) => ({ inscription: `${r.txid}i0`, outpoint: `${r.txid}:0`, label: `Item ${i + 1}` }));
+  const indexedRows = (outpoint: string) => {
+    const [txid, vout] = outpoint.split(":");
+    if (spentBy(txid, Number(vout))) return [];
+    const item = items.find((x) => x.outpoint === outpoint);
+    return item ? [{ id: item.inscription, location: { state: "located", offset: 0, txid, vout: Number(vout) } }] : [];
+  };
+  const tipHeader = () => `${state.tip}:${blockHash(state.tip)}`;
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "x-indexed-tip": tipHeader() } });
+  const text = (body: string, status = 200) => new Response(body, { status });
+  const fetcher = (async (input: string | URL) => {
+    const url = new URL(String(input));
+    const p = url.pathname;
+    if (url.host === "indexer.test") {
+      if (p === "/status") return json({ network: net, height: state.tip, hash: blockHash(state.tip), standards: [{ id: "PINS-1" }, { id: "PINS-3" }], schemas: { collection: "pins-collection/1", leafList: "pins-leaflist/1" } });
+      let m = /^\/output\/([0-9a-f]{64}:\d+)$/.exec(p);
+      if (m) {
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        return json({ known: true, inscriptions: offset > 0 ? [] : indexedRows(m[1]), total: indexedRows(m[1]).length });
+      }
+      m = /^\/inscription\/([0-9a-f]{64}i\d+)$/.exec(p);
+      if (m) return json({ id: m[1], contentType: "image/png", fields: [{ tag: 1, value: "696d6167652f706e67" }], flags: [] });
+      if (p === "/inscriptions") {
+        const owner = url.searchParams.get("owner");
+        const rows = owner === H.address && Number(url.searchParams.get("offset") ?? 0) === 0 ? items.flatMap((x) => indexedRows(x.outpoint).map((r) => ({ ...r, id: x.inscription }))) : [];
+        return json({ inscriptions: rows, total: rows.length });
+      }
+      return json({ error: "not found" }, 404);
+    }
+    if (url.host === "localhost:9" || url.host === "mempool.qbit.org") {
+      const api = p.replace(/^\/api/, "");
+      if (api === "/blocks/tip/height") return text(String(state.tip));
+      if (api === "/blocks/tip/hash") return text(blockHash(state.tip));
+      if (/^\/block\/[0-9a-f]{64}$/.test(api)) return json({ timestamp: Math.floor(Date.now() / 1000) - 60 });
+      let m = /^\/block-height\/(\d+)$/.exec(api);
+      if (m) return text(blockHash(Number(m[1])));
+      m = /^\/tx\/([0-9a-f]{64})\/hex$/.exec(api);
+      if (m) return txs.has(m[1]) ? text(bytesToHex(serializeTx(txs.get(m[1])!))) : text("", 404);
+      m = /^\/tx\/([0-9a-f]{64})\/status$/.exec(api);
+      if (m) return json(height.has(m[1]) ? { confirmed: true, block_height: height.get(m[1]) } : { confirmed: false });
+      m = /^\/tx\/([0-9a-f]{64})\/outspend\/(\d+)$/.exec(api);
+      if (m) {
+        const s = spentBy(m[1], Number(m[2]));
+        return json(s ? { spent: true, txid: s.txid, vin: s.vin, status: { confirmed: height.has(s.txid) } } : { spent: false });
+      }
+    }
+    return text("", 404);
+  }) as typeof fetch;
+  const rpc: Rpc = {
+    call: async <T>(method: string, params: unknown[] = []): Promise<T> => {
+      const [a, b, c] = params as [string, number, unknown];
+      switch (method) {
+        case "getblockchaininfo":
+          return { chain: net === "mainnet" ? "main" : "regtest", blocks: state.tip, headers: state.tip, initialblockdownload: false } as T;
+        case "getblockcount":
+          return state.tip as T;
+        case "getblockhash":
+          return blockHash(Number(a)) as T;
+        case "gettxout": {
+          const tx = txs.get(a);
+          const out = tx?.outputs[b];
+          if (!out || (!height.has(a) && !(c && mempool.has(a)))) return null as T;
+          const s = spentBy(a, b);
+          if (s && (height.has(s.txid) || c)) return null as T;
+          return { value: Number(out.value) / 1e8, scriptPubKey: { hex: bytesToHex(out.script) }, confirmations: confs(a), coinbase: false } as T;
+        }
+        case "testmempoolaccept": {
+          const raw = hexBytes((a as unknown as string[])[0]);
+          const tx = parseRawTx(raw);
+          let inValue = 0n;
+          for (const x of tx.inputs) inValue += txs.get(x.txid)!.outputs[x.vout].value;
+          const fee = inValue - tx.outputs.reduce((s, o) => s + o.value, 0n);
+          return [{ allowed: true, vsize: raw.length, fees: { base: Number(fee) / 1e8 } }] as T;
+        }
+        case "sendrawtransaction": {
+          const tx = parseRawTx(hexBytes(a));
+          txs.set(tx.txid, tx);
+          mempool.add(tx.txid);
+          return tx.txid as T;
+        }
+        case "getmempoolentry":
+          if (mempool.has(a)) return {} as T;
+          throw new Error("getmempoolentry failed: Transaction not in mempool");
+        case "getrawtransaction": {
+          if (!height.has(a)) throw new Error("getrawtransaction failed: No such mempool or blockchain transaction");
+          return { blockhash: blockHash(height.get(a)!), confirmations: confs(a), vin: txs.get(a)!.inputs.map((x) => ({ txid: x.txid, vout: x.vout })) } as T;
+        }
+        case "getblockheader": {
+          const h = [...Array(state.tip + 1).keys()].find((x) => blockHash(x) === a);
+          return { height: h, confirmations: h === undefined ? -1 : state.tip - h + 1 } as T;
+        }
+        default:
+          throw new Error(`unexpected RPC ${method}`);
+      }
+    },
+  };
+  const mine = (txid: string) => {
+    state.tip += 1;
+    mempool.delete(txid);
+    height.set(txid, state.tip);
+  };
+  return { H, F, items, fund, fetcher, rpc, state, mine, add, txs };
+}
+
+async function cli(args: string[], deps: { fetcher: typeof fetch; rpc?: Rpc }): Promise<{ code: number; lines: string[] }> {
+  const lines: string[] = [];
+  const code = await run(args, (l) => lines.push(l), deps);
+  return { code, lines };
+}
+const pick = (lines: string[], prefix: string) => {
+  const line = lines.find((l) => l.startsWith(prefix));
+  assert.ok(line, `no "${prefix}" in:\n${lines.join("\n")}`);
+  return line.slice(prefix.length).trim();
+};
+
+for (const net of ["regtest", "mainnet"] as Net[]) {
+  test(`CLI end to end on ${net}: every command, verdicts, broadcast, reconcile to final, release, void`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), `cli-${net}-`));
+    try {
+      const w = world(net);
+      const recipients = [p2mrAddressFromPubkey(otherPair.publicKey, net), p2mrAddressFromPubkey(new Uint8Array(otherPair.publicKey).reverse(), net)];
+      const base = {
+        network: net, holderKey, fundingKey, recordTxids: ["7".repeat(64)],
+        allow: w.items.map((x) => ({ inscription: x.inscription, outpoint: x.outpoint, contentType: "image/png", value: "10000", label: x.label })),
+        expectedHeld: w.items.map((x) => ({ inscription: x.inscription, outpoint: x.outpoint })),
+        fundingAllow: [0, 1, 2].map((v) => `${w.fund.txid}:${v}`),
+      };
+      const operatorPolicy = join(dir, "operator-policy.json");
+      writeFileSync(operatorPolicy, JSON.stringify(base));
+      const op = join(dir, "operator");
+      const init = await cli(["verify-psbt", "init", "--config", op, "--policy", operatorPolicy], { fetcher: w.fetcher });
+      const key = pick(init.lines, "attestation key");
+      const serverPolicy = join(dir, "server-policy.json");
+      writeFileSync(serverPolicy, JSON.stringify({ ...base, attestationKey: key }));
+      const ledger = join(dir, "ledger");
+      const server = ["--policy", serverPolicy, "--ledger", ledger, "--rpc", "http://127.0.0.1:1", "--indexer", "http://indexer.test"];
+      const deps = { fetcher: w.fetcher, rpc: w.rpc };
+      const operator = (stage: string, head: string, more: string[]) =>
+        cli(["verify-psbt", "--config", op, "--stage", stage, "--policy", operatorPolicy, "--ledger-head", head, ...(net === "regtest" ? ["--facts", "indexer", "--pins-indexer", "http://indexer.test", "--explorer", "http://localhost:9"] : []), ...more], { fetcher: w.fetcher });
+
+      // plan
+      const request = join(dir, "request.json");
+      writeFileSync(request, JSON.stringify({ requestId: "e2e-1", network: net, kind: "gift", items: w.items.map((x, i) => ({ ...x, recipient: recipients[i] })), funding: `${w.fund.txid}:0`, feeRateMilli: "1000" }));
+      const plan = await cli(["plan", ...server, "--request", request, "--out", join(dir, "out")], deps);
+      assert.equal(plan.code, 0, plan.lines.join("\n"));
+      assert.ok(!plan.lines.some((l) => /^(code|verdict) /.test(l)), "the server prints no code");
+      const send = pick(plan.lines, "send");
+      const psbtFile = pick(plan.lines, "psbt");
+      const head1 = pick(plan.lines, "ledger head");
+      // verify-psbt a on the operator's computer, then attest a; a forged or mismatched verdict is refused.
+      const a = await operator("a", head1, ["--request", request, "--psbt", psbtFile]);
+      assert.equal(a.code, 0, a.lines.join("\n"));
+      assert.match(pick(a.lines, "source:"), net === "mainnet" ? /traced/ : /indexer/);
+      const verdictA = pick(a.lines, "verdict");
+      const forged = verdictA.slice(0, -2) + (verdictA.endsWith("AA") ? "BA" : "AA");
+      await assert.rejects(cli(["attest", ...server, "--send", send, "--stage", "a", "--verdict", forged], deps), /does not match this send/);
+      await assert.rejects(cli(["attest", ...server, "--send", send, "--stage", "b", "--verdict", verdictA], deps), /for stage a/);
+      if (net === "mainnet") await assert.rejects(cli(["signing", ...server, "--send", send, "--pass", "holder"], deps), /verified-a/);
+      assert.equal((await cli(["attest", ...server, "--send", send, "--stage", "a", "--verdict", verdictA], deps)).code, 0);
+      // signing in two passes
+      assert.equal((await cli(["signing", ...server, "--send", send, "--pass", "holder"], deps)).code, 0);
+      const pass1 = signInputs(readPsbt(readFileSync(psbtFile)), [0, 1], holderPair, coinOfKey(holderKey, net));
+      writeFileSync(join(dir, "pass1.psbt"), serializePsbt(pass1));
+      assert.equal((await cli(["holder-signed", ...server, "--send", send, "--psbt", join(dir, "pass1.psbt")], deps)).code, 0);
+      assert.equal((await cli(["signing", ...server, "--send", send, "--pass", "funding"], deps)).code, 0);
+      const pass2 = finalizeP2mrPsbt(signInputs(pass1, [2], fundingPair, coinOfKey(fundingKey, net)));
+      writeFileSync(join(dir, "pass2.psbt"), serializePsbt(pass2));
+      const signed = await cli(["signed", ...server, "--send", send, "--psbt", join(dir, "pass2.psbt")], deps);
+      assert.equal(signed.code, 0, signed.lines.join("\n"));
+      assert.ok(!signed.lines.some((l) => /^code /.test(l)));
+      if (net === "mainnet") await assert.rejects(cli(["broadcast", ...server, "--send", send], deps), /verified-b/);
+      // verify-psbt b on the wallet-finalized PSBT, then attest b
+      const status1 = await cli(["status", "--ledger", ledger], deps);
+      assert.equal(pick(status1.lines, "network"), net);
+      const b = await operator("b", pick(status1.lines, "head"), ["--request", request, "--psbt", join(dir, "pass2.psbt")]);
+      assert.equal(b.code, 0, b.lines.join("\n"));
+      assert.equal(pick(b.lines, "signed transaction sha256"), pick(signed.lines, "raw transaction sha256"));
+      assert.equal((await cli(["attest", ...server, "--send", send, "--stage", "b", "--verdict", pick(b.lines, "verdict")], deps)).code, 0);
+      // broadcast, then reconcile: seen, confirmed, final
+      const sent = await cli(["broadcast", ...server, "--send", send], deps);
+      assert.equal(sent.code, 0, sent.lines.join("\n"));
+      const txid = pick(sent.lines, "broadcast");
+      assert.equal((await cli(["reconcile", ...server], deps)).code, 0);
+      w.mine(txid);
+      assert.equal((await cli(["reconcile", ...server], deps)).code, 0);
+      w.state.tip += 5;
+      assert.equal((await cli(["reconcile", ...server], deps)).code, 0);
+      const status2 = await cli(["status", "--ledger", ledger], deps);
+      assert.ok(status2.lines.some((l) => l.startsWith(send) && / final /.test(l)), status2.lines.join("\n"));
+      // A release send planned on another coin is voided; a third is released by a 6-deep spend of its coin.
+      const rel = (id: string, vout: number) => {
+        const file = join(dir, `${id}.json`);
+        writeFileSync(file, JSON.stringify({ requestId: id, network: net, kind: "release", items: [], funding: `${w.fund.txid}:${vout}`, feeRateMilli: "1000" }));
+        return file;
+      };
+      const r1 = await cli(["plan", ...server, "--request", rel("rel-1", 1), "--out", join(dir, "out")], deps);
+      assert.equal(r1.code, 0, r1.lines.join("\n"));
+      assert.equal((await cli(["void", ...server, "--send", pick(r1.lines, "send")], deps)).code, 0);
+      const r2 = await cli(["plan", ...server, "--request", rel("rel-2", 2), "--out", join(dir, "out")], deps);
+      const s2 = pick(r2.lines, "send");
+      const verdict2 = pick((await operator("a", pick(r2.lines, "ledger head"), ["--request", join(dir, "rel-2.json"), "--psbt", pick(r2.lines, "psbt"), "--ledger-copy", join(ledger, "ledger.jsonl")])).lines, "verdict");
+      assert.equal((await cli(["attest", ...server, "--send", s2, "--stage", "a", "--verdict", verdict2], deps)).code, 0);
+      assert.equal((await cli(["signing", ...server, "--send", s2, "--pass", "funding"], deps)).code, 0);
+      const other = w.add(mk([{ txid: w.fund.txid, vout: 2 }], [{ value: 249_000n, script: w.F.scriptHex }]), w.state.tip + 1);
+      w.state.tip += 6;
+      const released = await cli(["release", ...server, "--send", s2, "--spent-by", other.txid, "--block", blockHash(w.state.tip - 5)], deps);
+      assert.equal(released.code, 0, released.lines.join("\n"));
+      // reconcile records the conflict of nothing left; status lists every send.
+      const status3 = await cli(["status", "--ledger", ledger], deps);
+      assert.deepEqual(status3.lines.slice(2).map((l) => l.split(" ")[2]).sort(), ["final", "released", "voided"]);
+      // The ledger is this network's: another network's policy is refused.
+      const otherNet = join(dir, "other.json");
+      writeFileSync(otherNet, JSON.stringify({ ...base, network: net === "mainnet" ? "testnet4" : "mainnet" }));
+      await assert.rejects(cli(["reconcile", "--policy", otherNet, "--ledger", ledger, "--rpc", "http://127.0.0.1:1"], deps), /this ledger is for/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

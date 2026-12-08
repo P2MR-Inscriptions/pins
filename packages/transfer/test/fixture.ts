@@ -28,8 +28,8 @@ export function request(over: Partial<TransferRequest> = {}): TransferRequest {
     holderKey,
     fundingKey,
     items: [
-      { inscription: ITEM[0].inscription, outpoint: ITEM[0].outpoint, recipient: recipientA, label: "Flatbit #1" },
-      { inscription: ITEM[1].inscription, outpoint: ITEM[1].outpoint, recipient: recipientB, label: "Flatbit #2" },
+      { inscription: ITEM[0].inscription, outpoint: ITEM[0].outpoint, recipient: recipientA, label: "Item 1" },
+      { inscription: ITEM[1].inscription, outpoint: ITEM[1].outpoint, recipient: recipientB, label: "Item 2" },
     ],
     funding: FUNDING_OUT,
     feeRateMilli: 1000n,

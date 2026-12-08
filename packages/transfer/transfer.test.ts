@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { verify } from "@qbit-oss/pqc";
 import type { Problem } from "./types.ts";
-import { bytesToHex, serializePsbt } from "@qbit-oss/protocol";
+import { finalizeP2mrPsbt, serializePsbt } from "@qbit-oss/protocol";
 import {
   DEFAULT_MAX_FEE, DEFAULT_MAX_FEE_RATE_MILLI, EMPTY_LEDGER_VIEW, TRANSFER_MAX_ITEMS, blocking, buildTransferPsbt, capFromText, checkHolderPass,
   feeFor, finishTransfer, itemCap, maxFeeRateQbtPerKvb, planTransfer, preflight, readPsbt, recordKindOf, resolveCaps, transferWeight,
-  verifyTransferPsbt, weight, groupCode,
+  verifyTransferPsbt, weight, checkSignedTransaction, printout,
 } from "./index.ts";
 import { FUNDING_OUT, ITEM, facts, fundingPair, holder, holderPair, otherPair, policy, recipientA, recipientB, request, signInputs, funding } from "./test/fixture.ts";
 
@@ -136,7 +136,7 @@ test("record kinds come from the schema texts in the fields", () => {
   assert.equal(recordKindOf({ id: "x", contentType: "", flags: [], fields: [{ tag: 5, value: hex("pins-price/1") }] }, schemas), "record");
   assert.equal(recordKindOf({ id: "x", contentType: "image/png", flags: [], fields: [{ tag: 1, value: hex("image/png") }] }, schemas), null);
   // The reference leaf list has no field 5: it is a record because it shares the genesis reveal.
-  const g = "15d6f9c48865b579f7d1144e4d2d71d905c6fe04458bebc814052a3e39a07784";
+  const g = "7".repeat(64);
   const leafList = { id: `${g}i1`, contentType: "application/octet-stream", flags: [], fields: [{ tag: 1, value: hex("application/octet-stream") }, { tag: 2, value: "01" }] };
   assert.equal(recordKindOf(leafList, schemas), null);
   assert.equal(recordKindOf(leafList, schemas, [g]), "leaf-list");
@@ -149,7 +149,12 @@ test("plan, both passes, finish; tampering is caught", () => {
   assert.ok(plan.ok, JSON.stringify(plan.problems));
   if (!plan.ok) return;
   assert.equal(plan.built.fee, feeFor(transferWeight(2), 1000n));
-  assert.match(groupCode(plan.built.codeA), /^[0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4} [0-9a-f]{4}$/);
+  // The printout names every input, every output, the digests, the caps and any override.
+  const lines = printout(plan.built.psbt, { ...r, acceptDuplicateRecipients: true }, plan.built.fee, { caps: policy().caps, policyDigest: "a".repeat(64), requestDigest: "b".repeat(64) });
+  assert.equal(lines[0], "!!! OVERRIDE: DUPLICATE RECIPIENTS ALLOWED !!!");
+  for (const text of [`input 0  ${ITEM[0].outpoint}  item Item 1`, `input 2  ${FUNDING_OUT}  funding`, `output 0  Item 1  ->  ${recipientA}`, "policy digest  " + "a".repeat(64), "caps: fee 250000 bits, rate 5 bits/WU"]) {
+    assert.ok(lines.some((l) => l.startsWith(text)), `${text} in ${lines.join(" | ")}`);
+  }
   const expect = { request: r, values: plan.values, caps: policy().caps, changeFloor: 2_855n };
   assert.deepEqual(verifyTransferPsbt(plan.built.psbt, expect), []);
   // A different request does not match.
@@ -175,11 +180,54 @@ test("plan, both passes, finish; tampering is caught", () => {
   assert.equal(finishTransfer(serializePsbt(pass1), r, plan.built.unsignedTxid, plan.built.fee, 1000n, verify).ok, false);
   const done = finishTransfer(serializePsbt(early), r, plan.built.unsignedTxid, plan.built.fee, 1000n, verify);
   assert.ok(done.ok, done.ok ? "" : JSON.stringify(done.problems));
-  if (done.ok) {
-    assert.equal(done.txid, plan.built.unsignedTxid);
-    assert.ok(done.rawtx.length <= transferWeight(2));
-    assert.notEqual(done.codeB, plan.built.codeA);
-  }
+  if (!done.ok) return;
+  assert.equal(done.txid, plan.built.unsignedTxid);
+  assert.ok(done.rawtx.length <= transferWeight(2));
+  // Stage B: the raw transaction, and a wallet-finalized PSBT, both pass; the finalized PSBT gives the same bytes.
+  const stageB = checkSignedTransaction(done.rawtx, r, plan.values, 1000n, verify);
+  assert.ok(stageB.ok, stageB.ok ? "" : JSON.stringify(stageB.problems));
+  const finalized = serializePsbt(finalizeP2mrPsbt(early));
+  const again = finishTransfer(finalized, r, plan.built.unsignedTxid, plan.built.fee, 1000n, verify);
+  assert.ok(again.ok && again.rawtxSha256 === done.rawtxSha256);
+  // A changed output after signing: another transaction.
+  const changed = Uint8Array.from(done.rawtx);
+  const at = changed.length - 4 - 40;
+  changed[at] ^= 1;
+  const tampered = checkSignedTransaction(changed, r, plan.values, 1000n, verify);
+  assert.equal(tampered.ok, false);
+  // A swapped signature (input 0's on input 1): the leaf matches, the signature does not.
+  const swappedSig = checkSignedTransaction(done.rawtx, { ...r, items: [r.items[1], r.items[0]] }, { ...plan.values, items: [plan.values.items[1], plan.values.items[0]] }, 1000n, verify);
+  assert.equal(swappedSig.ok, false);
+  // An output changed after pass 1 is a different transaction: pass 2 refuses it.
+  const after = readPsbt(serializePsbt(pass1));
+  const edited = buildTransferPsbt({ ...r, items: [{ ...r.items[0], recipient: recipientB }, r.items[1]] }, plan.values);
+  assert.notEqual(edited.unsignedTxid, plan.built.unsignedTxid);
+  assert.deepEqual(codes(checkHolderPass(edited.psbt, r, plan.built.unsignedTxid, verify)), ["P19"]);
+  assert.ok(after);
+});
+
+test("move: one record to a P2MR cold address that is neither holder nor funding", () => {
+  const leaf = `${"7".repeat(64)}i1`;
+  const leafOut = `${"7".repeat(64)}:1`;
+  const row = { inscription: leaf, outpoint: leafOut, contentType: "application/octet-stream", value: 10_000n, recordKind: "leaf-list" as const };
+  const f = facts();
+  f.items[leafOut] = { ...f.items[ITEM[0].outpoint], outpoint: leafOut };
+  f.itemsIndexed[leafOut] = { outpoint: leafOut, known: true, rows: [{ id: leaf, offset: "0", state: "located" }] };
+  f.inscriptions[leaf] = { id: leaf, contentType: "application/octet-stream", fields: [{ tag: 1, value: "6170706c69636174696f6e2f6f637465742d73747265616d" }], flags: [] };
+  f.holderHeld = [...(f.holderHeld ?? []), { inscription: leaf, outpoint: leafOut }];
+  const pol = policy({ allow: [...policy().allow, row], coldAddress: recipientB, recordTxids: ["7".repeat(64)] });
+  const move = request({ kind: "move", requestId: "mv", items: [{ inscription: leaf, outpoint: leafOut, recipient: recipientB }] });
+  const moveCodes = (r: typeof move, x: typeof f, p: typeof pol) => codes(preflight(r, x, p, { ledger: EMPTY_LEDGER_VIEW }));
+  const plan = planTransfer(move, f, pol, EMPTY_LEDGER_VIEW);
+  assert.ok(plan.ok, JSON.stringify(plan.ok ? [] : plan.problems));
+  if (!plan.ok) return;
+  const signed = signInputs(signInputs(readPsbt(plan.built.psbt), [0], holderPair, holder), [1], fundingPair, funding);
+  const done = finishTransfer(serializePsbt(signed), move, plan.built.unsignedTxid, plan.built.fee, 1000n, verify);
+  assert.ok(done.ok);
+  // Two records in one move, or a cold address that is the holder or the funding address: refused.
+  assert.ok(moveCodes({ ...move, items: [...move.items, { inscription: ITEM[0].inscription, outpoint: ITEM[0].outpoint, recipient: recipientB }] }, f, pol).includes("kind"));
+  assert.ok(moveCodes(move, f, { ...pol, coldAddress: holder.address }).includes("kind"));
+  assert.ok(moveCodes(move, f, { ...pol, coldAddress: funding.address }).includes("kind"));
 });
 
 test("release and cpfp are self-spends of one funding coin", () => {
@@ -195,5 +243,4 @@ test("release and cpfp are self-spends of one funding coin", () => {
   assert.deepEqual(codes(preflight(cpfp, facts({ funding: { ...facts().funding, confirmations: 0 } }), policy(), { ledger: EMPTY_LEDGER_VIEW })), []);
   assert.ok(codes(preflight(cpfp, facts(), policy(), { ledger: EMPTY_LEDGER_VIEW })).includes("P13"));
   assert.throws(() => buildTransferPsbt(release, { items: [], funding: 5_000n }));
-  assert.equal(bytesToHex(holder.key).length, 64);
 });

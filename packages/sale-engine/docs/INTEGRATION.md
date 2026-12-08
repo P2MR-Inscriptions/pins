@@ -23,9 +23,48 @@ says what each must do and which helpers to use. Every helper is pure TypeScript
 - **Serve the feed** in pages of `{ schema, from, length, entries }` so `buyer/feed-client.ts` can read it.
 - Keep a switch that closes the sale page without touching the signer, for maintenance.
 
+### Public status
+
+The signer's `status` answer is for the operator. It holds `items` (`total`, `free`, `held`, `delivered`,
+`withdrawn`), `commitments`, `templates`, `halted` (the halt reason, which can name files of the store), `stopped`,
+`scanned`, `unsoldAddress` and an `operator` block (tip, queue, signing rate, oldest purchase, last error text,
+`remaining` and `soldOut`). Never send it to the browser as it is. Build the public status on the server from it:
+
+| Public field | From the signer's status |
+| --- | --- |
+| `sold` | `items.delivered + items.held` |
+| `salePieces` | `items.total` |
+| `soldOut` | `items.free === 0` |
+| `remaining` | `operator.remaining` when it is a whole number of 0 or more, else `null` |
+| `open` | the open conditions below |
+| `reason` | one fixed sentence of your own: "The sale is paused.", "The sale has ended.", "Sold out." or "The sale is not open right now." |
+
+Publish only these (with the price, `q_max` and `cap` from the pinned terms). Never publish `halted`, the
+`operator` block, the last error, `unsoldAddress` or any path; keep them for an admin page behind a login.
+`saleProgress(status, supply)` takes exactly `{ sold, salePieces, soldOut, remaining }`; passing the signer's raw
+status gives wrong counts.
+
+### When the sale page is open
+
+Open the sale (show the quantity picker and ask for templates) only when all of these hold, and read them again
+before every template request:
+
+1. Your maintenance switch is on.
+2. The signer answered `status` just now (a `SignerUnavailable` closes the sale: "The sale is paused.").
+3. `halted` is null ("The sale is paused." otherwise) and `stopped` is false ("The sale has ended.").
+4. The signer's `unsoldAddress` is the one you expect.
+5. The feed reads, validates, and extends the feed you read before.
+6. `pinnedTermsProblems` finds nothing: the feed's terms are the pinned terms for this network.
+7. Your indexer shows the collection, and the feed's `collection_root` and `price_bits` match its genesis and its
+   first valid price record.
+8. `items.free > 0` ("Sold out." otherwise).
+
+When `operator.remaining` is 0 but items are still free, the sale is open but every item is reserved by open
+purchases: show it as reserved, not sold out.
+
 ## Sale page
 
-1. Show the price and progress from the public status: `buyer/progress.ts` `saleProgress(status, supply)` gives
+1. Show the price and progress from the public status above: `buyer/progress.ts` `saleProgress(status, supply)` gives
    `sold`, `left`, `percent`, `soldOut`, `reserved` and `almostSoldOut`; `maxQuantity(q_max, cap, left)` bounds
    the quantity picker. Say "sold out" only when `soldOut` is true; when `reserved` is true, every remaining item is
    held by purchases that are still open, and some may come back.

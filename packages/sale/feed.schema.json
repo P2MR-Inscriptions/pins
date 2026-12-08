@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pins-sale-feed/1",
+  "title": "PINS committed-purchase template feed, version 1",
+  "description": "The public, append-only template feed of a PINS-6 §6.2 sale. Entry 0 is the sale terms; every later entry is a template, or, last and at most once, 'sale stopped'. hash is the SHA-256 of the canonical JSON of the entry without hash; prev is the hash of the entry before it (null for entry 0). packages/sale/feed.ts checks what a schema cannot: the hashes, seq, the order of kinds, the terms rules and unique template ids. Amounts in bits are decimal strings.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "entries"],
+  "properties": {
+    "schema": { "const": "pins-sale-feed/1" },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "prefixItems": [{ "$ref": "#/$defs/termsEntry" }],
+      "items": { "oneOf": [{ "$ref": "#/$defs/templateEntry" }, { "$ref": "#/$defs/stoppedEntry" }] }
+    }
+  },
+  "$defs": {
+    "hex32": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "script": { "type": "string", "pattern": "^5220[0-9a-f]{64}$", "description": "A P2MR output script, hex." },
+    "bits": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,15})$" },
+    "u16": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "seq": { "type": "integer", "minimum": 0 },
+    "termsEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "prev", "hash", "kind", "terms"],
+      "properties": {
+        "seq": { "const": 0 },
+        "prev": { "type": "null" },
+        "hash": { "$ref": "#/$defs/hex32" },
+        "kind": { "const": "terms" },
+        "terms": { "$ref": "#/$defs/terms" }
+      }
+    },
+    "terms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["procedure", "network", "collection_root", "price_bits", "v_U", "R_v", "K_hot", "K_cold", "S_item", "PAD", "q_max", "cap", "d", "N", "M", "B", "E"],
+      "properties": {
+        "procedure": { "const": 2 },
+        "network": { "enum": ["mainnet", "testnet4", "regtest"] },
+        "collection_root": { "$ref": "#/$defs/hex32" },
+        "price_bits": { "$ref": "#/$defs/bits" },
+        "v_U": { "$ref": "#/$defs/bits" },
+        "R_v": { "$ref": "#/$defs/script" },
+        "K_hot": { "$ref": "#/$defs/hex32" },
+        "K_cold": { "$ref": "#/$defs/hex32" },
+        "S_item": { "$ref": "#/$defs/script" },
+        "PAD": { "$ref": "#/$defs/bits" },
+        "q_max": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "cap": { "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 1, "maximum": 1000000 }] },
+        "d": { "$ref": "#/$defs/u16" },
+        "N": { "$ref": "#/$defs/u16" },
+        "M": { "$ref": "#/$defs/u16" },
+        "B": { "$ref": "#/$defs/u16" },
+        "E": { "$ref": "#/$defs/u16" }
+      }
+    },
+    "templateEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "prev", "hash", "kind", "template"],
+      "properties": {
+        "seq": { "$ref": "#/$defs/seq" },
+        "prev": { "$ref": "#/$defs/hex32" },
+        "hash": { "$ref": "#/$defs/hex32" },
+        "kind": { "const": "template" },
+        "template": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["template_id", "q", "R_r", "R_b", "h_issue", "F_1", "f_P", "f_F", "H_r"],
+          "properties": {
+            "template_id": { "$ref": "#/$defs/hex32" },
+            "q": { "type": "integer", "minimum": 1, "maximum": 10000 },
+            "R_r": { "$ref": "#/$defs/script" },
+            "R_b": { "$ref": "#/$defs/script" },
+            "h_issue": { "type": "integer", "minimum": 0, "maximum": 100000000 },
+            "F_1": { "$ref": "#/$defs/bits" },
+            "f_P": { "$ref": "#/$defs/bits" },
+            "f_F": { "$ref": "#/$defs/bits" },
+            "H_r": { "$ref": "#/$defs/hex32" }
+          }
+        }
+      }
+    },
+    "stoppedEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "prev", "hash", "kind", "height"],
+      "properties": {
+        "seq": { "$ref": "#/$defs/seq" },
+        "prev": { "$ref": "#/$defs/hex32" },
+        "hash": { "$ref": "#/$defs/hex32" },
+        "kind": { "const": "sale stopped" },
+        "height": { "type": "integer", "minimum": 0, "maximum": 100000000 }
+      }
+    }
+  }
+}

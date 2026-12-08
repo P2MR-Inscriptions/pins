@@ -138,6 +138,86 @@ At the close of a sale, the sale items nobody bought go to the `unsold_address` 
 
 By first in, first out (PINS-3 §3), the bits of input `i` are the bits of output `i`, so every P2MR Inscription of an item keeps its offset, and the fee coin, last, puts no bit into an item output. The fee coin must hold no P2MR Inscription: the library cannot see that, so the caller checks it with the indexer's `/output/{txid}:{vout}`. `unsold-transfer` of the inscriber is the command line of this module, and [Close the sale](../../docs/guides/SALE-AND-TRADE.md#close-the-sale) walks through it. `unsold.test.ts` covers it with the real FIFO function of `checks.ts` and the size measured on Qbit Core v1.0.1.
 
+## The committed purchase (`committed.ts`, `committed-buyer.ts`, `feed.ts`, `sale-record.ts`)
+
+Procedure 2 of a primary sale, PINS-6 §6.2. It is OPTIONAL: procedure 1 above (`primarySalePsbt`, `checkPurchasePsbt`, the unsold transfer) is unchanged and stays valid. Like the rest of this package, the code builds and checks bytes. It opens no socket, holds no key, signs nothing and broadcasts nothing. A sale signer builds what it signs with it; buyer software rebuilds what it is shown with it. It runs in Node.js and in a browser page. Hashing comes from `@noble/hashes` (`sha256.ts` only wraps it); no hashing code is written here.
+
+| Function | PINS-6 | What it gives |
+|---|---|---|
+| `itemScript(K_hot, K_cold)` | §6.2.4 | `L_sale`, `L_sweep`, the root, `S_item` and both control blocks |
+| `checkTerms(terms)` | §6.2.2 | the rules on the terms, including `d + 2·B + M < N` and a `q_max` whose delivery fits in 400,000 bytes |
+| `deliverySize`, `minimumF1`, `feeF1`, `minimumRefundFee`, `refundSizes` | §6.2.7 | the sizes from the fixed witness lengths and the fee minimums. `feeF1` takes a fee estimate and never goes under the minimum |
+| `checkTemplate(terms, template)` | §6.2.5, §6.2.7 | the rules on one template: `q`, the scripts, `F_1`, `f_P`, `f_F` and the refund outputs |
+| `buildCommitted(terms, template)` | §6.2.5 to §6.2.8 | every leaf, tree, control block, delivery shape and refund of the template, and the two commitment outputs |
+| `isCommitmentOf`, `checkCommitment` | §6.2.6 | whether a transaction is a commitment of the template |
+| `deliveryTx`, `hotMessages`, `assembleDelivery`, `checkDeliveryFifo` | §6.2.7, §6.2.9 | the unsigned delivery of a tier for chosen items, the `q+2` messages the hot key signs, the signed delivery, and the FIFO check that each item lands at offset 0 of its receive output |
+| `coldMessage(terms, item)` | §6.2.4 item 7 | the `0x83` message the cold key signs once per item, offline |
+| `refundTx`, `refundKindOf`, `refundSecret` | §6.2.5, §6.2.8 | the four refunds (a refund now needs the `s_r` whose hash is `H_r`), and the recommended `s_r` |
+| `transferTx`, `checkTransfer`, `migrationMessages`, `sweepMessages` | §6.2.4 | the migration and the sweep, item `i` at input `i` to output `i`, and their preflight |
+| `checkCommittedPurchase(input)` | §6.2.13 | every check buyer software runs before the buyer signs (below) |
+| `validateFeed`, `feedExtends`, `appendEntry` | §6.2.5 | the template feed (below) |
+| `assignNext(order, taken, q)` | PINS-5 §8.4 | the first `q` items of `order` that are free; an assigned item is never free again |
+| `auditSaleRecord(record, order, chain)` | §6.2.14 | the four audit steps of the sale record `pins-sale-record/1` against the chain |
+
+Every builder is checked byte for byte against the regtest record of PINS-6 §6.2 (`committed.test.ts`): the item script, every leaf and control block of TV6-5 and TV6-6, the three tiers of each delivery, the refunds of TV6-7 and TV6-8, the two migrations of TV6-4 and the sweep of TV6-9. Each signature in the record verifies over the message the builders compute.
+
+### Preflight of a migration and a sweep
+
+`checkTransfer` refuses to build a migration or a sweep unless the item output script is P2MR and is not the script the items are at now, the funding input is confirmed and its script known, and, with facts from your own node and indexer, each item input is unspent, holds exactly `v_U` bits at the expected script and carries exactly one inscribed bit, at offset 0; the funding input carries no inscribed bit; the change is above dust and does not go to the item script; FIFO takes each item to offset 0 of its own output and no inscribed bit to the fee or the change; and the transaction, witnesses included, is at most 400,000 bytes. An unknown fact is a refusal. `K_sale` and `K_cold` sign these transactions with `SIGHASH_DEFAULT` over the whole transaction; the code gives no `0x83` message for them.
+
+### Buyer checks (`checkCommittedPurchase`)
+
+Before the buyer signs a commitment, `checkCommittedPurchase` takes the feed, the template id, the wallet's network, what the buyer asked for (`q`, the receive address and the return script) and, when the buyer software has them, the values of the terms it holds from another source, the chain tip, the unsigned commitment and an indexer lookup. It then:
+
+1. validates the feed and, given an earlier read, that the new one extends it; refuses a feed with a `sale stopped` entry and a template that is not in it;
+2. rebuilds every leaf, root, output script and transaction from the feed's terms and the template, and takes none of them from the server;
+3. checks that every delivery pays `PAD` and the unused fee reserve to `R_b`, exactly `price_bits` to `R_v` at outputs 1 to `q`, `v_U` to `R_r` at outputs `q+1` to `2q`, and nothing else, and that every refund pays `R_b` only;
+4. checks the receive address as in §4.3 (P2MR, the wallet's network, not a script that holds unsold items, not `S_item`), and that the template carries what was asked;
+5. refuses a template that can no longer be confirmed in time (`h_issue + E`);
+6. checks that outputs 0 and 1 of the commitment are exactly the two commitment outputs, that every other output is P2MR and not dust, `OP_RETURN` or PayToAnchor (§4.4 item 4), and that none of its inputs carries a P2MR Inscription;
+7. returns the amounts to show (the total locked, the fee of each tier, what each outcome returns) and what the buyer software keeps on its own: the template, the hash of the terms entry and the feed head.
+
+It fails closed: a check that could not run makes `ok` false unless the caller names it in `verifiedElsewhere` because it verified that fact another way. Each entry of `notChecked` has a name: `tip`, `commitment`, `indexer` (no indexer, or an input it does not know), and `expected-K_hot`, `expected-R_v`, `expected-N` and `expected-collection_root` for a value that was not given in `expected` and so was only the feed's word for it (§6.2.13 item 3).
+
+### The template feed (`pins-sale-feed/1`)
+
+PINS-6 §6.2.5 requires a public, append-only feed and leaves its format to the issuer. `feed.ts` and `feed.schema.json` define the format of this repository. A feed is `{ "schema": "pins-sale-feed/1", "entries": [...] }`:
+
+| Entry | Members | Rule |
+|---|---|---|
+| 0 | `seq`, `prev` (null), `hash`, `kind: "terms"`, `terms` | the sale terms of §6.2.2, with `procedure: 2`, the network, the collection root and `S_item`, which a reader recomputes from `K_hot` and `K_cold` |
+| 1 … | `seq`, `prev`, `hash`, `kind: "template"`, `template` | one template of §6.2.5; each `template_id` once; `q ≤ q_max` |
+| last, at most once | `seq`, `prev`, `hash`, `kind: "sale stopped"`, `height` | the kill switch (§6.2.10 item 6); nothing may follow it |
+
+`hash` is the SHA-256 of the canonical JSON of the entry without `hash`: members sorted by name, no white space, only strings, safe integers, null, arrays and objects. `prev` is the `hash` of the entry before. Amounts in bits are decimal strings, and scripts are hex. So a reader that kept the length and the last hash of an earlier read can tell, with `feedExtends`, whether any earlier entry was changed, removed or reordered. The feed is not a P2MR Inscription and no indexer reads it. A refund later needs the template, because `H_r`, `f_P`, `f_F` and `R_b` are not on chain; watchers should mirror the feed.
+
+### The sale record (`sale-record.ts`, `pins-sale-record/1`)
+
+PINS-6 §6.2.14 asks the issuer to publish a sale record at close and leaves its format to the issuer. This is the format of this repository:
+
+| Member | Content |
+|---|---|
+| `schema` | `"pins-sale-record/1"` |
+| `feed` | the whole template feed (`pins-sale-feed/1`) |
+| `assignments` | in the order they were made: `commitment` (txid), `block` (hash of the block that confirmed it, as the node prints it), `items` (item numbers, in the order the delivery spends them), `outcome` (`delivered` or `freed`) |
+| `refunded` | commitments refunded with no assignment: `commitment` and `reason` (a refund now names why; a refund later says so) |
+| `unconfirmed` | every signed delivery that did not confirm: `commitment`, `tier` (1, 2 or 4) and `hex` |
+| `swept` | each item the sweep moved to `unsold_address`: `item` and `status` (`unsold`, never assigned, or `freed`, from a dead delivery) |
+
+`assignNext(order, taken, q)` is the assignment rule of PINS-5 §8.4 for procedure 2: the first `q` items of `order` that are free, where an item is free until it is assigned and never again.
+
+`auditSaleRecord(record, order, chain)` runs the audit of §6.2.14 and returns its problems (none when the record agrees with the chain). It first checks the form of the record (`recordShapeProblems`) and returns only those problems when the form is wrong. Then it checks:
+
+- that each assignment took the first free items of `order`, and that its commitment confirmed in the block it names;
+- that each delivery on chain moved exactly the items of its assignment, and that no `freed` or refunded commitment has a delivery;
+- that every item of `order` left `S_item`, by a delivered assignment or by the sweep, and that the `swept` marks match.
+
+What the caller does, since the library reads no chain:
+
+- recompute `order` after the sale reveal: `saleOrder(sale ids, saleSeed(sale_secret, block hash))` in `packages/protocol/reserve.mjs`, after checking `SHA256(sale_secret)` against the genesis `sale_commitment` (PINS-5 §8);
+- give `chain`: `blockOf` (the block of a commitment), `deliveredItems` (the item numbers a confirmed delivery moved) and `exitOf` (how an item left `S_item`), read from its own node and indexer;
+- check that the feed is the one the issuer published during the sale.
+
 ## Run a trade on regtest
 
 `regtest-trade.ts` sells one P2MR Inscription between two wallets of a regtest node. Qbit Core's wallet signs on both sides, with `0x83` for the seller. It is an example of how the pieces fit, for regtest only (it refuses to run against another chain), and not a marketplace.
@@ -162,4 +242,4 @@ Wallet support: Qbit Core's wallet signs `0x83` (this example). Qbit Wallet, the
 
 ## Tests
 
-`checks.test.ts`, `checks-fail-closed.test.ts`, `psbt.test.ts` and `unsold.test.ts` run with the root tests (`npm test`). `checks-fail-closed.test.ts` covers `complete` and `allowNotChecked`, `utxoAt`, the sighash type read from the real transaction of TV6-1, and the script check. `checks.test.ts` includes a comparison of `fifoLanding` with the indexer's own placement on 300 random transactions (payout, burn, fee), a check that a sale built here gives the buyer the P2MR Inscription in the indexer, and a read of the real `/output` endpoint.
+`checks.test.ts`, `checks-fail-closed.test.ts`, `psbt.test.ts`, `unsold.test.ts`, `committed.test.ts`, `committed-buyer.test.ts`, `feed.test.ts`, `sale-record.test.ts` and `sha256.test.ts` run with the root tests (`npm test`). `checks-fail-closed.test.ts` covers `complete` and `allowNotChecked`, `utxoAt`, the sighash type read from the real transaction of TV6-1, and the script check. `checks.test.ts` includes a comparison of `fifoLanding` with the indexer's own placement on 300 random transactions (payout, burn, fee), a check that a sale built here gives the buyer the P2MR Inscription in the indexer, and a read of the real `/output` endpoint.

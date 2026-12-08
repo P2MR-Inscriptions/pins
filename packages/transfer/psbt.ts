@@ -100,8 +100,11 @@ export type VerifyExpect = {
   values: InputValues;
   caps: FeeCaps;
   changeFloor: bigint;
-  /** Indexer rows per input outpoint, for the first-in-first-out map (P18). */
-  indexed?: Record<string, IndexedOutput>;
+  /**
+   * Indexer rows per input outpoint, for the first-in-first-out map (P18). `"not-checked-here"` is an explicit opt-out
+   * for a second, partial check (the browser panel); anything else missing fails closed.
+   */
+  indexed: Record<string, IndexedOutput> | "not-checked-here";
 };
 
 /** P17 and P18: shape, leaves, fee and change recomputed from the PSBT, and the first-in-first-out map. */
@@ -166,7 +169,7 @@ export function verifyTransferPsbt(value: Psbt | Uint8Array, expect: VerifyExpec
   if (fee !== planned) add("fee-mismatch", `The PSBT fee ${fee} is not the planned fee ${planned}.`);
   if (expect.caps.maxFee !== "disabled" && fee > expect.caps.maxFee) add("fee-cap", `Fee ${fee} is above the cap ${expect.caps.maxFee}.`);
   if (change.value < expect.changeFloor) add("change-dust", `The change of ${change.value} bits is below ${expect.changeFloor}.`);
-  if (expect.indexed) problems.push(...fifoProblems(tx.inputs.map((_, i) => outpointOf(tx, i)), values2, tx.outputs.map((o) => o.value), items.map((item) => item.inscription), expect.indexed));
+  if (expect.indexed !== "not-checked-here") problems.push(...fifoProblems(tx.inputs.map((_, i) => outpointOf(tx, i)), values2, tx.outputs.map((o) => o.value), items.map((item) => item.inscription), expect.indexed));
   return problems;
 }
 
@@ -184,7 +187,13 @@ export function fifoProblems(inputs: string[], inValues: bigint[], outValues: bi
   }
   let start = 0n;
   inputs.forEach((outpoint, i) => {
-    const rows = indexed[outpoint]?.rows ?? [];
+    const known = indexed[outpoint];
+    if (!known || !known.known) {
+      problems.push({ code: "fifo-no-data", message: `No index data for input ${outpoint}: where its P2MR Inscriptions land cannot be checked. Refusing.`, index: i });
+      start += inValues[i];
+      return;
+    }
+    const rows = known.rows;
     for (const row of rows) {
       const position = start + BigInt(row.offset);
       const k = outStarts.findIndex((s, j) => position >= s && position < s + outValues[j]);

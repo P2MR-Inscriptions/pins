@@ -155,7 +155,9 @@ test("plan, both passes, finish; tampering is caught", () => {
   for (const text of [`input 0  ${ITEM[0].outpoint}  item Item 1`, `input 2  ${FUNDING_OUT}  funding`, `output 0  Item 1  ->  ${recipientA}`, "policy digest  " + "a".repeat(64), "caps: fee 250000 bits, rate 5 bits/WU"]) {
     assert.ok(lines.some((l) => l.startsWith(text)), `${text} in ${lines.join(" | ")}`);
   }
-  const expect = { request: r, values: plan.values, caps: policy().caps, changeFloor: 2_855n };
+  const expect = { request: r, values: plan.values, caps: policy().caps, changeFloor: 2_855n, indexed: "not-checked-here" as const };
+  // P18 fails closed without index data.
+  assert.ok(verifyTransferPsbt(plan.built.psbt, { ...expect, indexed: {} }).some((p) => p.code === "fifo-no-data"));
   assert.deepEqual(verifyTransferPsbt(plan.built.psbt, expect), []);
   // A different request does not match.
   const swapped = request();

@@ -157,7 +157,7 @@ test("items.json must match the order digest; unassigned items must be v_U bits 
 
 test("the order digest and the unsold address are required settings", () => {
   const base = {
-    PINS_NETWORK: "regtest",
+    PINS_SALE_NETWORK: "regtest",
     PINS_SALE_STORE: "/s",
     PINS_SALE_SOCKET: "/s.sock",
     PINS_SALE_SCAN_FROM: "1",
@@ -345,9 +345,10 @@ test("A judged the lock stale and paused; B takes it over and returns as owner; 
   assert.deepEqual(s.lockFiles(), []);
 });
 
-test("three takers; B holds the takeover mutex mid-takeover; A and C wait and back off; B alone is the owner", async () => {
+test("three takers; B holds the takeover mutex mid-takeover; A and C wait; exactly one of them ends up the owner, no live lock is moved", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lock-abc-"));
-  writeFileSync(join(dir, "store.lock"), `${deadPid()} stale-token\n`);
+  const stale = `${deadPid()} stale-token\n`;
+  writeFileSync(join(dir, "store.lock"), stale);
   const s = lockScenario(dir);
   const a = s.start("A", [["judged-stale", "go-A"]]);
   await s.waitFor("A-at-judged-stale");
@@ -357,18 +358,27 @@ test("three takers; B holds the takeover mutex mid-takeover; A and C wait and ba
   s.go("go-A");
   const c = s.start("C");
   await s.waitFor("C-at-judged-stale");
-  // A and C find the mutex taken and wait; nothing has been moved or removed.
+  // While B holds the mutex, A and C wait; nothing has been moved or removed, and no one holds the lock.
   assert.ok(existsSync(join(dir, "store.lock.takeover")));
+  assert.equal(readFileSync(join(dir, "store.lock"), "utf8"), stale, "the stale lock is still in place");
   assert.ok(!existsSync(join(dir, "A-held")) && !existsSync(join(dir, "C-held")));
   s.go("go-B");
-  await s.waitFor("B-held");
-  const [ra, rc] = await Promise.all([a, c]);
-  assert.equal(ra, "A:locked", `A must back off: ${ra}`);
-  assert.equal(rc, "C:locked", `C must back off: ${rc}`);
+  // Which taker wins depends on scheduling: once B removed the stale lock, A or C may create the free lock before
+  // B does, and B then backs off. Whoever wins, there is exactly one owner and every other taker backs off.
+  const roles = ["A", "B", "C"] as const;
+  const held = async (): Promise<string[]> => roles.filter((r) => existsSync(join(dir, `${r}-held`)));
+  for (let i = 0; i < 4000 && (await held()).length === 0; i += 1) await new Promise((r) => setTimeout(r, 5));
+  const owners = await held();
+  assert.equal(owners.length, 1, `exactly one owner: ${owners.join(", ")}`);
+  const [winner] = owners;
+  const results = new Map<string, Promise<string>>([["A", a], ["B", b], ["C", c]]);
+  for (const r of roles.filter((x) => x !== winner)) assert.equal(await results.get(r), `${r}:locked`, `${r} must back off`);
+  assert.deepEqual((await held()), [winner], "still exactly one owner after the others gave up");
   assert.deepEqual(s.lockFiles(), ["store.lock"], "no mutex, claim or temporary file is left");
-  assert.equal(s.lockPid(), readFileSync(join(dir, "B.pid"), "utf8"), "the lock in place is B's");
-  s.go("release-B");
-  assert.equal(await b, "B:held");
+  assert.equal(s.lockPid(), readFileSync(join(dir, `${winner}.pid`), "utf8"), "the lock in place is the winner's");
+  s.go(`release-${winner}`);
+  // The winner's lock was never moved or replaced: its assertHeld passes at release.
+  assert.equal(await results.get(winner), `${winner}:held`);
   assert.deepEqual(s.lockFiles(), []);
 });
 
@@ -568,7 +578,7 @@ test("restarts: both units restart on failure and stop after 5 restarts; the sta
 
 test("3 workers by default, parallel commitments follow the workers, and the margin can only be 1 or more", () => {
   const base = {
-    PINS_NETWORK: "regtest",
+    PINS_SALE_NETWORK: "regtest",
     PINS_SALE_STORE: "/s",
     PINS_SALE_SOCKET: "/s.sock",
     PINS_SALE_SCAN_FROM: "1",

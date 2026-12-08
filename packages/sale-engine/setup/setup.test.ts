@@ -81,6 +81,22 @@ test("the terms carry exactly the parameters and refuse one key for both roles",
   assert.throws(() => saleTerms({ network: "regtest", K_hot: hot.publicKey, K_cold: hot.publicKey, R_v, price_bits: 1n, v_U: 10_000n, collectionRoot: root, parameters: DEFAULT_SALE_PARAMETERS }), /different keys/);
 });
 
+test("saleTerms refuses parameters below the safety floors, even when a caller builds them in code", () => {
+  const base = { network: "regtest" as const, K_hot: hot.publicKey, K_cold: cold.publicKey, R_v, price_bits: 500_000_000n, v_U: 10_000n, collectionRoot: root };
+  const weak = { ...DEFAULT_SALE_PARAMETERS, d: 1, N: 5, M: 1, B: 1, E: 1, PAD: 1_000 };
+  assert.throws(() => saleTerms({ ...base, parameters: weak }), /below its safety floor/);
+  for (const key of ["d", "N", "M", "B", "E", "PAD"] as const) {
+    const floor = { d: 2, N: 144, M: 6, B: 3, E: 6, PAD: 2_855 }[key];
+    assert.throws(() => saleTerms({ ...base, parameters: { ...DEFAULT_SALE_PARAMETERS, [key]: floor - 1 } }), new RegExp(`${key} is ${floor - 1}, below its safety floor`), key);
+  }
+  assert.throws(() => saleTerms({ ...base, parameters: { ...DEFAULT_SALE_PARAMETERS, E: 200, N: 144 } }), /E must be smaller than N/);
+  assert.throws(() => saleTerms({ ...base, parameters: { ...DEFAULT_SALE_PARAMETERS, q_max: 30, cap: 21 } }), /q_max must not be larger than cap/);
+  assert.throws(() => saleTerms({ ...base, parameters: { ...DEFAULT_SALE_PARAMETERS, cap: null } }), /uncappedReason/);
+  assert.equal(saleTerms({ ...base, parameters: { ...DEFAULT_SALE_PARAMETERS, cap: null }, uncappedReason: "one item per wallet is enforced by the allow list" }).cap, null);
+  // The floors themselves are accepted.
+  assert.equal(saleTerms({ ...base, parameters: { ...DEFAULT_SALE_PARAMETERS, d: 2, N: 144, M: 6, B: 3, E: 6, PAD: 2_855 } }).N, 144);
+});
+
 test("the migration groups by ascending item number, 100 a transaction, each with its own funding coin, and passes the preflight", () => {
   const items = Array.from({ length: 250 }, (_, i) => ({ number: 250 - i, outpoint: `${txid(1000 + i)}:0` }));
   const funding = [0, 1, 2].map((i) => ({ outpoint: `${txid(9000 + i)}:1`, value: "5000000" }));
@@ -191,6 +207,17 @@ test("command line: terms --dry-run writes nothing; terms writes the feed; cold 
   const real = run("terms", ...args);
   assert.equal(real.status, 0, real.stderr);
   assert.match(real.stdout, /terms hash [0-9a-f]{64}/);
+  assert.match(real.stdout, /next: pin these terms in the site \(packages\/sale-engine\/setup\/pin-terms\.ts --feed \S+feed\.json --network regtest --out pinned-terms\.json\)/);
+  // --params is checked like the collection config's parameters, with a readable refusal.
+  const weak = join(dir, "weak-params.json");
+  writeFileSync(weak, JSON.stringify({ d: 1, M: 1, B: 1, E: 1, N: 5 }));
+  const refused = run("terms", ...args, "--params", weak, "--dry-run");
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /weak-params\.json: the parameters are not valid: .*d is 1, below its safety floor of 2/);
+  const junk = join(dir, "junk-params.json");
+  writeFileSync(junk, "{ not json");
+  assert.match(run("terms", ...args, "--params", junk, "--dry-run").stderr, /junk-params\.json: /);
+  assert.match(run().stderr, /usage: packages\/sale-engine\/setup\/setup\.ts terms \| facts/);
   assert.equal(JSON.parse(readFileSync(feed, "utf8")).entries[0].terms.K_cold, toHex(cold.publicKey));
   assert.doesNotMatch(real.stdout + real.stderr, new RegExp(toHex(cold.secretKey).slice(0, 32)), "the secret is never printed");
   const items = join(dir, "migrated.json");

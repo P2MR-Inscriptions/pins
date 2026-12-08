@@ -217,9 +217,41 @@ export function bundleProblems(b: SweepBundle): string[] {
       if (parsed.address !== ua.configured) p.push(`the pins-unsold-address/1 record names ${parsed.address}, not the configured ${ua.configured}`);
     }
     if (!deep(ua.record.createdHeight)) p.push(`the pins-unsold-address/1 record (block ${ua.record.createdHeight}) has fewer than ${min} confirmations`);
-    if (!ua.indexerTip || ua.chainHashAtIndexerTip !== ua.indexerTip.hash) p.push("the indexer is not on the node's chain");
+    // The unsold-address record comes from the indexer: it must say its tip, be at the node's tip and name the node's
+    // block there (the same rule as the inscribed-bit facts). A lagging indexer could still show a record that a newer
+    // one replaced. The chain reads are stored in the bundle, so the offline step checks the same rule on its own.
+    const tip = ua.indexerTip;
+    const problem =
+      !tip || !Number.isSafeInteger(tip.height) || !/^[0-9a-f]{64}$/.test(tip.hash)
+        ? "the indexer did not say which tip it answered at"
+        : tip.height < b.tip
+          ? `the indexer is at block ${tip.height}, behind the node's tip ${b.tip}`
+          : ua.chainHashAtIndexerTip === null
+            ? `the node has no block at the indexer's tip ${tip.height}`
+            : ua.chainHashAtIndexerTip !== tip.hash
+              ? "the indexer is not on the node's chain"
+              : null;
+    if (problem) p.push(`the pins-unsold-address/1 record: ${problem}`);
   }
   return p;
+}
+
+/**
+ * Why an indexer answer read at `tip` (its `x-indexed-tip`) cannot be trusted for the inscribed-bit preflight, or
+ * null. The indexer must say its tip, be at least at the node's tip `nodeTip`, and name a block hash at that height
+ * that the node has on its own chain. Fails closed: a missing header, a lagging indexer, another chain, or a block
+ * the node does not know (a node that is behind the indexer) all refuse.
+ */
+export async function indexerTipProblem(tip: { height: number; hash: string } | null, nodeTip: number, blockHash: (height: number) => Promise<string>): Promise<string | null> {
+  if (!tip || !Number.isSafeInteger(tip.height) || !/^[0-9a-f]{64}$/.test(tip.hash)) return "the indexer did not say which tip it answered at";
+  if (tip.height < nodeTip) return `the indexer is at block ${tip.height}, behind the node's tip ${nodeTip}`;
+  let hash: string;
+  try {
+    hash = await blockHash(tip.height);
+  } catch {
+    return `the node has no block at the indexer's tip ${tip.height}`;
+  }
+  return hash === tip.hash ? null : "the indexer is not on the node's chain";
 }
 
 /** sha256 of a file, hex. */
@@ -287,8 +319,8 @@ export type SweepReads = {
   blockHash: (height: number) => Promise<string>;
   /** `gettxout` with the mempool included: null when spent (also by an unconfirmed transaction) or unknown. */
   txout: (txid: string, vout: number) => Promise<{ value: number | string; confirmations: number; scriptPubKey: { hex: string } } | null>;
-  /** The indexer's `/output/<outpoint>` answer, or null. */
-  indexerOutput: (outpoint: string) => Promise<{ known?: boolean; total?: number; inscriptions?: { location?: { state?: string; offset?: string } | null }[] } | null>;
+  /** The indexer's `/output/<outpoint>` answer with the tip it was read at (`x-indexed-tip`), or null. */
+  indexerOutput: (outpoint: string) => Promise<{ known?: boolean; total?: number; inscriptions?: { location?: { state?: string; offset?: string } | null }[]; tip?: { height: number; hash: string } | null } | null>;
   /** The indexer's `/inscription/<id>` answer and its indexed tip (`x-indexed-tip`), or null. */
   indexerInscription: (id: string) => Promise<{ row: SweepBundle["unsoldAddress"]["record"]; tip: { height: number; hash: string } | null } | null>;
 };
@@ -310,7 +342,7 @@ export async function collectSweepBundle(input: {
   const terms = input.feed.state.terms;
   if (!terms) throw new Error("the feed has no terms");
   const split = (o: string): [string, number] => [o.slice(0, 64), Number(o.slice(65))];
-  const tip = await reads.tip();
+  let tip = await reads.tip();
   const commitments = [];
   for (const c of e.commitments) {
     const [p, f] = [await reads.txout(c.txid, 0), await reads.txout(c.txid, 1)];
@@ -319,9 +351,22 @@ export async function collectSweepBundle(input: {
   const delivered = [];
   for (const d of e.delivered) delivered.push({ ...d, unspent: (await reads.txout(...split(d.outpoint))) !== null });
   const facts: Record<string, OutputFact> = {};
-  for (const outpoint of [...e.unsold.map((u) => u.outpoint), ...input.funding.map((f) => f.outpoint)])
-    facts[outpoint] = input.outputFacts(await reads.txout(...split(outpoint)), await reads.indexerOutput(outpoint));
+  for (const outpoint of [...e.unsold.map((u) => u.outpoint), ...input.funding.map((f) => f.outpoint)]) {
+    const answer = await reads.indexerOutput(outpoint);
+    // The offsets of inscribed bits come from the indexer: it must be on the node's chain, at the node's tip. The
+    // node's tip is read again before each comparison, so a long run is not compared with an old tip.
+    const nodeTip = await reads.tip();
+    tip = Math.max(tip, nodeTip);
+    const stale = answer ? await indexerTipProblem(answer.tip ?? null, nodeTip, reads.blockHash) : null;
+    if (stale) throw new Error(`${outpoint}: ${stale}; nothing was written`);
+    facts[outpoint] = input.outputFacts(await reads.txout(...split(outpoint)), answer);
+  }
   const inscription = await reads.indexerInscription(input.unsoldInscription);
+  // The unsold-address record: the same rule, against the node's tip read just before this comparison.
+  const nodeTip = await reads.tip();
+  tip = Math.max(tip, nodeTip);
+  const stale = await indexerTipProblem(inscription?.tip ?? null, nodeTip, reads.blockHash);
+  if (stale) throw new Error(`the pins-unsold-address/1 record: ${stale}; nothing was written`);
   return {
     schema: SWEEP_BUNDLE_SCHEMA,
     network: input.network,

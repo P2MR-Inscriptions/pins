@@ -108,8 +108,10 @@ if (command === "stop") {
       txout: (txid, vout) => rpc("gettxout", [txid, vout, true]),
       indexerOutput: async (outpoint) => {
         const answer = await fetch(new URL(`/output/${outpoint}`, indexer));
-        // The indexer's answer is checked field by field in sweep.ts (collectSweepBundle); here it is only passed on.
-        return answer.ok ? ((await answer.json()) as Awaited<ReturnType<SweepReads["indexerOutput"]>>) : null;
+        // The indexer's answer is checked field by field in sweep.ts (collectSweepBundle), with the tip it was read at.
+        if (!answer.ok) return null;
+        const tip = /^(\d+):([0-9a-f]{64})$/.exec(answer.headers.get("x-indexed-tip") ?? "");
+        return { ...((await answer.json()) as object), tip: tip ? { height: Number(tip[1]), hash: tip[2] } : null };
       },
       indexerInscription: async (id) => {
         const answer = await fetch(new URL(`/inscription/${id}`, indexer));

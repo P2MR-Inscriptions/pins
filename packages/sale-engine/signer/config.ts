@@ -5,7 +5,7 @@
  * from the environment or a command line: the hot key and the server secret are read from
  * `$CREDENTIALS_DIRECTORY` (systemd `LoadCredential=`), as hex.
  *
- *   PINS_NETWORK                  regtest | testnet4 | mainnet
+ *   PINS_SALE_NETWORK             regtest | testnet4 | mainnet (networkEnvName in env.ts)
  *   PINS_SALE_STORE               the signer's folder on the encrypted volume (feed, journal, items, cold signatures)
  *   PINS_SALE_SOCKET              the Unix socket the site connects to
  *   PINS_SALE_UNSOLD_ADDRESS      REQUIRED, no default: the cold-vault P2MR address of the unsold items
@@ -24,7 +24,7 @@
  * Credentials (LoadCredential=): sale-hot-key (64 bytes, hex; not read when stopped), sale-server-secret (32 bytes, hex).
  */
 import { readFileSync } from "node:fs";
-import { envName } from "./env.ts";
+import { envName, networkEnvName } from "./env.ts";
 import { join } from "node:path";
 import { decodeP2mrAddress } from "@qbit-oss/protocol";
 import type { Network } from "../../sale/feed.ts";
@@ -60,9 +60,9 @@ export function unsoldAddressProblem(address: string | undefined, network: Netwo
 }
 
 export function signerConfig(env: Record<string, string | undefined>): SignerConfig {
-  const network = env[envName("NETWORK")]?.trim() as Network;
+  const network = env[networkEnvName()]?.trim() as Network;
   if (network !== "regtest" && network !== "testnet4" && network !== "mainnet")
-    throw new Error(`${envName("NETWORK")} must be regtest, testnet4 or mainnet`);
+    throw new Error(`${networkEnvName()} must be regtest, testnet4 or mainnet`);
   const store = env[envName("SALE_STORE")]?.trim();
   if (!store) throw new Error(`${envName("SALE_STORE")} is required`);
   const socket = env[envName("SALE_SOCKET")]?.trim();

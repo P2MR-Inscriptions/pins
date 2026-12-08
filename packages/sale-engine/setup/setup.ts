@@ -10,7 +10,7 @@
  *              --network --cold-key-file --hot-public <K_hot hex> --revenue-address --price-bits --v-u
  *       --collection-root <hex> --out feed.json [--collection <collection.json>]
  *      The parameters come from the collection config: --collection, else the file named by
- *      <NAMESPACE>_SALE_COLLECTION; --params <parameters.json> overrides them.
+ *      <NAMESPACE>_SALE_COLLECTION; --params <parameters.json> overrides them, checked like the config (collection.ts).
  *   facts    ONLINE, no key: the preflight facts of the item and funding outputs (§6.2.4 item 3) from the node
  *            (cookie file, never a password) and the indexer, for the offline computer.
  *              --network --cookie-file --rpc-url --indexer-url --items <items-in.json> --funding <funding.json> --out facts.json
@@ -80,10 +80,10 @@ import { feedTermsOf, termsOf, validateFeed, type Feed, type FeedTerms, type Net
 import { singleKeyLeafScript } from "@qbit-oss/protocol";
 import { bitsOf } from "../signer/chain.ts";
 import { FeedStore } from "../signer/feed-store.ts";
-import { bundleFeedProblems, bundleProblems, emptySweepLedger, fileSha256, ledgerProblems, sha256Hex, type SweepBundle, type SweepLedger } from "../signer/sweep.ts";
+import { bundleFeedProblems, bundleProblems, emptySweepLedger, fileSha256, indexerTipProblem, ledgerProblems, sha256Hex, type SweepBundle, type SweepLedger } from "../signer/sweep.ts";
 import { calibrateSigningRate, signerPool, type Signer } from "../signer/pool.ts";
 // The functions take every parameter as input; the command line reads the collection config (collection.ts).
-import { activeCollection, loadCollectionConfig, type SaleParameters } from "../collection.ts";
+import { activeCollection, loadCollectionConfig, loadParameters, parameterProblems, type SaleParameters } from "../collection.ts";
 
 /** Items in one migration transaction (§6.2.4 item 4 recommends at most 100). */
 export const MIGRATION_ITEMS_PER_TX = 100;
@@ -141,6 +141,12 @@ const outpointOf = (text: string): { txid: string; vout: number } => {
  * `publicLocation` of pins/packages/indexer/collection.ts: `{ state, txid, vout, offset, script }`, the offset a
  * decimal string, present only when `state` is "located".
  */
+/** The `x-indexed-tip` header (`height:hash`) of an indexer answer, or null. */
+export function indexedTipOf(header: string | null): { height: number; hash: string } | null {
+  const tip = /^(\d+):([0-9a-f]{64})$/.exec(header ?? "");
+  return tip ? { height: Number(tip[1]), hash: tip[2] } : null;
+}
+
 export type IndexerOutput = {
   known?: boolean;
   total?: number;
@@ -181,11 +187,16 @@ export type TermsInput = {
   collectionRoot: Uint8Array;
   /** The collection's procedure-2 parameters (its collection config, collection.ts). */
   parameters: SaleParameters;
+  /** The collection config's `uncappedReason`: needed only when `parameters.cap` is null (collection.ts). */
+  uncappedReason?: string;
 };
 
 export type { SaleParameters };
 
-/** The sale terms with the collection's parameters. Throws on any problem of §6.2.2. */
+/**
+ * The sale terms with the collection's parameters. Throws on any problem of §6.2.2, and on parameters below the
+ * safety floors of SAFETY_FLOORS (collection.ts), so a caller that builds the parameters in code cannot skip them.
+ */
 export function saleTerms(input: TermsInput): SaleTerms {
   const terms: SaleTerms = {
     price_bits: input.price_bits,
@@ -203,6 +214,8 @@ export function saleTerms(input: TermsInput): SaleTerms {
     E: input.parameters.E,
   };
   const problems = checkTerms(terms).map((p) => p.message);
+  // The safety floors, E < N and q_max <= cap (cap null only with uncappedReason), as for the config and --params.
+  problems.push(...parameterProblems(input.parameters, input.uncappedReason));
   if (toHex(input.K_hot) === toHex(input.K_cold)) problems.push("K_hot and K_cold must be different keys");
   if (toHex(itemScript(input.K_hot, input.K_cold).script) === toHex(input.R_v)) problems.push("R_v must not be the item script");
   if (problems.length > 0) throw new Error(`the terms are not valid: ${problems.join("; ")}`);
@@ -491,7 +504,19 @@ function feedTerms(path: string): SaleTerms {
 }
 
 /** The setup's command line (the header above). A site entry point may call it after setCollection. */
-export async function runSetup(argv: string[]): Promise<void> {
+/**
+ * How a site's own wrapper of this tool names itself and its terms-pinning step in the hints it prints. The defaults
+ * name this repository's tools.
+ */
+export type SetupTool = { name?: string; pinTerms?: (feed: string, network: string) => string };
+
+const DEFAULT_TOOL: Required<SetupTool> = {
+  name: "packages/sale-engine/setup/setup.ts",
+  pinTerms: (feed, network) => `packages/sale-engine/setup/pin-terms.ts --feed ${feed} --network ${network} --out pinned-terms.json`,
+};
+
+export async function runSetup(argv: string[], tool: SetupTool = {}): Promise<void> {
+  const { name: toolName, pinTerms } = { ...DEFAULT_TOOL, ...tool };
   const [command, ...rest] = argv;
   const { values } = parseArgs({
     args: rest,
@@ -513,6 +538,16 @@ export async function runSetup(argv: string[]): Promise<void> {
     const cold = readSecretKeyFile(values["cold-key-file"] as string);
     const K_cold = publicOf(cold);
     cold.fill(0);
+    // --params alone needs no collection config: it is read only when the parameters come from it, or for its
+    // uncappedReason (only a collection config can say why there is no cap; a --params file cannot).
+    let parameters: SaleParameters;
+    let uncappedReason: string | undefined;
+    if (values.params) parameters = loadParameters(values.params as string);
+    else {
+      const collection = values.collection ? loadCollectionConfig(values.collection as string) : activeCollection(process.env);
+      parameters = collection.parameters;
+      uncappedReason = collection.uncappedReason;
+    }
     const terms = saleTerms({
       network,
       K_hot: fromHex(values["hot-public"] as string, 32),
@@ -521,14 +556,15 @@ export async function runSetup(argv: string[]): Promise<void> {
       price_bits: BigInt(values["price-bits"] as string),
       v_U: BigInt(values["v-u"] as string),
       collectionRoot: fromHex(values["collection-root"] as string, 32),
-      parameters: values.params ? (JSON.parse(readFileSync(values.params as string, "utf8")) as SaleParameters) : values.collection ? loadCollectionConfig(values.collection as string).parameters : activeCollection(process.env).parameters,
+      parameters,
+      uncappedReason,
     });
     const entry = feedTermsOf(terms, network, fromHex(values["collection-root"] as string, 32));
     process.stdout.write(`${JSON.stringify(entry, null, 1)}\n`);
     if (dry) return void process.stdout.write("dry run: no feed written\n");
     FeedStore.create(values.out as string, entry);
     const written = JSON.parse(readFileSync(values.out as string, "utf8")) as Feed;
-    process.stdout.write(`${values.out}: terms hash ${written.entries[0].hash}\nnext: pin these terms in the site (setup/pin-terms.ts --feed ${values.out} --network ${network})\n`);
+    process.stdout.write(`${values.out}: terms hash ${written.entries[0].hash}\nnext: pin these terms in the site (${pinTerms(values.out as string, network)})\n`);
     return;
   }
   if (command === "facts") {
@@ -538,10 +574,16 @@ export async function runSetup(argv: string[]): Promise<void> {
     const items = parseItems(JSON.parse(readFileSync(values.items as string, "utf8")), "items");
     const funding = JSON.parse(readFileSync(values.funding as string, "utf8")) as FundingRef[];
     const facts: FactsFile = {};
+    const blockHash = (height: number) => rpc<string>("getblockhash", [height]);
     for (const outpoint of [...items.map((i) => i.outpoint), ...funding.map((f) => f.outpoint)]) {
       const { txid, vout } = outpointOf(outpoint);
       const out = await rpc<{ value: number | string; confirmations: number; scriptPubKey: { hex: string } } | null>("gettxout", [txid, vout, true]);
       const answer = await fetch(new URL(`/output/${outpoint}`, values["indexer-url"] as string));
+      // The offsets of inscribed bits come from the indexer: it must be on the node's chain, at the node's tip. The
+      // node's tip is read again before each comparison, so a long run is not compared with an old tip.
+      const nodeTip = await rpc<number>("getblockcount");
+      const stale = answer.ok ? await indexerTipProblem(indexedTipOf(answer.headers.get("x-indexed-tip")), nodeTip, blockHash) : null;
+      if (stale) throw new Error(`${outpoint}: ${stale}; nothing was written`);
       const body = answer.ok ? ((await answer.json()) as IndexerOutput) : null;
       facts[outpoint] = outputFacts(out, body);
     }
@@ -686,7 +728,7 @@ export async function runSetup(argv: string[]): Promise<void> {
     }
     return;
   }
-  throw new Error("usage: sale-setup.ts terms | facts | migrate | cold | sweep [--dry-run] (see the header of setup/setup.ts)");
+  throw new Error(`usage: ${toolName} terms | facts | migrate | cold | sweep [--dry-run] (see the header of packages/sale-engine/setup/setup.ts)`);
 }
 
 if (import.meta.main) {

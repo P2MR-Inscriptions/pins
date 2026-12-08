@@ -34,7 +34,7 @@ import { Journal } from "./journal.ts";
 import type { Signer } from "./pool.ts";
 import { unsoldAddressProblem, signerConfig } from "./config.ts";
 import { currentHalt, resumeSale, saleRecordOf, stopSale } from "./operator.ts";
-import { bundleFeedProblems, bundleProblems, bundleText, collectSweepBundle, fileSha256, journalEvidence, journalMarker, ledgerProblems, readJournalStrict, sha256Hex, type FundingRef, type SweepBundle, type SweepLedger, type SweepReads } from "./sweep.ts";
+import { bundleFeedProblems, bundleProblems, bundleText, collectSweepBundle, indexerTipProblem, fileSha256, journalEvidence, journalMarker, ledgerProblems, readJournalStrict, sha256Hex, type FundingRef, type SweepBundle, type SweepLedger, type SweepReads } from "./sweep.ts";
 import { keyScript, outputFacts, planSweep, signSweep, sweepBitPreflight } from "../setup/setup.ts";
 import { signerPool } from "./pool.ts";
 import { init as pqcInit, keygen as pqcKeygen, verify as pqcVerify } from "@qbit-oss/pqc";
@@ -726,7 +726,7 @@ test("the unsold address is required, has no default, and must be of the network
   assert.match(unsoldAddressProblem("", "mainnet") ?? "", /required/);
   assert.match(unsoldAddressProblem("qbrt1notanaddress", "regtest") ?? "", /P2MR/);
   const base = {
-    PINS_NETWORK: "regtest",
+    PINS_SALE_NETWORK: "regtest",
     PINS_SALE_STORE: "/s",
     PINS_SALE_SOCKET: "/s.sock",
     PINS_SALE_SCAN_FROM: "1",
@@ -1570,7 +1570,7 @@ async function endedSale() {
       if (inscribedOutpoints.has(key)) return { value: "0.00002855", confirmations: 60, scriptPubKey: { hex: S_item } };
       return { value: "0.00010000", confirmations: 10, scriptPubKey: { hex: "5220".padEnd(68, "0") } };
     },
-    indexerOutput: async (outpoint) => ({ known: true, total: inscribedOutpoints.has(outpoint) ? 1 : 0, inscriptions: inscribedOutpoints.has(outpoint) ? [{ location: { state: "located", offset: "0" } }] : [] }),
+    indexerOutput: async (outpoint) => ({ known: true, total: inscribedOutpoints.has(outpoint) ? 1 : 0, inscriptions: inscribedOutpoints.has(outpoint) ? [{ location: { state: "located", offset: "0" } }] : [], tip: { height: await chain.tip(), hash: await chain.blockHash(await chain.tip()) } }),
     indexerInscription: async () => ({
       row: { createdHeight: indexerHeight.value || 105, flags: [], fields: [{ tag: 5, value: recordFieldHex }] },
       tip: { height: await chain.tip(), hash: await chain.blockHash(await chain.tip()) },
@@ -1594,6 +1594,76 @@ async function endedSale() {
   };
   return { chain, files, items, terms, cold, funding, unsoldAddress, unsoldScript, fundingScript, collect, c1, c2, indexerHeight };
 }
+
+test("sweep-check: the inscribed-bit facts need an indexer on the node's chain at its tip; anything else is refused", async () => {
+  const sale = await endedSale();
+  const tip = await sale.chain.tip();
+  const hash = await sale.chain.blockHash(tip);
+  const answer = { known: true, total: 0, inscriptions: [] };
+  const cases: [string, { height: number; hash: string } | null, RegExp][] = [
+    ["no x-indexed-tip", null, /did not say which tip/],
+    ["one block behind", { height: tip - 1, hash: await sale.chain.blockHash(tip - 1) }, /behind the node's tip/],
+    ["another chain", { height: tip, hash: "ee".repeat(32) }, /not on the node's chain/],
+    ["ahead of the node", { height: tip + 5, hash }, /no block at the indexer's tip|not on the node's chain/],
+  ];
+  for (const [what, at, refusal] of cases)
+    await assert.rejects(sale.collect({ reads: { indexerOutput: async () => ({ ...answer, tip: at }) } }), refusal, what);
+  // At the node's tip, on its chain: accepted.
+  assert.equal(await indexerTipProblem({ height: tip, hash }, tip, (h) => sale.chain.blockHash(h)), null);
+  await sale.collect();
+});
+
+test("sweep-check: the unsold-address record needs an indexer on the node's chain at its tip; anything else is refused", async () => {
+  const sale = await endedSale();
+  const tip = await sale.chain.tip();
+  const record = { createdHeight: 105, flags: [], fields: [] as { tag: number; value: string }[] };
+  const good = await sale.collect();
+  const inscription = (at: { height: number; hash: string } | null) => async () => ({ row: { ...record, fields: good.unsoldAddress.record?.fields ?? [] }, tip: at });
+  const cases: [string, { height: number; hash: string } | null, RegExp][] = [
+    ["no x-indexed-tip", null, /pins-unsold-address\/1 record: the indexer did not say which tip/],
+    ["one block behind", { height: tip - 1, hash: await sale.chain.blockHash(tip - 1) }, /pins-unsold-address\/1 record: the indexer is at block \d+, behind the node's tip/],
+    ["another chain", { height: tip, hash: "ee".repeat(32) }, /pins-unsold-address\/1 record: the indexer is not on the node's chain/],
+    ["ahead of the node", { height: tip + 5, hash: await sale.chain.blockHash(tip) }, /pins-unsold-address\/1 record: the node has no block at the indexer's tip/],
+  ];
+  for (const [what, at, refusal] of cases)
+    await assert.rejects(sale.collect({ reads: { indexerInscription: inscription(at) } }), refusal, what);
+  // At the node's tip, on its chain: accepted, and the bundle passes the offline check.
+  const bundle = await sale.collect({ reads: { indexerInscription: inscription({ height: tip, hash: await sale.chain.blockHash(tip) }) } });
+  assert.deepEqual(bundleProblems(bundle), []);
+  // The offline step checks the same rule on the stored reads: a lagging indexer on the same chain is refused there too.
+  const copy = () => JSON.parse(JSON.stringify(bundle)) as typeof bundle;
+  let b = copy();
+  b.unsoldAddress.indexerTip = { height: tip - 1, hash: await sale.chain.blockHash(tip - 1) };
+  b.unsoldAddress.chainHashAtIndexerTip = await sale.chain.blockHash(tip - 1);
+  assert.match(bundleProblems(b).join(" | "), /pins-unsold-address\/1 record: the indexer is at block \d+, behind the node's tip/);
+  b = copy();
+  b.unsoldAddress.indexerTip = null;
+  assert.match(bundleProblems(b).join(" | "), /did not say which tip/);
+  b = copy();
+  b.unsoldAddress.indexerTip = { height: tip + 5, hash: "ee".repeat(32) };
+  b.unsoldAddress.chainHashAtIndexerTip = null;
+  assert.match(bundleProblems(b).join(" | "), /no block at the indexer's tip/);
+  b = copy();
+  b.unsoldAddress.chainHashAtIndexerTip = "ee".repeat(32);
+  assert.match(bundleProblems(b).join(" | "), /not on the node's chain/);
+});
+
+test("sweep-check: the node's tip is read again before each indexer comparison", async () => {
+  const sale = await endedSale();
+  const tip = await sale.chain.tip();
+  const outputs = Object.keys((await sale.collect()).facts).length;
+  assert.ok(outputs >= 2, "several outputs, so a later comparison can see a newer node tip");
+  // The indexer stays at `tip`. The node is read once at the start, once per output, then once for the record.
+  // `advanceAfter` node reads, the node has moved on by one block.
+  const nodeAfter = (advanceAfter: number) => {
+    let nodeReads = 0;
+    return async () => tip + (nodeReads++ >= advanceAfter ? 1 : 0);
+  };
+  await assert.rejects(sale.collect({ reads: { tip: nodeAfter(2) } }), /^Error: [0-9a-f]{64}:\d+: the indexer is at block \d+, behind the node's tip/, "a later output");
+  await assert.rejects(sale.collect({ reads: { tip: nodeAfter(outputs + 1) } }), /pins-unsold-address\/1 record: the indexer is at block \d+, behind the node's tip/, "the record");
+  // A node that stays at `tip` throughout: accepted.
+  assert.deepEqual(bundleProblems(await sale.collect({ reads: { tip: nodeAfter(1_000) } })), []);
+});
 
 test("sweep: after the sale, the unsold and freed items go to the inscribed unsold address; the sold item is excluded; deterministic; signed and verified", async () => {
   const sale = await endedSale();

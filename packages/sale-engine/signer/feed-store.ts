@@ -13,7 +13,8 @@
  * A crash during an append can leave a torn tail. The entry it was writing was never returned to anyone, so the
  * signer (`open(path, { repair: true })`) cuts the file back to the last complete entry, closes the document and
  * says so; every other reader refuses a torn file. Before an append, the file must still be the one this store last
- * read or wrote (same inode and size): any other writer changes one of them, and the append is refused ( * review, with the store lock of store.ts).
+ * read or wrote (same inode and size): any other writer changes one of them, and the append is refused. This works
+ * together with the store lock of store.ts, which keeps a second signer from writing at all.
  */
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, statSync, writeSync } from "node:fs";
 import { open as openAsync } from "node:fs/promises";

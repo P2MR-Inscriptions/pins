@@ -5,8 +5,9 @@
  * `fetch`. The explorer serves chain facts only; it has no API for where a P2MR Inscription sits, so it cannot stand in
  * for the indexer (see `docs/transfer.md`).
  *
- * Every transaction is read as raw bytes (`/tx/:txid/hex`) and must hash to the txid asked for; values, scripts and
- * witnesses come only from those bytes. Only spend status, confirmation heights and the tip come from the JSON API.
+ * Every transaction is read as raw bytes (`/tx/:txid/hex`) and must hash to the txid asked for, which binds its inputs,
+ * outputs, values and scripts. The txid does not commit to witnesses: the witness bytes (and so the envelopes decoded
+ * from them) are the explorer's word. Only spend status, confirmation heights and the tip come from the JSON API.
  */
 import { rawTxFor, type RawTx } from "./rawtx.ts";
 import type { ChainReads } from "./reads.ts";

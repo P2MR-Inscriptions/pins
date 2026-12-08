@@ -56,26 +56,39 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   if (policy.mainnet !== (network === "mainnet")) add("network", `This send is on ${network}, but the configuration says ${policy.mainnet ? "mainnet" : "not mainnet"}.`);
   if (self && request.items.length > 0) add("kind", `A ${request.kind} moves no item.`);
   if (!self && request.items.length === 0) add("kind", "A send needs at least one item.");
-  if (request.kind === "move" && !policy.coldAddress) add("kind", "A move needs the cold address.");
+  if (request.kind === "move") {
+    if (!policy.coldAddress) add("kind", "A move needs the cold address.");
+    else {
+      if (recipientProblem(policy.coldAddress, network)) add("kind", "The cold address must be a P2MR address.");
+      if (policy.coldAddress === holder.address || policy.coldAddress === funding.address) add("kind", "The cold address must differ from the holder and funding addresses.");
+    }
+    if (request.items.length !== 1) add("kind", "A move carries exactly one collection record.");
+  }
+  const unobserved = new Set(facts.notObserved ?? []);
+  const notChecked = (code: string, what: string) => add(code, `Not checked by this source: ${what}. It is checked on the server.`, undefined, true);
 
   // P1 chain.
   const chainName = network === "mainnet" ? "main" : network === "testnet4" ? "testnet4" : "regtest";
   if (facts.nodeChain !== chainName && facts.nodeChain !== network) add("P1", `The node is on ${facts.nodeChain}, not ${network}.`);
   if (facts.nodeSyncing) add("P1", "The node is still syncing.");
   if (facts.indexerNetwork !== network) add("P1", `The indexer is not on ${network}.`);
-  if (!facts.standards.includes(PINS3)) add("P1", "The indexer does not apply PINS-3.");
+  if (unobserved.has("indexer-standards")) notChecked("P1", "the indexer's standards");
+  else if (!facts.standards.includes(PINS3)) add("P1", "The indexer does not apply PINS-3.");
   if (facts.walletNetwork !== undefined && facts.walletNetwork !== network) add("P1", `The wallet is on ${facts.walletNetwork}, but this send is on ${network}.`);
 
   // P2 freshness.
   if (facts.tipProblem) add("P2", facts.tipProblem);
-  if (!facts.oneTip) add("P2", "The indexer moved to a new block while checking. Check again.");
+  if (unobserved.has("indexer-one-tip")) notChecked("P2", "one indexer tip for every answer");
+  else if (!facts.oneTip) add("P2", "The indexer moved to a new block while checking. Check again.");
 
   // P3 known answers: only missing ones block.
-  if (facts.holderHeld === null) add("P3", "Could not check the holder address: it was not read.");
+  if (unobserved.has("holder-list")) notChecked("P3", "the whole list held at the holder address (this send's items and the canaries are traced)");
+  else if (facts.holderHeld === null) add("P3", "Could not check the holder address: it was not read.");
   else {
     const held = new Set(facts.holderHeld.map((row) => `${row.inscription}@${row.outpoint}`));
     const expected = new Map<string, string>();
-    for (const row of policy.expectedHeld) expected.set(`${row.inscription}@${row.outpoint}`, row.inscription);
+    // Rows this ledger has already sent (final) are no longer expected at the holder address.
+    for (const row of policy.expectedHeld) if (!options.ledger?.sentItem(row.outpoint)) expected.set(`${row.inscription}@${row.outpoint}`, row.inscription);
     request.items.forEach((item) => expected.set(`${item.inscription}@${item.outpoint}`, item.inscription));
     for (const [key, id] of expected) if (!held.has(key)) add("P3", `Known answer failed: ${id} is missing.`);
     const extra = facts.holderHeld.filter((row) => !expected.has(`${row.inscription}@${row.outpoint}`) && !policy.canaries.some((c) => c.inscription === row.inscription)).length;
@@ -179,7 +192,8 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   // P14
   if (!facts.fundingIndexed || !facts.fundingIndexed.known) add("P14", `The indexer does not know funding coin ${request.funding}.`);
   else if (facts.fundingIndexed.rows.length > 0) add("P14", `Funding coin ${request.funding} holds a P2MR Inscription; it would be lost as fee or change. Refusing.`);
-  if (facts.fundingAddressTotal === null) add("P14", "Could not check the funding address: it was not read.", undefined, true);
+  if (unobserved.has("funding-address-total")) notChecked("P14", "the other coins at the funding address");
+  else if (facts.fundingAddressTotal === null) add("P14", "Could not check the funding address: it was not read.", undefined, true);
   else if (facts.fundingAddressTotal > 0) add("P14", `The funding address holds ${facts.fundingAddressTotal} P2MR Inscriptions; those coins are skipped.`, undefined, true);
   // P15
   if (options.ledger) {

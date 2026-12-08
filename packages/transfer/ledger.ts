@@ -8,7 +8,7 @@
  * its newline), 64 zeros for the first. `kind` is the event name; the kind of the send is `sendKind`.
  */
 import { bytesToHex } from "@qbit-oss/protocol";
-import { sha256 } from "./tx.ts";
+import { canonicalDigest, sha256 } from "./tx.ts";
 import type { Kind, LedgerView, TransferItem } from "./types.ts";
 
 export const LEDGER_VERSION = "pins-transfer-ledger/2";
@@ -16,8 +16,8 @@ export const ZERO_HASH = "0".repeat(64);
 const encoder = new TextEncoder();
 
 export type EventName =
-  | "planned" | "verified-a" | "signing" | "holder-signed" | "signed" | "verified-b" | "broadcast" | "seen"
-  | "confirmed" | "final" | "reorged" | "conflicted" | "parent-missing" | "released" | "voided" | "postcheck";
+  | "opened" | "planned" | "verified-a" | "signing" | "holder-signed" | "signed" | "verified-b" | "broadcast" | "seen"
+  | "confirmed" | "final" | "reorged" | "conflicted" | "parent-missing" | "released" | "voided";
 
 export type LedgerLine = { v: string; seq: number; prev: string; at: string; send: string; kind: EventName; [field: string]: unknown };
 
@@ -30,6 +30,8 @@ export type Send = {
   requestId: string;
   requestDigest: string;
   sendKind: Kind;
+  /** The ledger line that planned it: a verdict must name this head or a later one. */
+  plannedSeq: number;
   items: TransferItem[];
   funding: string;
   change: string;
@@ -41,13 +43,14 @@ export type Send = {
   releases?: string;
   state: SendState;
   signingStarted: boolean;
-  verifiedA: { code: string; psbtSha256: string }[];
+  verifiedA: { verdict: string; psbtSha256: string }[];
   holderPsbtSha256?: string;
   txid?: string;
   rawtxSha256?: string;
   rawtx?: string;
-  verifiedB: { code: string; txid: string; rawtxSha256: string }[];
+  verifiedB: { verdict: string; txid: string; rawtxSha256: string }[];
   height?: number;
+  blockHash?: string;
   events: number;
 };
 
@@ -78,6 +81,15 @@ export function verifyChain(lines: readonly string[]): { seq: number; hash: stri
 }
 
 const TERMINAL: SendState[] = ["final", "released", "voided"];
+const NETWORKS = ["mainnet", "testnet4", "regtest"];
+
+/** The network a ledger belongs to: its first line, `opened`. A ledger without it is refused. */
+export function ledgerNetwork(lines: readonly string[]): string | null {
+  if (lines.length === 0) return null;
+  const first = JSON.parse(lines[0]) as LedgerLine;
+  if (first.kind !== "opened" || typeof first.network !== "string" || !NETWORKS.includes(first.network)) throw new Error("the ledger does not start with its network (opened)");
+  return first.network;
+}
 export const isLive = (send: Send): boolean => !TERMINAL.includes(send.state);
 
 function str(value: unknown, name: string): string {
@@ -86,11 +98,16 @@ function str(value: unknown, name: string): string {
 }
 
 /**
- * The rules of the state machine. Returns the send as it is after `line`, or throws with the reason the event is
- * refused. `mainnet` comes from configuration, never from a request.
+ * The ledger rules. Returns the send as it is after `line`, or throws with the reason the event is refused. `mainnet`
+ * comes from the ledger's own first line (`opened`), never from a request or a flag.
  */
 export function applyEvent(sends: Map<string, Send>, line: LedgerLine, mainnet: boolean): Send | null {
   const kind = line.kind;
+  if (kind === "opened") {
+    if (line.seq !== 0) throw new Error("opened is only the first line");
+    return null;
+  }
+  if (line.seq === 0) throw new Error("the first line must be opened");
   if (kind === "planned") {
     if (sends.has(line.send)) throw new Error(`send ${line.send} is already planned`);
     const requestId = str(line.requestId, "requestId");
@@ -102,6 +119,7 @@ export function applyEvent(sends: Map<string, Send>, line: LedgerLine, mainnet: 
       requestId,
       requestDigest: str(line.requestDigest, "requestDigest"),
       sendKind: str(line.sendKind, "sendKind") as Kind,
+      plannedSeq: line.seq,
       items: (line.items as TransferItem[]) ?? [],
       funding: str(line.funding, "funding"),
       change: str(line.change, "change"),
@@ -142,7 +160,7 @@ export function applyEvent(sends: Map<string, Send>, line: LedgerLine, mainnet: 
     case "verified-a":
       from("planned", "signing-holder", "signing-funding");
       if (str(line.psbtSha256, "psbtSha256") !== send.psbtSha256) throw new Error("verified-a names another PSBT");
-      send.verifiedA.push({ code: str(line.code, "code"), psbtSha256: send.psbtSha256 });
+      send.verifiedA.push({ verdict: str(line.verdict, "verdict"), psbtSha256: send.psbtSha256 });
       break;
     case "signing": {
       const pass = line.pass;
@@ -181,35 +199,51 @@ export function applyEvent(sends: Map<string, Send>, line: LedgerLine, mainnet: 
     case "verified-b":
       from("signed", "broadcast", "seen", "reorged");
       if (line.txid !== send.txid || line.rawtxSha256 !== send.rawtxSha256) throw new Error("verified-b names another transaction");
-      send.verifiedB.push({ code: str(line.code, "code"), txid: send.txid!, rawtxSha256: send.rawtxSha256! });
+      send.verifiedB.push({ verdict: str(line.verdict, "verdict"), txid: send.txid!, rawtxSha256: send.rawtxSha256! });
       break;
     case "broadcast":
-      from("signed", "broadcast", "reorged");
+      from("signed", "broadcast", "reorged", "conflicted", "parent-missing");
       if (line.txid !== send.txid) throw new Error("broadcast names another transaction");
       if (mainnet && !send.verifiedB.some((v) => v.txid === send.txid && v.rawtxSha256 === send.rawtxSha256)) throw new Error("on mainnet, broadcast needs verified-b for this transaction");
       send.state = "broadcast";
       break;
     case "seen":
-      from("signed", "broadcast", "seen");
+      from("signed", "broadcast", "seen", "reorged", "conflicted", "parent-missing");
+      if (line.txid !== send.txid) throw new Error("seen names another transaction");
       send.state = "seen";
       break;
-    case "confirmed":
-      from("signed", "broadcast", "seen", "reorged", "confirmed");
+    case "confirmed": {
+      from("signed", "broadcast", "seen", "reorged", "conflicted", "parent-missing");
       if (line.txid !== send.txid) throw new Error("confirmed names another transaction");
-      send.height = Number(line.height);
+      const height = Number(line.height);
+      if (!Number.isSafeInteger(height) || height < 0) throw new Error("confirmed needs the block height");
+      send.height = height;
+      send.blockHash = str(line.blockHash, "blockHash");
       send.state = "confirmed";
       break;
+    }
     case "final":
       from("confirmed");
+      // Evidence: the same block is still at that height, six deep.
+      if (line.txid !== send.txid || line.blockHash !== send.blockHash || Number(line.height) !== send.height) throw new Error("final names another block than the confirmation");
+      if (!Number.isSafeInteger(line.confirmations) || (line.confirmations as number) < 6) throw new Error("final needs 6 confirmations");
       send.state = "final";
       break;
     case "reorged":
       from("confirmed");
+      if (line.blockHash !== send.blockHash) throw new Error("reorged names another block");
+      delete send.height;
+      delete send.blockHash;
       send.state = "reorged";
       break;
     case "conflicted":
+      if (TERMINAL.includes(send.state)) throw new Error(`a send in state ${send.state} cannot take ${kind}`);
+      if (typeof line.spentBy !== "string" || typeof line.input !== "string") throw new Error("conflicted needs the input and the transaction that spends it");
+      send.state = kind;
+      break;
     case "parent-missing":
       if (TERMINAL.includes(send.state)) throw new Error(`a send in state ${send.state} cannot take ${kind}`);
+      if (typeof line.input !== "string") throw new Error("parent-missing needs the missing input");
       send.state = kind;
       break;
     case "released": {
@@ -224,8 +258,6 @@ export function applyEvent(sends: Map<string, Send>, line: LedgerLine, mainnet: 
       send.state = "released";
       break;
     }
-    case "postcheck":
-      break;
     default:
       throw new Error(`unknown event ${String(kind)}`);
   }
@@ -240,8 +272,10 @@ function lineHashHex(hex: string): string {
 }
 
 /** Replays a whole ledger. Throws if any line breaks the chain or a rule. */
-export function replay(lines: readonly string[], mainnet: boolean): { sends: Map<string, Send>; head: { seq: number; hash: string } } {
+export function replay(lines: readonly string[]): { sends: Map<string, Send>; head: { seq: number; hash: string }; network: string | null } {
   const head = verifyChain(lines);
+  const network = ledgerNetwork(lines);
+  const mainnet = network === "mainnet";
   const sends = new Map<string, Send>();
   lines.forEach((raw, i) => {
     try {
@@ -250,7 +284,7 @@ export function replay(lines: readonly string[], mainnet: boolean): { sends: Map
       throw new Error(`ledger line ${i}: ${(error as Error).message}`, { cause: error });
     }
   });
-  return { sends, head };
+  return { sends, head, network };
 }
 
 /** What preflight needs from the ledger. `except` leaves out one send (a release plan spends that send's coin). */
@@ -271,10 +305,5 @@ export function viewOf(sends: Map<string, Send>, except?: string): LedgerView {
 
 /** The canonical digest of a request, which binds a request id to its content. */
 export function requestDigest(request: { [key: string]: unknown }): string {
-  const canonical = JSON.stringify(request, (_key, value) => {
-    if (typeof value === "bigint") return value.toString();
-    if (value && typeof value === "object" && !Array.isArray(value)) return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
-    return value;
-  });
-  return bytesToHex(sha256(encoder.encode(canonical)));
+  return canonicalDigest(request);
 }

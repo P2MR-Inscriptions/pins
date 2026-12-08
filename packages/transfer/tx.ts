@@ -60,20 +60,21 @@ export function parseOutpoint(text: string): { txid: string; vout: number } {
   return { txid: match[1], vout: Number(match[2]) };
 }
 
-/**
- * The verify code: 16 hex characters (64 bits) of SHA-256 over a domain tag and the bytes it binds. Stage `a` binds the
- * canonical unsigned transaction, stage `b` the full signed transaction. Free PSBT fields never change it.
- */
-export function verifyCode(stage: "a" | "b", bytes: Uint8Array): string {
-  const tag = new TextEncoder().encode(`pins-transfer-verify/2:${stage}:`);
-  return bytesToHex(sha256(tag, bytes)).slice(0, 16);
+/** SHA-256 of canonical JSON (object keys sorted, bigints as decimal text). */
+export function canonicalDigest(value: unknown): string {
+  const canonical = JSON.stringify(value, (_key, v: unknown) => {
+    if (typeof v === "bigint") return v.toString();
+    if (v && typeof v === "object" && !Array.isArray(v)) return Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)));
+    return v;
+  });
+  return bytesToHex(sha256(new TextEncoder().encode(canonical)));
 }
 
 export function sha256Hex(bytes: Uint8Array): string {
   return bytesToHex(sha256(bytes));
 }
 
-/** Show a code in 4 groups of 4. */
+/** Show a hash in groups of 4. */
 export function groupCode(code: string): string {
   return code.match(/.{1,4}/g)?.join(" ") ?? code;
 }

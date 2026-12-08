@@ -23,10 +23,6 @@ export function schemasIn(item: InscriptionFact, schemas: readonly string[]): st
   return schemas.filter((schema) => schema.length > 0 && values.some((value) => value.includes(hexOf(schema))));
 }
 
-export function isPinsRecord(item: InscriptionFact, schemas: readonly string[], recordTxids: readonly string[] = []): boolean {
-  return schemasIn(item, schemas).length > 0 || recordTxids.includes(item.id.split("i")[0]);
-}
-
 /** `genesis`, `leaf-list`, another record kind (`record`) or null for an ordinary P2MR Inscription. */
 export function recordKindOf(item: InscriptionFact, schemas: Record<string, string>, recordTxids: readonly string[] = []): "genesis" | "leaf-list" | "record" | null {
   const found = schemasIn(item, Object.values(schemas));

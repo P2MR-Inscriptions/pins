@@ -4,6 +4,7 @@
  * Chain facts from the server's own node over RPC. Credentials come only from the environment
  * (QBIT_RPC_USER and QBIT_RPC_PASSWORD), a cookie file, or the node's configuration file: never from an argument.
  */
+import { COINBASE_MATURITY } from "../shape.ts";
 import { readFileSync } from "node:fs";
 import { checkLogin, cookieFileIn, httpRpc, type Rpc, type RpcAuth } from "../../indexer/rpc.ts";
 import type { ChainReads } from "../reads.ts";
@@ -91,7 +92,7 @@ export function nodeChain(rpc: Rpc): ChainReads {
         value: bitsOf(out.value),
         scriptHex: out.scriptPubKey.hex,
         confirmations: out.confirmations,
-        coinbaseImmature: out.coinbase && out.confirmations < 100,
+        coinbaseImmature: out.coinbase && out.confirmations < COINBASE_MATURITY,
       };
     },
   };

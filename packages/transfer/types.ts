@@ -69,6 +69,9 @@ export type Policy = {
   collection?: { root: string; supply: number; authentic: number } | null;
 };
 
+/** Facts a source may be unable to observe. */
+export type NotObserved = "indexer-standards" | "indexer-one-tip" | "holder-list" | "funding-address-total";
+
 /** What the node says about one output. */
 export type OutputFact = {
   outpoint: string;
@@ -108,6 +111,11 @@ export type TransferFacts = {
   /** P3: where each canary is, by P2MR Inscription id. */
   canaryAt: Record<string, string | null>;
   fundingAddressTotal: number | null;
+  /**
+   * Facts this source did not observe. Preflight never treats them as passed: each one is reported as "not checked by
+   * this source" and is checked on the server (see `docs/transfer.md`, "What each source observes").
+   */
+  notObserved?: NotObserved[];
   collection?: { root: string; supply: number; authentic: number } | null;
 };
 

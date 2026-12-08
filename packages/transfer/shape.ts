@@ -8,6 +8,8 @@
 import type { Cap, FeeCaps } from "./types.ts";
 
 export const DUST_BITS = 2_855n;
+/** PINS-3 §6.2: a coinbase output may be spent after 1,000 confirmations. */
+export const COINBASE_MATURITY = 1_000;
 export const STANDARD_WEIGHT = 400_000;
 const OVERHEAD_BYTES = 4 + 2 + 4;
 const INPUT_BYTES = 41 + (1 + 3 + 3_680 + 1 + 34 + 1 + 1);

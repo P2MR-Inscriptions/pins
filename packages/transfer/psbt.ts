@@ -19,7 +19,7 @@ import {
 } from "@qbit-oss/protocol";
 import { coinOfKey } from "./keys.ts";
 import { DUST_BITS, feeFor, transferWeight, weight } from "./shape.ts";
-import { outpointOf, parseOutpoint, sha256Hex, txidBytes, txidOf, unsignedTxBytes, verifyCode } from "./tx.ts";
+import { outpointOf, parseOutpoint, sha256Hex, txidBytes, txidOf } from "./tx.ts";
 import type { FeeCaps, IndexedOutput, Problem, TransferRequest } from "./types.ts";
 
 export const SEQUENCE = 0xfffffffd;
@@ -33,7 +33,6 @@ export type BuiltTransfer = {
   psbtSha256: string;
   /** SHA-256 of the ordered input outpoints, one per line. */
   inputListHash: string;
-  codeA: string;
 };
 
 export function isSelfSpend(request: TransferRequest): boolean {
@@ -89,7 +88,6 @@ export function buildTransferPsbt(request: TransferRequest, values: InputValues)
     weight: requestWeight(request),
     psbtSha256: sha256Hex(bytes),
     inputListHash: inputListHash(tx.inputs.map((_, i) => outpointOf(tx, i))),
-    codeA: verifyCode("a", unsignedTxBytes(tx)),
   };
 }
 

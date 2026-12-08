@@ -12,7 +12,7 @@ import type { ExplorerTx, ExplorerTxReads } from "../explorer.ts";
 import { traceFunding, traceItem } from "../independent.ts";
 import { sendIdOf } from "../ledger.ts";
 import { holder, holderKey, fundingKey } from "../test/fixture.ts";
-import { independentSource, parseFlags, type PolicyFile } from "./cli-transfer.ts";
+import { independentSource, loadBundle, loadPolicy, parseFlags, run, type PolicyFile } from "./cli-transfer.ts";
 import { LedgerStore } from "./ledger-store.ts";
 import { loginFromConf, rpcAuth } from "./reads-node.ts";
 import { resolveCaps } from "../shape.ts";
@@ -144,6 +144,34 @@ test("CLI: credentials never on the command line; mainnet uses only the traced o
   assert.throws(() => independentSource({ "pins-indexer": "http://127.0.0.1:1" }, pf("mainnet")), /refused on mainnet/);
   assert.throws(() => independentSource({ explorer: "https://example.org" }, pf("mainnet")), /official explorer|explorer is/);
   assert.match(independentSource({ facts: "indexer", "pins-indexer": "http://127.0.0.1:1", explorer: "http://127.0.0.1:2" }, pf("regtest")).source, /indexer/);
+});
+
+test("verify-psbt --bundle: request and PSBT from the bundle, policy only from the operator's file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bundle-"));
+  try {
+    const pf: PolicyFile = { network: "regtest", holderKey, fundingKey, allow: [], fundingAllow: [], policy: { allow: [], expectedHeld: [], canaries: [], forbidRecipients: [], minFeeRateMilli: 1000n, caps: resolveCaps(), itemConfirmations: 6, fundingConfirmations: 1, changeFloor: 2855n, mainnet: false } };
+    const request = { requestId: "r1", network: "regtest", kind: "gift", items: [{ outpoint: `${"11".repeat(32)}:0`, inscription: `${"22".repeat(32)}i0`, recipient: "qbrt1x" }], funding: `${"33".repeat(32)}:1`, feeRateMilli: "1000" };
+    const write = (name: string, value: unknown) => {
+      writeFileSync(join(dir, name), JSON.stringify(value));
+      return join(dir, name);
+    };
+    const good = write("good.json", { kind: "pins-transfer-bundle/1", policy: { network: "regtest", holderKey, fundingKey, maxFee: "disabled" }, request, psbt: "70736274ff" });
+    const loaded = loadBundle(good, pf);
+    assert.equal(loaded.request.holderKey, holderKey);
+    assert.equal(loaded.request.fundingKey, fundingKey);
+    assert.equal(loaded.request.feeRateMilli, 1000n);
+    assert.equal(bytesToHex(loaded.psbt), "70736274ff");
+    assert.throws(() => loadBundle(write("k.json", { kind: "x", policy: {}, request, psbt: "00" }), pf), /not a pins-transfer-bundle/);
+    assert.throws(() => loadBundle(write("h.json", { kind: "pins-transfer-bundle/1", policy: { network: "regtest", holderKey: fundingKey, fundingKey }, request, psbt: "00" }), pf), /holderKey does not match/);
+    assert.throws(() => loadBundle(write("f.json", { kind: "pins-transfer-bundle/1", policy: { network: "regtest", holderKey, fundingKey: holderKey }, request, psbt: "00" }), pf), /fundingKey does not match/);
+    assert.throws(() => loadBundle(write("n.json", { kind: "pins-transfer-bundle/1", policy: { network: "mainnet", holderKey, fundingKey }, request, psbt: "00" }), pf), /network does not match/);
+    assert.throws(() => loadBundle(write("p.json", { kind: "pins-transfer-bundle/1", policy: { network: "regtest", holderKey, fundingKey }, request, psbt: "zz" }), pf), /no PSBT/);
+    const policyFile = write("policy.json", { network: "regtest", holderKey, fundingKey });
+    assert.equal(loadPolicy(policyFile).policy.changeFloor, 2855n);
+    await assert.rejects(run(["verify-psbt", "--stage", "a", "--policy", policyFile, "--bundle", good, "--request", good], () => {}), /not both/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 /** A tiny in-memory explorer for the trace. */

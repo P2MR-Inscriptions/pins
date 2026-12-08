@@ -79,6 +79,11 @@ node --experimental-strip-types packages/transfer/node/cli-transfer.ts <command>
 | `broadcast` | server | P22 fresh re-run, P21 `testmempoolaccept`, then `sendrawtransaction` with the configured `maxfeerate` |
 | `reconcile`, `release`, `void`, `status` | server | chain facts into the ledger, release by proof, void before signing, show the head |
 
+`verify-psbt` takes the request and the PSBT either as two files (`--request r.json --psbt FILE`) or as one bundle
+saved from an admin panel (`--bundle b.json`, kind `pins-transfer-bundle/1`). The policy always comes from the
+operator's own `--policy` file, never from the bundle; the bundle's network, holder key and funding key must match it
+exactly, or `verify-psbt` refuses.
+
 RPC credentials are never taken as arguments: `--rpc-user` and `--rpc-password` are refused. Use `QBIT_RPC_USER` and
 `QBIT_RPC_PASSWORD`, `--rpc-cookie-file`, `--rpc-datadir` or `--rpc-conf` (a node configuration file).
 

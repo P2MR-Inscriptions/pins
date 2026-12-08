@@ -4,7 +4,7 @@
  * The keyless transfer CLI. It holds no key and never takes RPC credentials as arguments.
  *
  *   plan         --policy p.json --request r.json --ledger DIR --rpc URL --indexer URL --out DIR
- *   verify-psbt  --stage a|b --policy p.json --request r.json --psbt FILE --facts traced|indexer
+ *   verify-psbt  --stage a|b --policy p.json (--request r.json --psbt FILE | --bundle b.json) --facts traced|indexer
  *                [--explorer URL] [--pins-indexer URL] [--funding-allow FILE] [--ledger-copy FILE --ledger-head HASH]
  *   confirm-code --stage a|b --ledger DIR --send ID --code CODE
  *   signing      --ledger DIR --send ID --pass holder|funding
@@ -62,6 +62,7 @@ const need = (flag: Flags, name: string): string => {
 };
 const json = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 const big = (value: unknown, name: string): bigint => {
+  if (typeof value === "bigint") return value;
   if (typeof value !== "string" && typeof value !== "number") throw new Error(`${name} is missing`);
   if (!/^[0-9]+$/.test(String(value))) throw new Error(`${name} must be a whole number`);
   return BigInt(value);
@@ -102,7 +103,26 @@ export function loadPolicy(path: string): PolicyFile {
 }
 
 export function loadRequest(path: string, pf: PolicyFile): TransferRequest {
-  const r = json(path);
+  return requestFrom(json(path), pf);
+}
+
+/**
+ * A `pins-transfer-bundle/1` file (saved from an admin panel): the request and the PSBT are taken from it, the policy
+ * never is. The operator's own policy file governs; the bundle's network and keys must match it exactly.
+ */
+export function loadBundle(path: string, pf: PolicyFile): { request: TransferRequest; psbt: Uint8Array } {
+  const b = json(path);
+  if (b.kind !== "pins-transfer-bundle/1") throw new Error("the bundle is not a pins-transfer-bundle/1 file");
+  const bp = (b.policy ?? {}) as Record<string, unknown>;
+  for (const field of ["network", "holderKey", "fundingKey"] as const) {
+    const mine = field === "network" ? pf.network : pf[field];
+    if (String(bp[field]).toLowerCase() !== mine.toLowerCase()) throw new Error(`the bundle's ${field} does not match your policy file`);
+  }
+  if (typeof b.psbt !== "string" || !/^([0-9a-f]{2})+$/i.test(b.psbt)) throw new Error("the bundle holds no PSBT");
+  return { request: requestFrom((b.request ?? {}) as Record<string, unknown>, pf), psbt: hexToBytes(b.psbt.toLowerCase()) };
+}
+
+function requestFrom(r: Record<string, unknown>, pf: PolicyFile): TransferRequest {
   if (r.network !== pf.network) throw new Error(`the request is for ${String(r.network)}, the policy for ${pf.network}`);
   const request: TransferRequest = {
     requestId: String(r.requestId),
@@ -166,10 +186,10 @@ export async function run(args: string[], out: (line: string) => void = console.
   const { command, flag } = parseFlags(args);
   if (command === "verify-psbt") {
     const pf = loadPolicy(need(flag, "policy"));
-    const request = loadRequest(need(flag, "request"), pf);
+    if (flag.bundle !== undefined && (flag.request !== undefined || flag.psbt !== undefined)) throw new Error("use --bundle or --request with --psbt, not both");
+    const { request, psbt: bytes } = flag.bundle !== undefined ? loadBundle(need(flag, "bundle"), pf) : { request: loadRequest(need(flag, "request"), pf), psbt: new Uint8Array(readFileSync(need(flag, "psbt"))) };
     const stage = need(flag, "stage");
     if (stage !== "a" && stage !== "b") throw new Error("--stage is a or b");
-    const bytes = readFileSync(need(flag, "psbt"));
     const source = independentSource(flag, pf, fetcher);
     out(`source: ${source.source}`);
     let facts;

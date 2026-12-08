@@ -11,6 +11,7 @@
     "indexer:serve": "node --experimental-strip-types scripts/indexer-run.ts",
     "indexer:run": "node --experimental-strip-types scripts/indexer-run.ts",
     "inscribe": "node --experimental-strip-types packages/inscriber/cli.ts",
+    "transfer": "node --experimental-strip-types packages/transfer/node/cli-transfer.ts",
     "mainnet:preflight": "node --experimental-strip-types packages/inscriber/cli.ts preflight",
     "check:terminology": "node scripts/check-terminology.mjs",
     "example:collection": "node --experimental-strip-types scripts/example-collection.ts"

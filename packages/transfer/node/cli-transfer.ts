@@ -1,0 +1,675 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The keyless transfer CLI. It holds no key and never takes RPC credentials as arguments.
+ *
+ *   verify-psbt init --config DIR --policy p.json        (once, on the operator's computer)
+ *   verify-psbt  --config DIR --stage a|b --policy p.json (--request r.json (--psbt FILE | --rawtx FILE) | --bundle b.json)
+ *                --ledger-head SEQ:HASH [--facts traced|indexer] [--explorer URL] [--pins-indexer URL]
+ *                [--funding-allow FILE] [--ledger-copy FILE] [--accept-duplicates] [--allow-move]
+ *   plan         --policy p.json --request r.json --ledger DIR --rpc URL --indexer URL --out DIR [--accept-duplicates] [--allow-move]
+ *   attest       --stage a|b --ledger DIR --send ID --policy p.json --verdict V
+ *   signing      --ledger DIR --send ID --pass holder|funding
+ *   holder-signed --ledger DIR --send ID --policy p.json --psbt FILE
+ *   signed       --ledger DIR --send ID --policy p.json --psbt FILE
+ *   broadcast    --ledger DIR --send ID --policy p.json --rpc URL --indexer URL
+ *   reconcile    --ledger DIR --policy p.json --rpc URL
+ *   void         --ledger DIR --send ID --policy p.json
+ *   status       --ledger DIR
+ *
+ * `verify-psbt` runs on the operator's computer. On mainnet its only source is the official explorer, by provenance
+ * tracing (`--facts traced`, the default there); `--pins-indexer` is accepted on testnet4 and regtest only.
+ */
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { bytesToHex, hexToBytes } from "@qbit-oss/protocol";
+import { init, verify as pqcVerify } from "@qbit-oss/pqc";
+import { parseEnvelopes } from "../../inscriber/script.ts";
+import { OFFICIAL_EXPLORERS, explorerChain, explorerTxs } from "../explorer.ts";
+import { httpIndexer } from "../indexer-http.ts";
+import { indexerIndependentFacts, tracedIndependentFacts, type IndependentFacts } from "../independent.ts";
+import { coinOfKey } from "../keys.ts";
+import type { Rpc } from "../../indexer/rpc.ts";
+import { replay, requestDigest, viewOf, type Send } from "../ledger.ts";
+import { checkHolderPass, checkSignedTransaction, finishTransfer, planTransfer, printout } from "../plan.ts";
+import { blocking, preflight } from "../preflight.ts";
+import { buildTransferPsbt, isSelfSpend, requestWeight, verifyTransferPsbt } from "../psbt.ts";
+import { gatherFacts } from "../reads.ts";
+import { DUST_BITS, capFromText, feeFor, maxFeeRateQbtPerKvb, resolveCaps } from "../shape.ts";
+import { canonicalDigest, sha256Hex as shaHex } from "../tx.ts";
+import { EMPTY_LEDGER_VIEW, type AllowRow, type Network, type Policy, type Problem, type TransferRequest } from "../types.ts";
+import { initOperator, loadOperator, makeVerdict, parseVerdict, verdictValid } from "./attest.ts";
+import { LedgerStore } from "./ledger-store.ts";
+import { nodeChain, nodeRpc, refuseCredentialFlags, rpcAuth } from "./reads-node.ts";
+
+type Flags = Record<string, string | boolean | undefined>;
+
+export function parseFlags(args: string[]): { command: string; flag: Flags } {
+  const [command = "help", ...rest] = args;
+  const flag: Flags = {};
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i];
+    if (!arg.startsWith("--")) {
+      // Never echo an argument that could hold a credential (such as -rpcpassword=...).
+      if (/^-+rpc/i.test(arg) || arg.includes("=")) throw new Error("unexpected argument (not shown); RPC credentials are never taken on the command line");
+      throw new Error(`unexpected argument ${arg}`);
+    }
+    const eq = arg.indexOf("=");
+    if (eq > 0) flag[arg.slice(2, eq)] = arg.slice(eq + 1);
+    else if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("--")) flag[arg.slice(2)] = rest[++i];
+    else flag[arg.slice(2)] = true;
+  }
+  refuseCredentialFlags(flag);
+  return { command, flag };
+}
+
+const need = (flag: Flags, name: string): string => {
+  const value = flag[name];
+  if (typeof value !== "string" || value === "") throw new Error(`missing --${name}`);
+  return value;
+};
+const json = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+const big = (value: unknown, name: string): bigint => {
+  if (typeof value === "bigint") return value;
+  if (typeof value !== "string" && typeof value !== "number") throw new Error(`${name} is missing`);
+  if (!/^[0-9]+$/.test(String(value))) throw new Error(`${name} must be a whole number`);
+  return BigInt(value);
+};
+const NETWORKS: Network[] = ["mainnet", "testnet4", "regtest"];
+
+export type PolicyFile = {
+  policy: Policy;
+  network: Network;
+  holderKey: string;
+  fundingKey: string;
+  allow: AllowRow[];
+  fundingAllow: string[];
+  /** sha256 of the canonical policy file, without `attestationKey`. Pinned on the operator's computer at init. */
+  digest: string;
+  /** The operator's attestation public key (server side). */
+  attestationKey?: string;
+};
+
+export function loadPolicy(path: string): PolicyFile {
+  const p = json(path);
+  const network = p.network as Network;
+  if (!NETWORKS.includes(network)) throw new Error("the policy names no known network");
+  const mainnet = network === "mainnet";
+  const allow = ((p.allow as Record<string, unknown>[]) ?? []).map((r) => {
+    const row: AllowRow = { inscription: String(r.inscription), outpoint: String(r.outpoint), contentType: String(r.contentType), value: big(r.value, "allow value") };
+    if (r.recordKind === "genesis" || r.recordKind === "leaf-list") row.recordKind = r.recordKind;
+    if (typeof r.label === "string") row.label = r.label;
+    return row;
+  });
+  const cap = (v: unknown, name: string) => (v === undefined ? undefined : capFromText(String(v), name));
+  const caps = resolveCaps({ maxFee: cap(p.maxFee, "maxFee"), maxFeeRateMilli: cap(p.maxFeeRateMilli, "maxFeeRate") });
+  if (mainnet && (caps.maxFee === "disabled" || caps.maxFeeRateMilli === "disabled")) throw new Error("on mainnet the fee caps cannot be disabled");
+  const recordTxids = p.recordTxids;
+  if (!Array.isArray(recordTxids) || recordTxids.length === 0 || !recordTxids.every((x) => typeof x === "string" && /^[0-9a-f]{64}$/.test(x))) {
+    throw new Error("the policy needs recordTxids: the reveal txid(s) of the collection's records");
+  }
+  const policy: Policy = {
+    allow,
+    expectedHeld: (p.expectedHeld as Policy["expectedHeld"]) ?? [],
+    canaries: (p.canaries as Policy["canaries"]) ?? [],
+    forbidRecipients: (p.forbidRecipients as string[]) ?? [],
+    minFeeRateMilli: big(p.minFeeRateMilli ?? 1000, "minFeeRateMilli"),
+    caps,
+    itemConfirmations: Number(p.itemConfirmations ?? 6),
+    fundingConfirmations: Number(p.fundingConfirmations ?? 1),
+    changeFloor: big(p.changeFloor ?? DUST_BITS, "changeFloor"),
+    mainnet,
+    collection: (p.collection as Policy["collection"]) ?? null,
+    recordTxids: recordTxids as string[],
+  };
+  if (mainnet && (policy.itemConfirmations < 6 || policy.fundingConfirmations < 1)) throw new Error("on mainnet items need at least 6 confirmations and funding at least 1");
+  if (typeof p.coldAddress === "string") policy.coldAddress = p.coldAddress;
+  const { attestationKey, ...rest } = p;
+  const pf: PolicyFile = { policy, network, holderKey: String(p.holderKey), fundingKey: String(p.fundingKey), allow, fundingAllow: (p.fundingAllow as string[]) ?? [], digest: canonicalDigest(rest) };
+  if (typeof attestationKey === "string") pf.attestationKey = attestationKey;
+  return pf;
+}
+
+export function loadRequest(path: string, pf: PolicyFile): TransferRequest {
+  return requestFrom(json(path), pf);
+}
+
+/**
+ * A `pins-transfer-bundle/1` file (saved from an admin panel): the request and the PSBT (or, for stage b, the signed
+ * transaction) are taken from it, the policy never is. The operator's own policy file governs; the bundle's network
+ * and keys must match it exactly.
+ */
+export function loadBundle(path: string, pf: PolicyFile): { request: TransferRequest; psbt: Uint8Array } {
+  const b = json(path);
+  if (b.kind !== "pins-transfer-bundle/1") throw new Error("the bundle is not a pins-transfer-bundle/1 file");
+  const bp = (b.policy ?? {}) as Record<string, unknown>;
+  for (const field of ["network", "holderKey", "fundingKey"] as const) {
+    const mine = field === "network" ? pf.network : pf[field];
+    if (String(bp[field]).toLowerCase() !== mine.toLowerCase()) throw new Error(`the bundle's ${field} does not match your policy file`);
+  }
+  if (typeof b.psbt !== "string" || !/^([0-9a-f]{2})+$/i.test(b.psbt)) throw new Error("the bundle holds no PSBT");
+  return { request: requestFrom((b.request ?? {}) as Record<string, unknown>, pf), psbt: hexToBytes(b.psbt.toLowerCase()) };
+}
+
+function requestFrom(r: Record<string, unknown>, pf: PolicyFile): TransferRequest {
+  if (r.network !== pf.network) throw new Error(`the request is for ${String(r.network)}, the policy for ${pf.network}`);
+  const request: TransferRequest = {
+    requestId: String(r.requestId),
+    network: pf.network,
+    kind: r.kind as TransferRequest["kind"],
+    holderKey: pf.holderKey,
+    fundingKey: pf.fundingKey,
+    items: ((r.items as TransferRequest["items"]) ?? []).map((i) => ({ ...i })),
+    funding: String(r.funding),
+    feeRateMilli: big(r.feeRateMilli, "feeRateMilli"),
+  };
+  if (r.acceptDuplicateRecipients === true) request.acceptDuplicateRecipients = true;
+  return request;
+}
+
+/** Overrides take effect only with the operator's own flag, never from a request or bundle field alone. */
+function overridesAllowed(request: TransferRequest, flag: Flags): void {
+  if (request.acceptDuplicateRecipients && flag["accept-duplicates"] !== true) throw new Error("the request allows duplicate recipients; repeat --accept-duplicates yourself to accept that");
+  if (request.kind === "move" && flag["allow-move"] !== true) throw new Error("this is a move of a collection record; repeat --allow-move yourself to accept that");
+}
+
+function show(problems: Problem[], out: (line: string) => void): boolean {
+  for (const p of problems) out(`${p.warning ? "warning" : "REFUSED"} [${p.code}] ${p.message}`);
+  return blocking(problems).length === 0;
+}
+
+async function verifier() {
+  await init();
+  return (pk: Uint8Array, msg: Uint8Array, sig: Uint8Array) => pqcVerify(pk, msg, sig);
+}
+
+/** The independent source of `verify-psbt`. Mainnet: traced through the official explorer only. */
+export function independentSource(flag: Flags, pf: PolicyFile, fetcher: typeof fetch = fetch): IndependentFacts {
+  const facts = typeof flag.facts === "string" ? flag.facts : pf.network === "mainnet" ? "traced" : "";
+  const official = OFFICIAL_EXPLORERS[pf.network];
+  if (pf.network === "mainnet") {
+    if (facts !== "traced") throw new Error("on mainnet, verify-psbt uses only provenance tracing through the official explorer");
+    if (flag["pins-indexer"] !== undefined) throw new Error("--pins-indexer is refused on mainnet");
+    if (flag["funding-allow"] !== undefined) throw new Error("--funding-allow is refused on mainnet: the funding coins come only from the pinned policy");
+    if (flag.explorer !== undefined && flag.explorer !== official) throw new Error(`on mainnet the explorer is ${official} only`);
+  }
+  const explorer = typeof flag.explorer === "string" ? flag.explorer : official;
+  if (!explorer) throw new Error(`there is no official explorer for ${pf.network}; give --explorer`);
+  const chain = explorerChain(explorer, pf.network, fetcher);
+  if (facts === "indexer") {
+    return indexerIndependentFacts(chain, httpIndexer(need(flag, "pins-indexer"), fetcher), pf.network);
+  }
+  if (facts !== "traced") throw new Error("give --facts traced or --facts indexer");
+  const engineChange = new Map<string, { funding: string; items: number }>();
+  if (typeof flag["ledger-copy"] === "string") {
+    const lines = readFileSync(flag["ledger-copy"], "utf8").split("\n").filter((l) => l.length > 0);
+    const { sends, head, network } = replay(lines);
+    if (network !== pf.network) throw new Error(`the ledger copy is for ${String(network)}, not ${pf.network}`);
+    const expected = headOf(flag);
+    if (head.hash !== expected.hash || head.seq !== expected.seq) throw new Error(`the ledger copy ends at ${head.seq}:${head.hash}, not the head ${expected.seq}:${expected.hash} you recorded`);
+    for (const s of sends.values()) if (s.txid) engineChange.set(s.change, { funding: s.funding, items: s.items.length });
+  }
+  const fundingAllow = flag["funding-allow"] === undefined ? pf.fundingAllow : (JSON.parse(readFileSync(need(flag, "funding-allow"), "utf8")) as string[]);
+  return tracedIndependentFacts({ network: pf.network, chain, txs: explorerTxs(explorer, fetcher), decode: (script) => parseEnvelopes(script), allow: pf.allow, fundingAllow, engineChange });
+}
+
+/** The request digest a verdict signs when a separate funding allow-list file was used. */
+export function fundingAllowBound(requestDigestHex: string, fileSha256: string): string {
+  return canonicalDigest({ requestDigest: requestDigestHex, fundingAllowSha256: fileSha256 });
+}
+
+function headOf(flag: Flags): { seq: number; hash: string } {
+  const m = /^(0|[1-9][0-9]{0,9}):([0-9a-f]{64})$/.exec(need(flag, "ledger-head"));
+  if (!m) throw new Error("--ledger-head is SEQ:HASH, as the server shows it");
+  return { seq: Number(m[1]), hash: m[2] };
+}
+
+function sendOf(store: LedgerStore, flag: Flags): Send {
+  const send = store.send(need(flag, "send"));
+  if (!send) throw new Error("no such send");
+  return send;
+}
+
+const PSBT_MAGIC = "70736274ff";
+
+async function verifyPsbt(flag: Flags, out: (line: string) => void, fetcher: typeof fetch): Promise<number> {
+  const pf = loadPolicy(need(flag, "policy"));
+  const operator = loadOperator(need(flag, "config"));
+  if (operator.network !== pf.network) throw new Error(`this computer was set up for ${operator.network}, not ${pf.network}`);
+  if (operator.policyDigest !== pf.digest) throw new Error(`the policy file's digest ${pf.digest} is not the one pinned at setup (${operator.policyDigest}); do not go on`);
+  const head = headOf(flag);
+  const stage = need(flag, "stage");
+  if (stage !== "a" && stage !== "b") throw new Error("--stage is a or b");
+  if (flag.bundle !== undefined && (flag.request !== undefined || flag.psbt !== undefined || flag.rawtx !== undefined)) throw new Error("use --bundle or --request with --psbt or --rawtx, not both");
+  const given = flag.bundle !== undefined
+    ? loadBundle(need(flag, "bundle"), pf)
+    : { request: loadRequest(need(flag, "request"), pf), psbt: flag.rawtx !== undefined ? hexToBytes(readFileSync(need(flag, "rawtx"), "utf8").trim()) : new Uint8Array(readFileSync(need(flag, "psbt"))) };
+  const { request, psbt: bytes } = given;
+  overridesAllowed(request, flag);
+  const isPsbt = bytesToHex(bytes.slice(0, 5)) === PSBT_MAGIC;
+  if (stage === "a" && !isPsbt) throw new Error("stage a checks the unsigned PSBT");
+  const source = independentSource(flag, pf, fetcher);
+  out(`source: ${source.source}`);
+  let facts;
+  try {
+    facts = await source.facts(request, pf.policy);
+  } catch (error) {
+    out(`REFUSED ${(error as Error).message}`);
+    return 1;
+  }
+  // With the operator's ledger copy, rows it shows as sent are no longer expected at the holder address (P3).
+  let sentView = null;
+  if (typeof flag["ledger-copy"] === "string") {
+    const { sends } = replay(readFileSync(flag["ledger-copy"], "utf8").split("\n").filter((l) => l.length > 0));
+    sentView = { ...EMPTY_LEDGER_VIEW, sentItem: viewOf(sends).sentItem };
+  }
+  // Labels shown to the operator come from the pinned policy, never from the request or bundle.
+  for (const item of request.items) {
+    const row = pf.allow.find((r) => r.inscription === item.inscription);
+    if (row?.label) item.label = row.label;
+    else delete item.label;
+  }
+  const problems = preflight(request, facts, pf.policy, { ledger: sentView });
+  const values = { items: isSelfSpend(request) ? [] : request.items.map((i) => facts.items[i.outpoint]?.value ?? -1n), funding: facts.funding.value ?? -1n };
+  const indexed = { ...facts.itemsIndexed, [request.funding]: facts.fundingIndexed };
+  const expect = { request, values, caps: pf.policy.caps, changeFloor: pf.policy.changeFloor, indexed };
+  const fee = feeFor(requestWeight(request), request.feeRateMilli);
+  // A separate funding allow-list (testnet4 and regtest only) is bound into the verdict through the request digest.
+  let reqDigest = requestDigest(request as unknown as Record<string, unknown>);
+  if (flag["funding-allow"] !== undefined) {
+    const fileSha = shaHex(readFileSync(need(flag, "funding-allow")));
+    out(`funding allow-list file sha256 ${fileSha} (give it to attest with --funding-allow-sha256)`);
+    reqDigest = fundingAllowBound(reqDigest, fileSha);
+  }
+  let subject: string;
+  let shown: Uint8Array;
+  if (stage === "a") {
+    problems.push(...verifyTransferPsbt(bytes, expect));
+    subject = shaHex(bytes);
+    shown = bytes;
+  } else {
+    // The expected transaction, rebuilt here from the request and the chain's values.
+    let built;
+    try {
+      built = buildTransferPsbt(request, values);
+    } catch (error) {
+      out(`REFUSED ${(error as Error).message}`);
+      return 1;
+    }
+    problems.push(...verifyTransferPsbt(built.psbt, expect));
+    shown = built.psbt;
+    let rawtx: Uint8Array = bytes;
+    if (isPsbt) {
+      const finished = finishTransfer(bytes, request, built.unsignedTxid, fee, pf.policy.minFeeRateMilli, await verifier());
+      if (!finished.ok) problems.push(...finished.problems);
+      else rawtx = finished.rawtx;
+    }
+    const signed = isPsbt && blocking(problems).length > 0 ? null : checkSignedTransaction(rawtx, request, values, pf.policy.minFeeRateMilli, await verifier());
+    if (signed && !signed.ok) problems.push(...signed.problems);
+    subject = signed?.ok ? signed.rawtxSha256 : "";
+  }
+  const ok = show(problems, out);
+  if (!ok || !subject) {
+    out("No verdict: fix the problems above.");
+    return 1;
+  }
+  for (const line of printout(shown, request, fee, { caps: pf.policy.caps, policyDigest: pf.digest, requestDigest: reqDigest, weight: requestWeight(request) })) out(line);
+  out(`${stage === "a" ? "psbt" : "signed transaction"} sha256 ${subject}`);
+  out(`ledger head ${head.seq}:${head.hash}`);
+  out(`verdict ${makeVerdict(operator.privateKey, { stage, network: pf.network, subject, policyDigest: pf.digest, requestDigest: reqDigest, headHash: head.hash }, head.seq)}`);
+  return 0;
+}
+
+export type RunDeps = { fetcher?: typeof fetch; rpc?: Rpc };
+
+export async function run(args: string[], out: (line: string) => void = console.log, deps: RunDeps | typeof fetch = {}): Promise<number> {
+  const { fetcher = fetch, rpc: injectedRpc } = typeof deps === "function" ? { fetcher: deps, rpc: undefined } : deps;
+  if (args[0] === "verify-psbt" && args[1] === "init") {
+    const { flag } = parseFlags(["init", ...args.slice(2)]);
+    const pf = loadPolicy(need(flag, "policy"));
+    const key = initOperator(need(flag, "config"), pf.digest, pf.network);
+    out(`network ${pf.network}`);
+    out(`Reserve address ${coinOfKey(pf.holderKey, pf.network).address}`);
+    out(`Funding address ${coinOfKey(pf.fundingKey, pf.network).address}`);
+    out(`fee cap ${String(pf.policy.caps.maxFee)} bits; fee-rate cap ${String(pf.policy.caps.maxFeeRateMilli)} milli-bits/WU; minimum rate ${pf.policy.minFeeRateMilli} milli-bits/WU`);
+    out(`cold address ${pf.policy.coldAddress ?? "none"}`);
+    out(`allow-list ${pf.allow.length} rows, sha256 ${canonicalDigest(pf.allow.map((r) => ({ ...r, value: String(r.value) })) as unknown as Record<string, unknown>)}`);
+    out(`funding coins ${pf.fundingAllow.length}: ${pf.fundingAllow.join(", ") || "none"}`);
+    out(`record txids ${pf.policy.recordTxids?.join(", ")}`);
+    out(`policy digest ${pf.digest} pinned for ${pf.network}`);
+    out("Check every line above against what you expect before you use this key.");
+    out(`attestation key ${key}`);
+    out("Put this key in the server policy as attestationKey. It controls no funds; the private key stays on this computer.");
+    return 0;
+  }
+  const { command, flag } = parseFlags(args);
+  if (command === "verify-psbt") return verifyPsbt(flag, out, fetcher);
+  if (command === "status") {
+    const store = LedgerStore.open(need(flag, "ledger"), { log: out });
+    try {
+      const head = store.head();
+      out(`network ${store.network}`);
+      out(`head ${head.seq}:${head.hash}`);
+      for (const s of store.all()) out(`${s.sendId} ${s.sendKind} ${s.state} items=${s.items.length} funding=${s.funding}${s.txid ? ` txid=${s.txid}` : ""}`);
+    } finally {
+      store.close();
+    }
+    return 0;
+  }
+  const pf = loadPolicy(need(flag, "policy"));
+  const store = LedgerStore.open(need(flag, "ledger"), { network: pf.network, log: out });
+  try {
+    const rpcFor = (): Rpc => injectedRpc ?? nodeRpc(need(flag, "rpc"), rpcAuth(flag, pf.network));
+    const freshFacts = (request: TransferRequest, rpc: Rpc) =>
+      gatherFacts(request, pf.policy, { chain: nodeChain(rpc), indexer: httpIndexer(need(flag, "indexer"), fetcher) }, { holder: coinOfKey(request.holderKey, request.network).address, funding: coinOfKey(request.fundingKey, request.network).address });
+    switch (command) {
+      case "plan": {
+        const request = loadRequest(need(flag, "request"), pf);
+        overridesAllowed(request, flag);
+        const digest = requestDigest(request as unknown as Record<string, unknown>);
+        const existing = store.byRequest(request.requestId);
+        if (existing) {
+          if (existing.requestDigest !== digest) throw new Error(`request ${request.requestId} was planned with other content`);
+          // Re-plan: rebuild the same PSBT from fresh facts, check it against the recorded hash, rewrite the file.
+          const again = planTransfer(request, await freshFacts(request, rpcFor()), pf.policy, store.view(existing.sendId));
+          if (!again.ok || again.built.psbtSha256 !== existing.psbtSha256) {
+            show(again.problems, out);
+            out(`already planned: send ${existing.sendId}. The PSBT cannot be rebuilt as recorded (the chain changed); void the send and plan a new request.`);
+            return 1;
+          }
+          const dir = need(flag, "out");
+          mkdirSync(dir, { recursive: true });
+          const file = join(dir, `${existing.sendId}.psbt`);
+          writeFileSync(`${file}.tmp`, again.built.psbt);
+          renameSync(`${file}.tmp`, file);
+          out(`already planned: send ${existing.sendId} (${existing.state}); the PSBT was rebuilt and matches the recorded hash`);
+          out(`psbt ${file}`);
+          for (const line of printout(again.built.psbt, request, again.built.fee, { caps: pf.policy.caps, policyDigest: pf.digest, requestDigest: digest, weight: requestWeight(request) })) out(line);
+          out(`ledger head ${store.head().seq}:${store.head().hash}`);
+          return 0;
+        }
+        const releases = typeof flag.releases === "string" ? flag.releases : undefined;
+        const accelerates = typeof flag.accelerates === "string" ? flag.accelerates : undefined;
+        if (flag.releases !== undefined && (request.kind !== "release" || releases === undefined)) throw new Error("--releases SEND is only for a release request");
+        if (flag.accelerates !== undefined && (request.kind !== "cpfp" || accelerates === undefined)) throw new Error("--accelerates SEND is only for a cpfp request");
+        const facts = await freshFacts(request, rpcFor());
+        const result = planTransfer(request, facts, pf.policy, store.view(releases));
+        if (!show(result.problems, out) || !result.ok) return 1;
+        const fields: Record<string, unknown> = {
+          requestId: request.requestId, requestDigest: digest, sendKind: request.kind, items: request.items, funding: request.funding,
+          change: result.change, unsignedTxid: result.built.unsignedTxid, psbtSha256: result.built.psbtSha256, fee: String(result.built.fee),
+          feeRateMilli: String(request.feeRateMilli), inputListHash: result.built.inputListHash,
+        };
+        if (releases) fields.releases = releases;
+        if (accelerates) fields.accelerates = accelerates;
+        // The file first (under a temporary name), so a planned send always has its PSBT.
+        const dir = need(flag, "out");
+        mkdirSync(dir, { recursive: true });
+        const file = join(dir, `${result.sendId}.psbt`);
+        writeFileSync(`${file}.tmp`, result.built.psbt);
+        store.append(result.sendId, "planned", fields);
+        renameSync(`${file}.tmp`, file);
+        out(`send ${result.sendId}`);
+        out(`psbt ${file}`);
+        for (const line of printout(result.built.psbt, request, result.built.fee, { caps: pf.policy.caps, policyDigest: pf.digest, requestDigest: digest, weight: requestWeight(request) })) out(line);
+        out(`ledger head ${store.head().seq}:${store.head().hash}`);
+        out("Run verify-psbt --stage a on the operator's computer and paste its verdict with attest.");
+        return 0;
+      }
+      case "attest": {
+        const send = sendOf(store, flag);
+        const stage = need(flag, "stage");
+        if (stage !== "a" && stage !== "b") throw new Error("--stage is a or b");
+        if (!pf.attestationKey) throw new Error("the policy has no attestationKey: set up verify-psbt first");
+        const allowSha = flag["funding-allow-sha256"];
+        if (allowSha !== undefined && (typeof allowSha !== "string" || !/^[0-9a-f]{64}$/.test(allowSha) || pf.network === "mainnet")) throw new Error("--funding-allow-sha256 is a sha256, and never on mainnet");
+        const verdict = parseVerdict(need(flag, "verdict"));
+        if (verdict.stage !== stage) throw new Error(`that verdict is for stage ${verdict.stage}`);
+        const headHash = store.hashAt(verdict.headSeq);
+        if (!headHash || verdict.headSeq < send.plannedSeq) throw new Error("the verdict names a ledger head this send was not planned under");
+        const subject = stage === "a" ? send.psbtSha256 : send.rawtxSha256;
+        if (!subject) throw new Error(`send ${send.sendId} is ${send.state}; there is nothing signed to attest`);
+        const fields = { stage, network: pf.network, subject, policyDigest: pf.digest, requestDigest: typeof allowSha === "string" ? fundingAllowBound(send.requestDigest, allowSha) : send.requestDigest, headHash } as const;
+        if (!verdictValid(pf.attestationKey, fields, verdict.signature)) throw new Error(`the verdict does not match this send: do not ${stage === "a" ? "sign" : "send"}`);
+        const text = need(flag, "verdict").replace(/\s+/g, "");
+        if (stage === "a") store.append(send.sendId, "verified-a", { verdict: text, psbtSha256: send.psbtSha256 });
+        else store.append(send.sendId, "verified-b", { verdict: text, txid: send.txid, rawtxSha256: send.rawtxSha256 });
+        out(`verified-${stage} recorded`);
+        return 0;
+      }
+      case "signing": {
+        const send = sendOf(store, flag);
+        store.append(send.sendId, "signing", { pass: need(flag, "pass") });
+        out(`signing(${String(flag.pass)}) recorded`);
+        return 0;
+      }
+      case "holder-signed": {
+        const send = sendOf(store, flag);
+        const bytes = readFileSync(need(flag, "psbt"));
+        const request = requestOfSend(send, pf);
+        if (!show(checkHolderPass(bytes, request, send.unsignedTxid, await verifier()), out)) return 1;
+        store.append(send.sendId, "holder-signed", { psbtSha256: bytesToHex(sha(bytes)) });
+        out("holder-signed recorded");
+        return 0;
+      }
+      case "signed": {
+        const send = sendOf(store, flag);
+        const request = requestOfSend(send, pf);
+        const finished = finishTransfer(readFileSync(need(flag, "psbt")), request, send.unsignedTxid, BigInt(send.fee), pf.policy.minFeeRateMilli, await verifier());
+        if (!finished.ok) {
+          show(finished.problems, out);
+          return 1;
+        }
+        store.append(send.sendId, "signed", { txid: finished.txid, rawtxSha256: finished.rawtxSha256, rawtx: finished.rawtxHex });
+        out(`signed ${finished.txid}`);
+        out(`raw transaction sha256 ${finished.rawtxSha256}`);
+        if (store.mainnet) out("Run verify-psbt --stage b on the operator's computer and paste its verdict with attest.");
+        return 0;
+      }
+      case "broadcast": {
+        const send = sendOf(store, flag);
+        if (!send.rawtx) throw new Error(`send ${send.sendId} is ${send.state}; nothing to broadcast`);
+        // The gate first: on mainnet this throws without verified-b.
+        store.check(send.sendId, "broadcast", { txid: send.txid });
+        const rpc = rpcFor();
+        const request = requestOfSend(send, pf);
+        const facts = await freshFacts(request, rpc);
+        const chainName = store.network === "mainnet" ? "main" : store.network;
+        if (facts.nodeChain !== chainName && facts.nodeChain !== store.network) throw new Error(`the node is on ${facts.nodeChain}; this ledger is for ${store.network}`);
+        // P22: fresh facts, the rows that can change, and the static ones.
+        const others = new Map([...store.all().filter((s) => s.sendId !== send.sendId && s.sendId !== send.releases).map((s) => [s.sendId, s] as const)]);
+        const fresh = preflight(request, facts, pf.policy, { ledger: viewOf(others) })
+          .filter((p) => ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P13", "P14", "P15"].includes(p.code))
+          .map((p) => ({ ...p, message: `Before sending: ${p.message}` }));
+        if (!show(fresh, out)) return 1;
+        // P21, with the node's own fee checked against the caps.
+        const [accept] = await rpc.call<{ allowed: boolean; "reject-reason"?: string; vsize?: number; fees?: { base: number } }[]>("testmempoolaccept", [[send.rawtx]]);
+        const known = !accept.allowed && /already|txn-already-known/.test(accept["reject-reason"] ?? "");
+        if (!accept.allowed && !known) {
+          out(`REFUSED [P21] The node would not accept the transaction: ${accept["reject-reason"]}.`);
+          return 1;
+        }
+        if (accept.allowed) {
+          const feeBits = accept.fees ? BigInt(Math.round(accept.fees.base * 1e8)) : null;
+          const vsize = accept.vsize ?? 0;
+          if (feeBits === null || feeBits !== BigInt(send.fee)) {
+            out(`REFUSED [P21] The node computes a fee of ${feeBits ?? "unknown"} bits, not the planned ${send.fee}.`);
+            return 1;
+          }
+          const caps = pf.policy.caps;
+          if (caps.maxFee !== "disabled" && feeBits > caps.maxFee) {
+            out(`REFUSED [P21] The fee ${feeBits} is above the cap ${caps.maxFee}.`);
+            return 1;
+          }
+          if (caps.maxFeeRateMilli !== "disabled" && vsize > 0 && feeBits * 1000n > caps.maxFeeRateMilli * BigInt(vsize)) {
+            out(`REFUSED [P21] The fee rate is above the cap ${caps.maxFeeRateMilli} milli-bits per unit.`);
+            return 1;
+          }
+        }
+        const maxRate = maxFeeRateQbtPerKvb(pf.policy.caps);
+        if (maxRate === null && store.mainnet) throw new Error("on mainnet the node's maxfeerate is never 0");
+        if (maxRate === null) out("fee-rate cap: disabled (node maxfeerate 0)");
+        try {
+          await rpc.call<string>("sendrawtransaction", [send.rawtx, maxRate ?? 0]);
+        } catch (error) {
+          if (!/already in (block chain|the mempool)|txn-already-known|txn-already-in-mempool/i.test((error as Error).message)) {
+            out(`NOT SENT: ${(error as Error).message}. The ledger is unchanged.`);
+            return 1;
+          }
+        }
+        store.append(send.sendId, "broadcast", { txid: send.txid });
+        out(`broadcast ${send.txid}`);
+        return 0;
+      }
+      case "reconcile":
+        return await reconcile(store, rpcFor(), out);
+      case "release": {
+        // Proof: a spend of one of the send's inputs by another transaction with 6 confirmations.
+        const send = sendOf(store, flag);
+        const rpc = rpcFor();
+        const spentBy = need(flag, "spent-by");
+        const block = need(flag, "block");
+        const tx = await rpc.call<{ confirmations?: number; blockhash?: string; vin: { txid: string; vout: number }[] }>("getrawtransaction", [spentBy, true, block]);
+        if (tx.blockhash !== block) throw new Error(`${spentBy} is not in block ${block}`);
+        const inputs = [...send.items.map((i) => i.outpoint), send.funding];
+        const input = tx.vin.map((v) => `${v.txid}:${v.vout}`).find((o) => inputs.includes(o));
+        if (!input) throw new Error(`${spentBy} spends no input of send ${send.sendId}`);
+        const header = await rpc.call<{ height: number; confirmations: number }>("getblockheader", [block]);
+        if (header.confirmations < 1) throw new Error(`block ${block} is not on the best chain`);
+        store.append(send.sendId, "released", { proof: { input, spentBy, height: header.height, blockHash: block, confirmations: header.confirmations } });
+        out(`released ${send.sendId}`);
+        return 0;
+      }
+      case "void": {
+        const send = sendOf(store, flag);
+        store.append(send.sendId, "voided");
+        out(`voided ${send.sendId}`);
+        return 0;
+      }
+      default:
+        throw new Error(`unknown command ${command}`);
+    }
+  } finally {
+    store.close();
+  }
+}
+
+const notInMempool = (error: unknown) => /not in mempool|no such mempool/i.test((error as Error).message);
+
+/**
+ * Chain facts into the ledger, one send at a time (one failure does not stop the others; RPC errors are reported and
+ * make the exit code 1). Needs no -txindex while any output of the send is unspent or the send is in the mempool;
+ * a confirmed send whose outputs are all spent needs -txindex to be found.
+ */
+export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string) => void): Promise<number> {
+  let failed = 0;
+  const tip = await rpc.call<number>("getblockcount");
+  for (const s of store.all()) {
+    if (!s.txid || ["final", "released", "voided", "planned"].includes(s.state)) continue;
+    try {
+      let send = s;
+      if (send.state === "confirmed") {
+        const hash = await rpc.call<string>("getblockhash", [send.height]);
+        if (hash !== send.blockHash) {
+          send = store.append(send.sendId, "reorged", { blockHash: send.blockHash });
+          out(`reorged ${send.sendId}: block ${s.blockHash} left the best chain`);
+        } else {
+          const confirmations = tip - send.height! + 1;
+          if (confirmations >= 6) store.append(send.sendId, "final", { txid: send.txid, height: send.height, blockHash: send.blockHash, confirmations });
+          continue;
+        }
+      }
+      const where = await locate(rpc, send, tip);
+      if (where.kind === "block") {
+        store.append(send.sendId, "confirmed", { txid: send.txid, height: where.height, blockHash: where.blockHash });
+        const confirmations = tip - where.height + 1;
+        if (confirmations >= 6) store.append(send.sendId, "final", { txid: send.txid, height: where.height, blockHash: where.blockHash, confirmations });
+      } else if (where.kind === "mempool") {
+        if (send.state !== "seen") store.append(send.sendId, "seen", { txid: send.txid });
+      } else if (where.kind === "conflict") {
+        if (send.state !== "conflicted") store.append(send.sendId, "conflicted", { input: where.input, spentBy: "another transaction" });
+      } else if (where.kind === "parent-missing") {
+        if (send.state !== "parent-missing") store.append(send.sendId, "parent-missing", { input: where.input });
+      } else if (where.kind === "unknown") {
+        out(`send ${s.sendId}: input ${where.input} is spent and every output too; without -txindex the node cannot say whether the send is in a block. Left as ${send.state}.`);
+      }
+    } catch (error) {
+      failed += 1;
+      out(`ERROR send ${s.sendId}: ${(error as Error).message}`);
+    }
+  }
+  out(`reconciled; head ${store.head().seq}:${store.head().hash}`);
+  return failed > 0 ? 1 : 0;
+}
+
+type Where = { kind: "block"; height: number; blockHash: string } | { kind: "mempool" } | { kind: "conflict"; input: string } | { kind: "parent-missing"; input: string } | { kind: "nowhere" } | { kind: "unknown"; input: string };
+
+export async function locate(rpc: Rpc, send: Send, tip: number): Promise<Where> {
+  try {
+    await rpc.call("getmempoolentry", [send.txid]);
+    return { kind: "mempool" };
+  } catch (error) {
+    if (!notInMempool(error)) throw error;
+  }
+  // In a block: one of its own outputs still unspent tells the height; the block is then checked to contain it.
+  const outputs = isSelfSpend({ kind: send.sendKind } as TransferRequest) ? 1 : send.items.length + 1;
+  for (let vout = 0; vout < outputs; vout += 1) {
+    const o = await rpc.call<{ confirmations: number } | null>("gettxout", [send.txid, vout, false]);
+    if (o && o.confirmations > 0) {
+      const height = tip - o.confirmations + 1;
+      const blockHash = await rpc.call<string>("getblockhash", [height]);
+      const tx = await rpc.call<{ blockhash?: string }>("getrawtransaction", [send.txid, true, blockHash]);
+      if (tx.blockhash !== blockHash) throw new Error(`${send.txid} is not in block ${blockHash}`);
+      return { kind: "block", height, blockHash };
+    }
+  }
+  // Not in the mempool and no unspent output: either every output is spent (needs -txindex to see the block) or the
+  // send is not in the chain. Its inputs tell which.
+  const inputs = [...send.items.map((i) => i.outpoint), send.funding];
+  for (const input of inputs) {
+    const [txid, vout] = input.split(":");
+    const o = await rpc.call<unknown>("gettxout", [txid, Number(vout), true]);
+    if (o) continue;
+    if (send.sendKind === "cpfp" && input === send.funding) {
+      const parentKnown = await rpc.call("getmempoolentry", [txid]).then(() => true, (error: unknown) => {
+        if (notInMempool(error)) return false;
+        throw error;
+      });
+      if (!parentKnown) return { kind: "parent-missing", input };
+    }
+    // An input is gone. If the send itself is in a block (all outputs spent), only -txindex shows it.
+    // Without -txindex the node cannot say whether the send is in a block with every output spent: that is unknown,
+    // never a conflict.
+    let noIndex = false;
+    const tx = await rpc.call<{ blockhash?: string; confirmations?: number } | null>("getrawtransaction", [send.txid, true]).catch((error: Error) => {
+      if (/-txindex/i.test(error.message)) {
+        noIndex = true;
+        return null;
+      }
+      if (/No such mempool or blockchain transaction/i.test(error.message)) return null;
+      throw error;
+    });
+    if (tx?.blockhash && (tx.confirmations ?? 0) > 0) return { kind: "block", height: tip - (tx.confirmations as number) + 1, blockHash: tx.blockhash };
+    if (noIndex) return { kind: "unknown", input };
+    return { kind: "conflict", input };
+  }
+  return { kind: "nowhere" };
+}
+
+function sha(bytes: Uint8Array): Uint8Array {
+  return hexToBytes(shaHex(bytes));
+}
+
+function requestOfSend(send: Send, pf: PolicyFile): TransferRequest {
+  return { requestId: send.requestId, network: pf.network, kind: send.sendKind, holderKey: pf.holderKey, fundingKey: pf.fundingKey, items: send.items, funding: send.funding, feeRateMilli: BigInt(send.feeRateMilli) };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  run(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (error: Error) => {
+      console.error(`error: ${error.message}`);
+      process.exit(2);
+    },
+  );
+}

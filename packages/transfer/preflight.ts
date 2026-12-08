@@ -190,7 +190,11 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
     if (f.value === undefined || f.value < need) add("P13", `The funding coin holds ${f.value ?? 0n} bits; the fee and change need ${need}.`);
   }
   // P14
-  if (!facts.fundingIndexed || !facts.fundingIndexed.known) add("P14", `The indexer does not know funding coin ${request.funding}.`);
+  const parent = request.kind === "cpfp" ? options.ledger?.pendingChange?.(request.funding) ?? null : null;
+  if ((!facts.fundingIndexed || !facts.fundingIndexed.known) && parent) {
+    // The change of a send this ledger verified (P17: every item bit lands in an item output), still in the mempool.
+    add("P14", `Funding coin ${request.funding} is the unconfirmed change of send ${parent.sendId} (${parent.state}); the indexer cannot see it yet, and it holds no P2MR Inscription by construction.`, undefined, true);
+  } else if (!facts.fundingIndexed || !facts.fundingIndexed.known) add("P14", `The indexer does not know funding coin ${request.funding}.`);
   else if (facts.fundingIndexed.rows.length > 0) add("P14", `Funding coin ${request.funding} holds a P2MR Inscription; it would be lost as fee or change. Refusing.`);
   if (unobserved.has("funding-address-total")) notChecked("P14", "the other coins at the funding address");
   else if (facts.fundingAddressTotal === null) add("P14", "Could not check the funding address: it was not read.", undefined, true);

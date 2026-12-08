@@ -124,6 +124,8 @@ export type LedgerView = {
   sentItem: (outpoint: string) => string | null;
   liveItem: (outpoint: string) => { sendId: string; state: string } | null;
   liveFunding: (outpoint: string) => { sendId: string; state: string } | null;
+  /** The send whose change this is, while that send waits in the mempool (a cpfp spends it before any indexer can). */
+  pendingChange?: (outpoint: string) => { sendId: string; state: string } | null;
 };
 
 export const EMPTY_LEDGER_VIEW: LedgerView = { sentItem: () => null, liveItem: () => null, liveFunding: () => null };

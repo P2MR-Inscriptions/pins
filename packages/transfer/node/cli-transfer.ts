@@ -14,7 +14,7 @@
  *   signed       --ledger DIR --send ID --policy p.json --psbt FILE
  *   broadcast    --ledger DIR --send ID --policy p.json --rpc URL --indexer URL
  *   reconcile    --ledger DIR --policy p.json --rpc URL
- *   void         --ledger DIR --send ID
+ *   void         --ledger DIR --send ID --policy p.json
  *   status       --ledger DIR
  *
  * `verify-psbt` runs on the operator's computer. On mainnet its only source is the official explorer, by provenance

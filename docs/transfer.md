@@ -129,8 +129,9 @@ block hash), so no `-txindex` is needed. When an input is gone and the send is n
 `-txindex` to be found; without it, that send stays as it is. `release --spent-by TXID --block HASH` reads the
 conflicting transaction in that block, so it needs no `-txindex` either.
 
-A CPFP plan needs the indexer to know the unconfirmed change it spends; an indexer that does not index the mempool
-refuses it (fail closed).
+A CPFP plan spends the change of a send still in the mempool, which no indexer has seen yet. P14 accepts that one case
+with a warning: the coin is the recorded change of a send this ledger verified (P17: every item bit lands in an item
+output) and that send is `broadcast` or `seen`. Any other funding coin the indexer does not know is refused.
 
 `verify-psbt` takes the request and the PSBT either as two files (`--request r.json --psbt FILE`) or as one bundle
 saved from an admin panel (`--bundle b.json`, kind `pins-transfer-bundle/1`). The policy always comes from the

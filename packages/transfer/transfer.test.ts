@@ -244,3 +244,16 @@ test("release and cpfp are self-spends of one funding coin", () => {
   assert.ok(codes(preflight(cpfp, facts(), policy(), { ledger: EMPTY_LEDGER_VIEW })).includes("P13"));
   assert.throws(() => buildTransferPsbt(release, { items: [], funding: 5_000n }));
 });
+
+test("P14: a cpfp may spend the unindexed change of a send waiting in the mempool, and nothing else unindexed", () => {
+  const cpfp = request({ kind: "cpfp", items: [] });
+  const unindexed = facts({ fundingIndexed: { outpoint: FUNDING_OUT, known: false, rows: [] } });
+  const view = { sentItem: () => null, liveItem: () => null, liveFunding: () => null, pendingChange: (o: string) => (o === FUNDING_OUT ? { sendId: "parent", state: "broadcast" } : null) };
+  const p14 = (problems: Problem[]) => problems.filter((p) => p.code === "P14" && /indexer|unconfirmed change/.test(p.message));
+  assert.ok(p14(preflight(cpfp, unindexed, policy(), { ledger: null })).some((p) => !p.warning), "no ledger: refused");
+  const withParent = p14(preflight(cpfp, unindexed, policy(), { ledger: view }));
+  assert.ok(withParent.length === 1 && withParent[0].warning, JSON.stringify(withParent));
+  assert.ok(p14(preflight(request({ items: request().items }), unindexed, policy(), { ledger: view })).some((p) => !p.warning), "a gift: still refused");
+  const other = { ...view, pendingChange: () => null };
+  assert.ok(p14(preflight(cpfp, unindexed, policy(), { ledger: other })).some((p) => !p.warning), "not a pending change: refused");
+});

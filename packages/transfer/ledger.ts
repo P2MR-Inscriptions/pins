@@ -314,6 +314,10 @@ export function viewOf(sends: Map<string, Send>, except?: string): LedgerView {
       const s = all.find((x) => isLive(x) && x.funding === outpoint);
       return s ? { sendId: s.sendId, state: s.state } : null;
     },
+    pendingChange: (outpoint) => {
+      const s = all.find((x) => (x.state === "broadcast" || x.state === "seen") && x.change === outpoint);
+      return s ? { sendId: s.sendId, state: s.state } : null;
+    },
   };
 }
 

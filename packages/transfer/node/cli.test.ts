@@ -19,7 +19,7 @@ import { readPsbt } from "../psbt.ts";
 import { parseRawTx, serializeTx, txidOfRaw, type RawTx } from "../rawtx.ts";
 import { fundingKey, fundingPair, holderKey, holderPair, otherPair, signInputs } from "../test/fixture.ts";
 import { sendIdOf, type Send } from "../ledger.ts";
-import { linkedBlocks, locate, reconcile, run } from "./cli-transfer.ts";
+import { amountBits, linkedBlocks, locate, reconcile, run } from "./cli-transfer.ts";
 import { LedgerStore } from "./ledger-store.ts";
 import { ENGINE_NODE_METHODS } from "./reads-node.ts";
 
@@ -663,6 +663,10 @@ test("a held cpfp of a released send is closed at reconcile, and the ledger refu
     store.append(child, "signed", { txid: T(0x43), rawtx: "00", rawtxSha256: createHash("sha256").update(Buffer.from([0])).digest("hex") });
     assert.throws(() => store.append(child, "released", { proof: { parentReleased: gift } }), /is planned, not released/);
     assert.throws(() => store.append(child, "released", { proof: { parentReleased: other } }), /not the parent whose change this cpfp spends/);
+    // While the gift is not released, reconcile leaves the held child alone.
+    const before: string[] = [];
+    assert.equal(await reconcile(store, chainRpc({ tip: 110, at: {} }).rpc, (l) => before.push(l)), 0, before.join("\n"));
+    assert.equal(store.send(child)?.state, "parent-missing", "not closed: the parent is only missing, not released");
     // The gift's funding coin is spent six deep by the release that replaced it: the gift is released.
     store.append(gift, "released", { proof: { input: `${T(0x41)}:0`, spentBy: T(0x44), height: 101, confirmations: 6 } });
     assert.throws(() => store.append(gift, "released", { proof: { parentReleased: child } }), /cannot be released/);
@@ -672,9 +676,32 @@ test("a held cpfp of a released send is closed at reconcile, and the ledger refu
     assert.ok(lines.some((l) => l.startsWith(`released ${child}: its parent ${gift} is released`)), lines.join("\n"));
     assert.equal(store.send(child)?.state, "released");
     assert.equal(store.send(other)?.state, "planned", "an unrelated cpfp is untouched");
+    // Only a cpfp is closed through its parent: a release that spends the same change is refused that proof.
+    const rel = plan("rel", "release", `${T(0x42)}:1`, T(0x45));
+    assert.throws(() => store.append(rel, "released", { proof: { parentReleased: gift } }), /only a cpfp is released through its parent/);
     assert.ok(calls.every((m) => (ENGINE_NODE_METHODS as readonly string[]).includes(m)));
     store.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("reconcile: a block answer whose confirmations do not match the best chain at that height is not used", async () => {
+  const { parent, child } = cpfpChain();
+  const { rpc } = chainRpc({ tip: 106, at: { [child.txid!]: 101, [parent.txid!]: 101 } });
+  // The node says the send is in the block but with one confirmation too many: the height it implies holds another block.
+  const lying: Rpc = { call: async <T>(m: string, p: unknown[] = []): Promise<T> => {
+    const r = await rpc.call<T>(m, p);
+    const a = r as unknown as { confirmations?: number } | null;
+    return (m === "getrawtransaction" && p.length === 3 && a && typeof a.confirmations === "number" ? { ...a, confirmations: a.confirmations + 1 } : r) as T;
+  } };
+  assert.notEqual((await locate(lying, child, 106, linkedBlocks([parent, child], child))).kind, "block");
+});
+
+test("RPC amounts are read as exact bits, as decimal strings or numbers", () => {
+  assert.equal(amountBits("209.96734556"), 20_996_734_556n);
+  assert.equal(amountBits("0.0001"), 10_000n);
+  assert.equal(amountBits(0.0001), 10_000n);
+  assert.throws(() => amountBits("1.123456789"), /bad amount/);
+  assert.throws(() => amountBits(null), /bad amount/);
 });

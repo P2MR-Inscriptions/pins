@@ -369,6 +369,14 @@ export function spenderRead(rpc: Rpc): SpenderRead {
  * `chainValue` is the value of an outpoint in the chain alone (`gettxout` without the mempool): an item a parent in
  * the mempool spends is still unspent there.
  */
+/** An RPC amount in QBT (the RPC client keeps amounts as decimal strings; a number is accepted too) as bits, exactly. */
+export function amountBits(value: unknown): bigint {
+  const text = typeof value === "string" ? value : typeof value === "number" && Number.isFinite(value) ? value.toFixed(8) : "";
+  const m = /^([0-9]+)(?:\.([0-9]{1,8}))?$/.exec(text);
+  if (!m) throw new Error("the node gave a bad amount");
+  return BigInt(m[1]) * 100_000_000n + BigInt((m[2] ?? "").padEnd(8, "0"));
+}
+
 export function mempoolReads(rpc: Rpc): MempoolReads {
   return {
     mempoolTx: async (txid) => {
@@ -385,10 +393,8 @@ export function mempoolReads(rpc: Rpc): MempoolReads {
     chainValue: async (outpoint) => {
       const { txid, vout } = parseOutpoint(outpoint);
       const o = await rpc.call<{ value?: unknown } | null>("gettxout", [txid, vout, false]);
-      if (!o || typeof o.value !== "number") return null;
-      const bits = Math.round(o.value * 1e8);
-      if (!Number.isSafeInteger(bits) || bits < 0) throw new Error("the node gave a bad amount");
-      return BigInt(bits);
+      if (!o) return null;
+      return amountBits(o.value);
     },
   };
 }

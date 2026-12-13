@@ -200,7 +200,7 @@ test("P13: a mempool spend is lifted only for a release with the checked replace
   assert.ok(p13({ ...spentInPool, fundingReplacesRefused: "no transaction in the node's mempool spends x" }).some((p) => !p.warning && /Not a replaceable spend: no transaction/.test(p.message)));
   const lifted = p13({ ...spentInPool, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } });
   assert.ok(lifted.length === 1 && lifted[0].warning && /which this release replaces/.test(lifted[0].message), JSON.stringify(lifted));
-  assert.ok(p13({ ...spentInPool, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } }, request({ kind: "cpfp", items: [] })).some((p) => !p.warning), "only a release");
+  assert.ok(p13({ ...spentInPool, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } }, request({ kind: "cpfp", items: [] })).some((p) => !p.warning && /is spent\./.test(p.message)), "only a release: a cpfp's mempool-spent coin stays spent");
   // N3: the library lifts it only when the ledger view names the same send waiting with this coin.
   const noView = p13({ ...spentInPool, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } }, rel, null);
   assert.ok(noView.some((p) => !p.warning && /the ledger does not show send parent waiting in the mempool with this coin/.test(p.message)), JSON.stringify(noView));

@@ -1038,3 +1038,21 @@ test("reconcile: a confirmed send whose block is above a shorter best chain is r
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("reconcile: the note for a send the node cannot place without -txindex names how to record a spend", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "unknown-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const id = send("lone", "release", `${T(0xb1)}:0`, T(0xb2));
+    // Its input is gone from the chain and the mempool, it is nowhere, and the node has no -txindex.
+    const { rpc } = chainRpc({ tip: 110, at: {} });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.equal(store.send(id)?.state, "broadcast", "left as it is");
+    const note = lines.find((l) => l.startsWith(`send ${id}:`)) ?? "";
+    assert.match(note, new RegExp(`Left as broadcast\\. If another transaction spent that input, record it with \`release --send ${id} --spent-by TXID --block HASH\``), note);
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

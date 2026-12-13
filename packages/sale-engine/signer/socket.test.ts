@@ -15,8 +15,14 @@ import type { Engine } from "./engine.ts";
 import type { FeedStore } from "./feed-store.ts";
 import { answerLine, MAX_IN_FLIGHT, parseRequest, serve } from "./socket.ts";
 
+/** The caps as the documentation states them, written out so that a changed constant fails a test. */
+const MAX_LINE = 16_384;
+const MAX_ID_LENGTH = 256;
+
 /** Each test ends within this time; a test that waits longer fails. */
 const TEST_TIMEOUT_MS = 10_000;
+/** The whole suite ends within this time. */
+const SUITE_TIMEOUT_MS = 60_000;
 /** A client that gets no answer fails after this time. */
 const ANSWER_TIMEOUT_MS = 3_000;
 
@@ -130,8 +136,11 @@ async function stillServes(opened: Opened, path: string, hostile: string | Buffe
   assert.deepEqual({ id: fresh.id, ok: fresh.ok }, { id: "next", ok: true }, "new connection after " + String(hostile));
 }
 
-describe("the signer socket against malformed requests", { timeout: TEST_TIMEOUT_MS }, () => {
-  test("the exact line null no longer stops the signer process", async () => {
+/** A test with its own timeout, so one stuck socket fails that test and ends the process. */
+const it = (name: string, fn: () => void | Promise<void>) => test(name, { timeout: TEST_TIMEOUT_MS }, fn);
+
+describe("the signer socket against malformed requests", { timeout: SUITE_TIMEOUT_MS }, () => {
+  it("the exact line null no longer stops the signer process", async () => {
     const opened: Opened = { servers: [], sockets: [], children: [] };
     try {
       const path = join(dir, "child.sock");
@@ -164,7 +173,7 @@ describe("the signer socket against malformed requests", { timeout: TEST_TIMEOUT
     }
   });
 
-  test("values that are not request objects get params with id null, and the signer keeps serving", async () => {
+  it("values that are not request objects get params with id null, and the signer keeps serving", async () => {
     const opened: Opened = { servers: [], sockets: [], children: [] };
     try {
       const path = await start(opened);
@@ -175,7 +184,7 @@ describe("the signer socket against malformed requests", { timeout: TEST_TIMEOUT
     }
   });
 
-  test("an id that is not a string, a finite number or null gets params with id null", async () => {
+  it("an id that is not a string, a finite number or null gets params with id null", async () => {
     const opened: Opened = { servers: [], sockets: [], children: [] };
     try {
       const path = await start(opened);
@@ -190,11 +199,11 @@ describe("the signer socket against malformed requests", { timeout: TEST_TIMEOUT
     }
   });
 
-  test("usable ids are echoed, huge ones included, and prototype keys are ordinary keys", async () => {
+  it("usable ids are echoed, the longest allowed one included, and prototype keys are ordinary keys", async () => {
     const opened: Opened = { servers: [], sockets: [], children: [] };
     try {
       const path = await start(opened);
-      const huge = "i".repeat(15_000);
+      const huge = "i".repeat(MAX_ID_LENGTH);
       const lines = [
         STATUS(null),
         STATUS(1e308),
@@ -224,28 +233,147 @@ describe("the signer socket against malformed requests", { timeout: TEST_TIMEOUT
     }
   });
 
-  test("a line that does not parse, invalid UTF-8 included, gets json; an overlong line closes only its connection", async () => {
+  it("a line that does not parse, invalid UTF-8 included, gets json", async () => {
     const opened: Opened = { servers: [], sockets: [], children: [] };
     try {
       const path = await start(opened);
       await stillServes(opened, path, "{nope\n", { code: "json", error: "Send one JSON object per line." });
       await stillServes(opened, path, Buffer.from([0xff, 0xfe, 0x7b, 0xc3, 0x0a]), { code: "json", error: "Send one JSON object per line." });
-      const closed = await new Promise<boolean>((resolve) => {
-        const socket = connect(path, () => socket.write(`{"id":"${"x".repeat(20_000)}"`));
-        opened.sockets.push(socket);
-        socket.on("error", () => undefined);
-        socket.once("close", () => resolve(true));
-        setTimeout(() => resolve(false), ANSWER_TIMEOUT_MS).unref();
-      });
-      assert.equal(closed, true);
-      const [fresh] = await exchange(opened, path, [STATUS(9)], 1);
-      assert.deepEqual({ id: fresh.id, ok: fresh.ok }, { id: 9, ok: true });
     } finally {
       await closeAll(opened);
     }
   });
 
-  test("a hostile line while the connection is busy gets params; a valid one gets busy with its id", async () => {
+  // The line cap counts bytes of the UTF-8 text, newline not included. The same line is built from one-, two- and
+  // three-byte characters: for the last two the character count stays under the cap while the byte count does not.
+  const UNITS = [["x", 1], ["é", 2], ["€", 3]] as const;
+  const BASE = '{"id":1,"method":"status","pad":""}';
+  /** A valid request of exactly `bytes` bytes, padded with `unit` (and one "x" when the rest is not a multiple). */
+  function lineOfBytes(bytes: number, unit: string, width: number): string {
+    const rest = bytes - Buffer.byteLength(BASE);
+    const pad = unit.repeat(Math.floor(rest / width)) + "x".repeat(rest % width);
+    const line = BASE.replace('"pad":""', `"pad":"${pad}"`);
+    assert.equal(Buffer.byteLength(line), bytes);
+    return line;
+  }
+
+  /** Writes the chunks 30 ms apart and reports whether the server closed the connection, and what it sent first. */
+  function watch(opened: Opened, path: string, chunks: (string | Buffer)[]): Promise<{ closed: boolean; received: string }> {
+    return new Promise((resolve) => {
+      let received = "";
+      const socket = connect(path, async () => {
+        for (const chunk of chunks) {
+          socket.write(chunk);
+          await new Promise((r) => setTimeout(r, 30));
+        }
+      });
+      opened.sockets.push(socket);
+      socket.setEncoding("utf8");
+      socket.on("data", (d: string) => (received += d));
+      socket.on("error", () => undefined);
+      socket.once("close", () => resolve({ closed: true, received }));
+      // an answer ends the wait too: the connection is open and the line was served
+      socket.on("data", () => received.includes("\n") && resolve({ closed: false, received }));
+      setTimeout(() => resolve({ closed: false, received }), 1_500).unref();
+    });
+  }
+
+  /** The connection is closed without an answer, and another connection is still served. */
+  async function closesOnly(opened: Opened, path: string, chunks: (string | Buffer)[], what: string): Promise<void> {
+    const seen = await watch(opened, path, chunks);
+    assert.equal(seen.closed, true, `${what}: the connection stays open`);
+    assert.equal(seen.received, "", `${what}: the line was answered`);
+    const [fresh] = await exchange(opened, path, [STATUS("other")], 1);
+    assert.deepEqual({ id: fresh.id, ok: fresh.ok }, { id: "other", ok: true }, `${what}: another connection is not served`);
+  }
+
+  it("a complete line of exactly MAX_LINE bytes is answered, in one write or in pieces", async () => {
+    const opened: Opened = { servers: [], sockets: [], children: [] };
+    try {
+      const path = await start(opened);
+      for (const [unit, width] of UNITS) {
+        const line = lineOfBytes(MAX_LINE, unit, width);
+        const [whole] = await exchange(opened, path, [line + "\n"], 1);
+        assert.deepEqual({ id: whole.id, ok: whole.ok }, { id: 1, ok: true }, `${unit}: one write`);
+        const half = Math.floor(line.length / 2);
+        const seen = await watch(opened, path, [line.slice(0, half), line.slice(half), "\n"]);
+        assert.equal(seen.closed, false, `${unit}: in pieces`);
+        assert.match(seen.received, /"id":1,"ok":true/, `${unit}: in pieces`);
+      }
+    } finally {
+      await closeAll(opened);
+    }
+  });
+
+  it("a complete line of MAX_LINE + 1 bytes closes only its own connection, whole or in pieces", async () => {
+    const opened: Opened = { servers: [], sockets: [], children: [] };
+    try {
+      const path = await start(opened);
+      for (const [unit, width] of UNITS) {
+        const line = lineOfBytes(MAX_LINE + 1, unit, width);
+        if (width > 1) assert.ok(line.length < MAX_LINE, "fewer characters than the cap, more bytes");
+        await closesOnly(opened, path, [line + "\n"], `${unit} in one write`);
+        const half = Math.floor(line.length / 2);
+        await closesOnly(opened, path, [line.slice(0, half), line.slice(half), "\n"], `${unit} in pieces`);
+      }
+      // far over the cap, in one read
+      await closesOnly(opened, path, [lineOfBytes(MAX_LINE * 3, "x", 1) + "\n"], "three times the cap");
+    } finally {
+      await closeAll(opened);
+    }
+  });
+
+  it("an unfinished line is closed once it is over MAX_LINE bytes, and not before", async () => {
+    const opened: Opened = { servers: [], sockets: [], children: [] };
+    try {
+      const path = await start(opened);
+      for (const [unit, width] of UNITS) {
+        await closesOnly(opened, path, [lineOfBytes(MAX_LINE + 1, unit, width)], `${unit} tail`);
+        // an unfinished line of exactly MAX_LINE bytes is kept, and answered once its newline arrives
+        const exact = await watch(opened, path, [lineOfBytes(MAX_LINE, unit, width), "\n"]);
+        assert.equal(exact.closed, false, `${unit}: a tail of exactly MAX_LINE bytes is kept`);
+        assert.match(exact.received, /"id":1,"ok":true/, `${unit}: a tail of exactly MAX_LINE bytes is answered`);
+      }
+    } finally {
+      await closeAll(opened);
+    }
+  });
+
+  it("a line that is a lot over the cap in a chunk with valid lines closes only its connection", async () => {
+    const opened: Opened = { servers: [], sockets: [], children: [] };
+    try {
+      const path = await start(opened);
+      const over = lineOfBytes(MAX_LINE + 1, "é", 2);
+      const seen = await watch(opened, path, [over + "\n" + STATUS(5)]);
+      assert.equal(seen.closed, true);
+      assert.doesNotMatch(seen.received, /"id":5/, "nothing after the overlong line is handled");
+      const [fresh] = await exchange(opened, path, [STATUS("other")], 1);
+      assert.equal(fresh.ok, true);
+    } finally {
+      await closeAll(opened);
+    }
+  });
+
+  it("a string id of up to MAX_ID_LENGTH characters is echoed, a longer one is refused with params and id null", async () => {
+    const opened: Opened = { servers: [], sockets: [], children: [] };
+    try {
+      const path = await start(opened);
+      const LONG = `The id must be at most ${MAX_ID_LENGTH} characters.`;
+      for (const unit of ["i", "é", "€"]) {
+        const ok = unit.repeat(MAX_ID_LENGTH);
+        const [echoed] = await exchange(opened, path, [STATUS(ok)], 1);
+        assert.deepEqual({ id: echoed.id, ok: echoed.ok }, { id: ok, ok: true }, `${unit} x ${MAX_ID_LENGTH}`);
+        await stillServes(opened, path, STATUS(unit.repeat(MAX_ID_LENGTH + 1)), { code: "params", error: LONG });
+      }
+      await stillServes(opened, path, STATUS("i".repeat(10_000)), { code: "params", error: LONG });
+      assert.equal(parseRequest(STATUS("i".repeat(MAX_ID_LENGTH))).ok, true);
+      assert.deepEqual(parseRequest(STATUS("i".repeat(MAX_ID_LENGTH + 1))), { ok: false, id: null, code: "params", error: LONG });
+    } finally {
+      await closeAll(opened);
+    }
+  });
+
+  it("a hostile line while the connection is busy gets params; a valid one gets busy with its id", async () => {
     const opened: Opened = { servers: [], sockets: [], children: [] };
     try {
       const path = await start(opened);
@@ -264,7 +392,7 @@ describe("the signer socket against malformed requests", { timeout: TEST_TIMEOUT
     }
   });
 
-  test("an answer that cannot be written and a hostile thrown value both get internal with the id", async () => {
+  it("an answer that cannot be written and a hostile thrown value both get internal with the id", async () => {
     const opened: Opened = { servers: [], sockets: [], children: [] };
     try {
       const path = await start(opened);
@@ -281,7 +409,7 @@ describe("the signer socket against malformed requests", { timeout: TEST_TIMEOUT
     }
   });
 
-  test("a client that leaves before its answer does not stop the signer", async () => {
+  it("a client that leaves before its answer does not stop the signer", async () => {
     const opened: Opened = { servers: [], sockets: [], children: [] };
     try {
       const path = await start(opened);
@@ -305,7 +433,7 @@ describe("the signer socket against malformed requests", { timeout: TEST_TIMEOUT
     }
   });
 
-  test("parseRequest refuses every shape before any property is read", () => {
+  it("parseRequest refuses every shape before any property is read", () => {
     assert.deepEqual(parseRequest("null"), { ok: false, id: null, code: "params", error: NOT_OBJECT });
     assert.deepEqual(parseRequest("[1]"), { ok: false, id: null, code: "params", error: NOT_OBJECT });
     assert.deepEqual(parseRequest('{"id":{}}'), { ok: false, id: null, code: "params", error: BAD_ID });

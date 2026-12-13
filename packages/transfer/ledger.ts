@@ -312,9 +312,10 @@ export function replay(lines: readonly string[]): { sends: Map<string, Send>; he
   return { sends, head, network };
 }
 
-/** What preflight needs from the ledger. `except` leaves out one send (a release plan spends that send's coin). */
-export function viewOf(sends: Map<string, Send>, except?: string): LedgerView {
-  const all = [...sends.values()].filter((s) => s.sendId !== except);
+/** What preflight needs from the ledger. `except` leaves out sends (a release plan spends the coin of the send it replaces). */
+export function viewOf(sends: Map<string, Send>, except?: string | readonly string[]): LedgerView {
+  const left = typeof except === "string" ? [except] : except ?? [];
+  const all = [...sends.values()].filter((s) => !left.includes(s.sendId));
   return {
     sentItem: (outpoint) => all.find((s) => s.state === "final" && s.items.some((i) => i.outpoint === outpoint))?.txid ?? null,
     liveItem: (outpoint) => {
@@ -335,6 +336,15 @@ export function viewOf(sends: Map<string, Send>, except?: string): LedgerView {
       return s ? { sendId: s.sendId, state: s.state } : null;
     },
   };
+}
+
+/**
+ * The view for planning a request again whose send is `send`: the send itself and, for a release that replaces a send,
+ * that one replaced send are left out (the first plan left the replaced send out too). Every other send stays: a
+ * different live send on the same coin or item still refuses.
+ */
+export function replanView(sends: Map<string, Send>, send: Send): LedgerView {
+  return viewOf(sends, send.releases === undefined ? [send.sendId] : [send.sendId, send.releases]);
 }
 
 /** The canonical digest of a request, which binds a request id to its content. */

@@ -496,7 +496,7 @@ export async function run(args: string[], out: (line: string) => void = console.
             if (given !== recorded) throw new Error(`--${name} ${given} does not match send ${existing.sendId}, planned ${recorded === undefined ? "without it" : `with --${name} ${recorded}`} (void it and plan a new request)`);
           }
           // Re-plan: rebuild the same PSBT from fresh facts, check it against the recorded hash, rewrite the file.
-          const again = planTransfer(request, await freshFacts(request, rpcFor(), { releases: existing.releases }), pf.policy, store.view(existing.sendId));
+          const again = planTransfer(request, await freshFacts(request, rpcFor(), { releases: existing.releases }), pf.policy, store.replanView(existing));
           if (!again.ok || again.built.psbtSha256 !== existing.psbtSha256) {
             show(again.problems, out);
             out(`already planned: send ${existing.sendId}. The PSBT cannot be rebuilt as recorded (the chain changed); void the send and plan a new request.`);

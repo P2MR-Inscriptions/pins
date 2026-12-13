@@ -215,14 +215,14 @@ saved from an admin panel (`--bundle b.json`, kind `pins-transfer-bundle/1`). Th
 operator's own `--policy` file, never from the bundle; the bundle's network, holder key and funding key must match it
 exactly, or `verify-psbt` refuses.
 
-Running `plan` again with the same request rebuilds the PSBT from fresh facts, checks it against the recorded hash and
-rewrites the file (for a lost file); if the chain changed, void the send and plan a new request. A link flag given on
-that re-plan must be the one recorded for the send: `--accelerates` or `--releases` with another send, or with a send
-when the request was planned without it, is refused (`--accelerates X does not match send Y, planned without it (void it
-and plan again)`) and nothing is written or rebuilt; the same flag, or none, is "already planned". A link cannot be
-added to a planned send: void it and plan a new request with the flag. A request whose send is voided, released or
-final (the states that no longer hold a plan) is not planned again at all: `plan` prints the send id and its state, says to
-plan a new request, exits 1 and writes no file and no ledger line. `--releases SEND` is
+Running `plan` again for a request id (a re-plan) follows one rule for every send kind (gift, move, cpfp and release):
+
+1. The request must have the same content as when it was planned; otherwise `plan` refuses it (`request ID was planned with other content`, exit 2).
+2. If its send is voided, released or final (the states that no longer hold a plan), `plan` prints the send id and its state, says to plan a new request, exits 1 and writes no file and no ledger line. It never rebuilds or prints such a plan.
+3. A link flag given on the re-plan must be the one recorded for the send. `--accelerates` or `--releases` with another send, or with a send when the request was planned without it, is refused (`--accelerates X does not match send Y, planned without it (void it and plan a new request)`, exit 2), and nothing is written or rebuilt. A link cannot be added to a planned send: void it and plan a new request with the flag.
+4. Otherwise the PSBT is rebuilt from fresh facts, with the ledger view the first plan had: the send itself and, for a release that replaces a send, that one replaced send are left out of the view, and every other send is kept (another live send on the same coin or item still refuses with P15). If the rebuilt PSBT has the recorded hash, `plan` writes the file again (for a lost file), prints "already planned" and exits 0, with the same flag or with none. If the chain changed so that it cannot be rebuilt as recorded, `plan` exits 1: void the send and plan a new request.
+
+`--releases SEND` is
 only for a release request and must name a send that is signed or later and not settled, with the same funding coin.
 When that send is already in the mempool, its funding coin is spent there, and P13 would refuse it as spent. The
 release may then replace it (with a higher fee), under these conditions only (`checkReplacedSpend` in

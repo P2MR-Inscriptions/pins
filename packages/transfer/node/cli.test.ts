@@ -786,6 +786,23 @@ for (const terminal of ["voided", "released", "final"] as const) {
       assert.notEqual(clash.code, 0);
       assert.ok(clash.lines.some((l) => l.includes("P15") && l.includes("Funding coin " + coin + " is reserved by send " + relSend + ". Void it if it is still planned, then plan a new request.")), clash.lines.join("\n"));
       assert.deepEqual(x.ledgerBytes(), before);
+      // Re-plan of the release that replaces the gift, identical, with the same flag or with none (even with its file lost):
+      // "already planned", exit 0, the same PSBT, nothing written to the ledger. P15 above still refused the other request.
+      const relPsbt = join(x.out, relSend + ".psbt");
+      const psbtHash = () => createHash("sha256").update(readFileSync(relPsbt)).digest("hex");
+      const planHash = psbtHash();
+      assert.equal(planHash, x.sendOf(relSend)?.psbtSha256);
+      const beforeReplan = x.ledgerBytes();
+      for (const more of [["--releases", gift], []]) {
+        for (const lost of [false, true]) {
+          if (lost) rmSync(relPsbt);
+          const again = await x.plan("r-1", "release", coin, more, "5000");
+          assert.equal(again.code, 0, again.lines.join("\n"));
+          assert.ok(again.lines.some((l) => l.startsWith("already planned: send " + relSend + " (planned)")), again.lines.join("\n"));
+          assert.equal(psbtHash(), planHash);
+          assert.deepEqual(x.ledgerBytes(), beforeReplan);
+        }
+      }
       // Re-plan of the release that replaces the gift: a differing flag is refused.
       await refusedReplan(x, "r-1", "release", coin, ["--releases", aloneSend], new RegExp("--releases " + aloneSend + " does not match send " + relSend + ", planned with --releases " + gift + " \\(void it and plan a new request\\)"), "5000");
       await refusedReplan(x, "r-1", "release", coin, ["--releases", "e".repeat(64)], new RegExp("--releases " + "e".repeat(64) + " does not match send " + relSend), "5000");

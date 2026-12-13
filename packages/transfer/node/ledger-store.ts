@@ -7,7 +7,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { LEDGER_VERSION, ZERO_HASH, applyEvent, ledgerNetwork, lineHash, replay, viewOf, type EventName, type LedgerLine, type Send } from "../ledger.ts";
+import { LEDGER_VERSION, ZERO_HASH, applyEvent, ledgerNetwork, lineHash, replanView, replay, viewOf, type EventName, type LedgerLine, type Send } from "../ledger.ts";
 import type { LedgerView } from "../types.ts";
 import { Journal } from "./journal.ts";
 import { StoreLocked, takeStoreLock, type StoreLockRelease } from "./lock.ts";
@@ -93,6 +93,11 @@ export class LedgerStore {
 
   view(except?: string): LedgerView {
     return viewOf(this.sends, except);
+  }
+
+  /** The view for planning the request of `send` again: see `replanView`. */
+  replanView(send: Send): LedgerView {
+    return replanView(this.sends, send);
   }
 
   /** The hash of line `seq`, or null when the ledger has no such line. */

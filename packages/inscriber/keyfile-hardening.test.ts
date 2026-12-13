@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { createCipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
+import crypto, { createCipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -90,8 +91,23 @@ function withBody(dir: string, edit: (body: Record<string, unknown>) => void): s
   return path;
 }
 
-test("absurd scrypt parameters are refused with a clear message, before any key stretching", async () => {
+test("absurd scrypt parameters are refused with a clear message, before any key stretching", async (t) => {
   await init();
+  // Count the calls to scrypt (the module's own import of it is updated too). A refused file must not reach it;
+  // the recorded file, which opens, shows that the count is live.
+  let calls = 0;
+  let real = true;
+  const original = crypto.scryptSync;
+  t.mock.method(crypto, "scryptSync", (...args: Parameters<typeof scryptSync>) => {
+    calls += 1;
+    if (!real) throw new Error("scrypt was called");
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  openKeyfile(join(FIXTURES, "recovery-derived.keyfile.json"), FIXTURE_PASSPHRASE);
+  assert.equal(calls, 1, "the open of a good file is counted");
+  real = false;
   const dir = tmp();
   const cases: Array<[string, (b: Record<string, unknown>) => void, RegExp]> = [
     ["n = 2^40", (b) => { b.n = 2 ** 40; }, /more memory or time than this tool accepts/],
@@ -102,9 +118,9 @@ test("absurd scrypt parameters are refused with a clear message, before any key 
     ["memory above the ceiling", (b) => { b.n = 2 ** 20; b.r = 16; }, /more memory or time than this tool accepts/],
   ];
   for (const [name, edit, message] of cases) {
-    const started = Date.now();
+    calls = 0;
     assert.throws(() => openKeyfile(withBody(dir, edit), FIXTURE_PASSPHRASE), message, name);
-    assert.ok(Date.now() - started < 1000, `${name} was refused without running scrypt`);
+    assert.equal(calls, 0, `${name} was refused without running scrypt`);
   }
 });
 

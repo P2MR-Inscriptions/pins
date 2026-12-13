@@ -135,19 +135,22 @@ test("a redirect is not followed, and the credentials are not sent to its target
 });
 
 test("rpcCall does not block the event loop while the node answers", async () => {
-  let ticks = 0;
-  const timer = setInterval(() => { ticks += 1; }, 20);
-  try {
-    await withNode(async (_seen, response) => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      ok(7)(_seen, response);
-    }, async (url) => {
-      assert.equal(await rpcCall(url, { user: "user", password: "secret" }, "getblockcount"), 7);
-    });
-  } finally {
-    clearInterval(timer);
-  }
-  assert.ok(ticks >= 10, `the event loop ran ${ticks} times during a 0.6 s call`);
+  // The node (on this same thread) holds its answer until the test releases it. The request reaching it, and the
+  // event loop turning while the call waits, can only happen if the call does not block.
+  let release = (): void => undefined;
+  const answer = new Promise<void>((resolve) => { release = resolve; });
+  await withNode(async (_seen, response) => {
+    await answer;
+    ok(7)(_seen, response);
+  }, async (url, seen) => {
+    let settled = false;
+    const call = rpcCall(url, { user: "user", password: "secret" }, "getblockcount").finally(() => { settled = true; });
+    while (seen.length === 0) await new Promise((resolve) => setImmediate(resolve));
+    for (let turn = 0; turn < 10; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false, "the call still waits for the answer while the event loop turns");
+    release();
+    assert.equal(await call, 7);
+  });
 });
 
 test("the cookie of a datadir is in its network's subdirectory, and in the datadir itself on mainnet", () => {

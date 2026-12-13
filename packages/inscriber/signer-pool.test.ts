@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // A signing thread that stops without answering must fail the run, not leave it waiting forever.
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
+import type { Worker } from "node:worker_threads";
 import { SignerPool } from "./plan-dir.ts";
 
 function workerScript(body: string): URL {
@@ -45,7 +47,8 @@ test("a signing thread that exits while it holds a digest fails the signature, a
 test("a signing thread that exits before its first digest fails the signature instead of waiting", async () => {
   const pool = new SignerPool(new Uint8Array(32), 2, workerScript("process.exit(0);"));
   try {
-    await new Promise((done) => setTimeout(done, 300));
+    // Wait until both threads have stopped (the pool's own exit handler runs first), not for a fixed time.
+    await Promise.all((pool as unknown as { workers: Worker[] }).workers.map((worker) => once(worker, "exit")));
     const outcome = await within(pool.sign(DIGEST), 5000);
     assert.notEqual(outcome, "hang", "the pool waited forever");
     assert.match((outcome as { error: Error }).error.message, /a signing thread stopped \(exit code 0\)/);

@@ -113,11 +113,70 @@ test("text built to make a pattern backtrack is answered at once", () => {
     "1".repeat(200_000) + "x",
     "\n".repeat(200_000),
   ];
-  const started = performance.now();
-  for (const text of nasty) assert.equal(classifyQuery(text), null);
-  assert.ok(performance.now() - started < 500, `took ${Math.round(performance.now() - started)} ms`);
-  // Just under the limit, the old shape of attack costs nothing either.
-  const small = performance.now();
-  for (let i = 0; i < 2000; i += 1) classifyQuery("block" + " ".repeat(MAX_QUERY_LENGTH - 6) + "x");
-  assert.ok(performance.now() - small < 500);
+  // Every pattern sees the text it is run on: text over the limit never reaches one.
+  const patterns = new Map<string, RegExp>();
+  let longest = 0;
+  const realExec = RegExp.prototype.exec;
+  RegExp.prototype.exec = function (this: RegExp, text: string) {
+    patterns.set(`${this.source}/${this.flags}`, this);
+    longest = Math.max(longest, String(text).length);
+    return realExec.call(this, text);
+  };
+  try {
+    for (const text of nasty) assert.equal(classifyQuery(text), null);
+    assert.equal(longest, 0, "text over the limit is refused before any pattern runs");
+    // Just under the limit, every pattern runs on the old shape of attack, and is collected for the check below.
+    for (const q of ["block" + " ".repeat(MAX_QUERY_LENGTH - 6) + "x", "a".repeat(64) + "i1", "qb1" + "q".repeat(60), "block 5", "no. 7"]) classifyQuery(q);
+    assert.ok(longest <= MAX_QUERY_LENGTH, `a pattern saw ${longest} characters`);
+  } finally {
+    RegExp.prototype.exec = realExec;
+  }
+  // The patterns are linear by their shape: no quantified group holds an unbounded quantifier, and no two unbounded
+  // runs of the same characters follow each other with only optional parts between them.
+  assert.ok(patterns.size >= 5, `${patterns.size} patterns seen`);
+  for (const key of patterns.keys()) assert.deepEqual(backtrackingShapes(key.slice(1, key.lastIndexOf("/"))), [], key);
 });
+
+/** The shapes that let a backtracking matcher try a character in more than one way, found in a pattern's source. */
+function backtrackingShapes(source: string): string[] {
+  const found: string[] = [];
+  // Atoms with their quantifier, with groups kept whole: [text, quantifier].
+  const atoms: [string, string][] = [];
+  let i = 0;
+  while (i < source.length) {
+    let atom: string;
+    if (source[i] === "\\") atom = source.slice(i, i + 2);
+    else if (source[i] === "[") atom = source.slice(i, source.indexOf("]", i + 1) + 1);
+    else if (source[i] === "(") {
+      let depth = 0;
+      let j = i;
+      for (; j < source.length; j += 1) {
+        if (source[j] === "\\") { j += 1; continue; }
+        if (source[j] === "(") depth += 1;
+        if (source[j] === ")" && (depth -= 1) === 0) break;
+      }
+      atom = source.slice(i, j + 1);
+    } else atom = source[i];
+    i += atom.length;
+    const q = /^(?:[*+?]|\{\d+(?:,\d*)?\})/.exec(source.slice(i))?.[0] ?? "";
+    i += q.length;
+    atoms.push([atom, q]);
+  }
+  const unbounded = (q: string) => q === "*" || q === "+" || /^\{\d+,\}$/.test(q);
+  const optional = (q: string) => q === "?" || q === "*" || /^\{0(?:,\d*)?\}$/.test(q);
+  for (const [atom, q] of atoms) {
+    if (atom.startsWith("(")) {
+      const inner = atom.replace(/^\((?:\?:)?/, "").slice(0, -1);
+      if (unbounded(q) && /(?:[*+]|\{\d+,\})/.test(inner.replace(/\\./g, ""))) found.push(`nested: ${atom}${q}`);
+      for (const part of inner.split("|")) found.push(...backtrackingShapes(part));
+    }
+  }
+  for (let a = 0; a < atoms.length; a += 1) {
+    if (!unbounded(atoms[a][1]) && atoms[a][1] !== "*") continue;
+    for (let b = a + 1; b < atoms.length; b += 1) {
+      if (atoms[b][0] === atoms[a][0] && (unbounded(atoms[b][1]) || atoms[b][1] === "*")) { found.push(`adjacent: ${atoms[a][0]}${atoms[a][1]} ... ${atoms[b][0]}${atoms[b][1]}`); break; }
+      if (!optional(atoms[b][1])) break;
+    }
+  }
+  return found;
+}

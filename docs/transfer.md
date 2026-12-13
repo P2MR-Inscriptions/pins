@@ -175,7 +175,18 @@ exactly, or `verify-psbt` refuses.
 
 Running `plan` again with the same request rebuilds the PSBT from fresh facts, checks it against the recorded hash and
 rewrites the file (for a lost file); if the chain changed, void the send and plan a new request. `--releases SEND` is
-only for a release request and must name a send that is signed or later and not settled, with the same funding coin;
+only for a release request and must name a send that is signed or later and not settled, with the same funding coin.
+When that send is already in the mempool, its funding coin is spent there, and P13 would refuse it as spent. The
+release may then replace it (with a higher fee), under these conditions only (`checkReplacedSpend` in
+`pending-change.ts`, checked at `plan` and again at `broadcast`): the release names the send with `--releases`, the
+send is `broadcast` or `seen` and its funding coin is this one, its recorded raw transaction and sha256 agree and spend
+this coin as their last input, and the node's `gettxspendingprevout` names that transaction as the coin's spender (or,
+at a repeated broadcast, this release). P13 then shows a warning instead of "spent". Any other mempool spender, a
+confirmed spend, or a node error still refuses. The coin itself is a confirmed coin, so P13's confirmation, script and
+value checks and P14's indexed check still apply, and a release has no item inputs: no P2MR Inscription bit can reach
+its fee. A child already signed on the replaced send's change is then refused at `broadcast` (P14: its parent is not
+in the mempool).
+
 `--accelerates SEND` is optional and only for a cpfp request; when given, it must name the one send waiting in the
 mempool whose change the request spends, and the ledger records it as the link. Without it the parent is still found
 by its change, under the same checks.

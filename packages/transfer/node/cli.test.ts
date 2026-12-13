@@ -145,6 +145,12 @@ function world(net: Net) {
           mempool.add(tx.txid);
           return tx.txid as T;
         }
+        case "gettxspendingprevout": {
+          if (node.fail) throw new Error(node.fail);
+          const [{ txid: t, vout: v }] = a as unknown as { txid: string; vout: number }[];
+          const s = spentBy(t, v);
+          return [{ txid: t, vout: v, ...(s && mempool.has(s.txid) ? { spendingtxid: s.txid } : {}) }] as T;
+        }
         case "getmempoolentry":
           if (mempool.has(a)) return {} as T;
           throw new Error("getmempoolentry failed: Transaction not in mempool");
@@ -406,6 +412,86 @@ test("CLI cpfp of a send in the mempool: plan and broadcast re-check the parent 
     assert.notEqual(r.code, 0);
     w.mempool.add(childTxid);
     await ok(["broadcast", ...server, "--send", grandSend]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI release of a gift stuck in the mempool: planned, signed and broadcast through the engine, only over that gift's own spend", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cli-rbf-"));
+  try {
+    const net = "regtest";
+    const w = world(net);
+    const recipients = [p2mrAddressFromPubkey(otherPair.publicKey, net), p2mrAddressFromPubkey(new Uint8Array(otherPair.publicKey).reverse(), net)];
+    const policyFile = join(dir, "policy.json");
+    writeFileSync(policyFile, JSON.stringify({
+      network: net, holderKey, fundingKey, recordTxids: ["7".repeat(64)], attestationKey: "00".repeat(32),
+      allow: w.items.map((x) => ({ inscription: x.inscription, outpoint: x.outpoint, contentType: "image/png", value: "10000", label: x.label })),
+      expectedHeld: w.items.map((x) => ({ inscription: x.inscription, outpoint: x.outpoint })),
+      fundingAllow: [0, 1, 2].map((v) => `${w.fund.txid}:${v}`),
+    }));
+    const server = ["--policy", policyFile, "--ledger", join(dir, "ledger"), "--rpc", "http://127.0.0.1:1", "--indexer", "http://indexer.test"];
+    const deps = { fetcher: w.fetcher, rpc: w.rpc };
+    const ok = async (args: string[]) => {
+      const r = await cli(args, deps);
+      assert.equal(r.code, 0, r.lines.join("\n"));
+      return r;
+    };
+    writeFileSync(join(dir, "gift.json"), JSON.stringify({ requestId: "g-1", network: net, kind: "gift", items: w.items.map((x, i) => ({ ...x, recipient: recipients[i] })), funding: `${w.fund.txid}:0`, feeRateMilli: "1000" }));
+    const plan = await ok(["plan", ...server, "--request", join(dir, "gift.json"), "--out", join(dir, "out")]);
+    const gift = pick(plan.lines, "send");
+    await ok(["signing", ...server, "--send", gift, "--pass", "holder"]);
+    const pass1 = signInputs(readPsbt(readFileSync(pick(plan.lines, "psbt"))), [0, 1], holderPair, coinOfKey(holderKey, net));
+    writeFileSync(join(dir, "g1.psbt"), serializePsbt(pass1));
+    await ok(["holder-signed", ...server, "--send", gift, "--psbt", join(dir, "g1.psbt")]);
+    await ok(["signing", ...server, "--send", gift, "--pass", "funding"]);
+    writeFileSync(join(dir, "g2.psbt"), serializePsbt(finalizeP2mrPsbt(signInputs(pass1, [2], fundingPair, coinOfKey(fundingKey, net)))));
+    await ok(["signed", ...server, "--send", gift, "--psbt", join(dir, "g2.psbt")]);
+    const giftTxid = pick((await ok(["broadcast", ...server, "--send", gift])).lines, "broadcast");
+    const relReq = (id: string, funding: string) => {
+      writeFileSync(join(dir, `${id}.json`), JSON.stringify({ requestId: id, network: net, kind: "release", items: [], funding, feeRateMilli: "5000" }));
+      return join(dir, `${id}.json`);
+    };
+    // A release without --releases, or of a coin spent by someone else, stays refused (P13, with the reason).
+    const bare = await cli(["plan", ...server, "--request", relReq("r-bare", `${w.fund.txid}:0`), "--out", join(dir, "out")], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+    assert.notEqual(bare.code, 0);
+    assert.ok(bare.lines.some((l) => /P13/.test(l) && /is spent/.test(l)), bare.lines.join("\n"));
+    const stranger = w.add(mk([{ txid: w.fund.txid, vout: 1 }], [{ value: 240_000n, script: w.F.scriptHex }]), null);
+    w.mempool.add(stranger.txid);
+    writeFileSync(join(dir, "g-2.json"), JSON.stringify({ requestId: "g-2", network: net, kind: "gift", items: [], funding: `${w.fund.txid}:1`, feeRateMilli: "1000" }));
+    const notOurs = await cli(["plan", ...server, "--request", relReq("r-x", `${w.fund.txid}:1`), "--releases", gift, "--out", join(dir, "out")], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+    assert.notEqual(notOurs.code, 0, "a release must spend its target's own coin");
+    w.mempool.delete(stranger.txid);
+    // The real release: planned with --releases, signed, broadcast; it replaces the gift.
+    const rel = await ok(["plan", ...server, "--request", relReq("r-1", `${w.fund.txid}:0`), "--releases", gift, "--out", join(dir, "out")]);
+    assert.ok(rel.lines.some((l) => /spent in the mempool by send .* which this release replaces/.test(l)), rel.lines.join("\n"));
+    const relSend = pick(rel.lines, "send");
+    await ok(["signing", ...server, "--send", relSend, "--pass", "funding"]);
+    writeFileSync(join(dir, "r.psbt"), serializePsbt(finalizeP2mrPsbt(signInputs(readPsbt(readFileSync(pick(rel.lines, "psbt"))), [0], fundingPair, coinOfKey(fundingKey, net)))));
+    await ok(["signed", ...server, "--send", relSend, "--psbt", join(dir, "r.psbt")]);
+    // Before it goes out, the coin's mempool spender changes to a stranger: broadcast refuses and sends nothing.
+    w.mempool.delete(giftTxid);
+    w.mempool.add(stranger.txid);
+    const strangerTx = w.add(mk([{ txid: w.fund.txid, vout: 0 }], [{ value: 200_000n, script: w.F.scriptHex }]), null);
+    w.mempool.add(strangerTx.txid);
+    const before = w.node.sent;
+    const refused = await cli(["broadcast", ...server, "--send", relSend], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+    assert.notEqual(refused.code, 0);
+    assert.ok(refused.lines.some((l) => /P13/.test(l) && new RegExp(`spent in the mempool by ${strangerTx.txid}`).test(l)), refused.lines.join("\n"));
+    assert.equal(w.node.sent, before);
+    w.mempool.delete(strangerTx.txid);
+    w.mempool.delete(stranger.txid);
+    w.mempool.add(giftTxid);
+    // The node down: refused with the reason.
+    w.node.fail = "connect ECONNREFUSED 127.0.0.1:1";
+    const down = await cli(["broadcast", ...server, "--send", relSend], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+    assert.notEqual(down.code, 0);
+    assert.ok(down.lines.some((l) => /P13/.test(l) && /could not be read .*ECONNREFUSED/.test(l)), down.lines.join("\n"));
+    w.node.fail = null;
+    const sent = await ok(["broadcast", ...server, "--send", relSend]);
+    const relTxid = pick(sent.lines, "broadcast");
+    w.mempool.delete(giftTxid);
+    assert.ok(w.mempool.has(relTxid));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

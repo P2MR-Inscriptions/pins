@@ -32,12 +32,12 @@ import { coinOfKey } from "../keys.ts";
 import type { Rpc } from "../../indexer/rpc.ts";
 import { replay, requestDigest, viewOf, type Send } from "../ledger.ts";
 import { checkHolderPass, checkSignedTransaction, finishTransfer, planTransfer, printout } from "../plan.ts";
-import { checkPendingChange, pendingParent, type MempoolReads } from "../pending-change.ts";
+import { checkPendingChange, checkReplacedSpend, pendingParent, type MempoolReads, type SpenderRead } from "../pending-change.ts";
 import { blocking, preflight } from "../preflight.ts";
 import { buildTransferPsbt, isSelfSpend, requestWeight, verifyTransferPsbt } from "../psbt.ts";
 import { gatherFacts } from "../reads.ts";
 import { DUST_BITS, capFromText, feeFor, maxFeeRateQbtPerKvb, resolveCaps } from "../shape.ts";
-import { canonicalDigest, sha256Hex as shaHex } from "../tx.ts";
+import { canonicalDigest, parseOutpoint, sha256Hex as shaHex } from "../tx.ts";
 import { EMPTY_LEDGER_VIEW, type AllowRow, type Network, type Policy, type Problem, type TransferRequest } from "../types.ts";
 import { initOperator, loadOperator, makeVerdict, parseVerdict, verdictValid } from "./attest.ts";
 import { LedgerStore } from "./ledger-store.ts";
@@ -327,6 +327,15 @@ async function verifyPsbt(flag: Flags, out: (line: string) => void, fetcher: typ
  * in its mempool; with `-txindex` a mined one comes back with a block hash. Both read as absent. Any other failure
  * (transport, login, timeout) is reported as an error. Every case but "in the mempool" refuses.
  */
+/** The mempool spender of an outpoint (`gettxspendingprevout`), or null. RPC errors are thrown, and refuse. */
+export function spenderRead(rpc: Rpc): SpenderRead {
+  return async (outpoint) => {
+    const { txid, vout } = parseOutpoint(outpoint);
+    const [row] = await rpc.call<{ txid: string; vout: number; spendingtxid?: string }[]>("gettxspendingprevout", [[{ txid, vout }]]);
+    return row && row.txid === txid && row.vout === vout && typeof row.spendingtxid === "string" ? row.spendingtxid : null;
+  };
+}
+
 export function mempoolReads(rpc: Rpc): MempoolReads {
   return {
     mempoolTx: async (txid) => {
@@ -383,7 +392,7 @@ export async function run(args: string[], out: (line: string) => void = console.
   const store = LedgerStore.open(need(flag, "ledger"), { network: pf.network, log: out });
   try {
     const rpcFor = (): Rpc => injectedRpc ?? nodeRpc(need(flag, "rpc"), rpcAuth(flag, pf.network));
-    const freshFacts = async (request: TransferRequest, rpc: Rpc) => {
+    const freshFacts = async (request: TransferRequest, rpc: Rpc, release: { releases?: string; ownTxid?: string } = {}) => {
       const facts = await gatherFacts(request, pf.policy, { chain: nodeChain(rpc), indexer: httpIndexer(need(flag, "indexer"), fetcher) }, { holder: coinOfKey(request.holderKey, request.network).address, funding: coinOfKey(request.fundingKey, request.network).address });
       // A CPFP spends the change of a send in the mempool, which no indexer has seen: check it against the ledger and the node.
       if (request.kind === "cpfp" && !facts.fundingIndexed?.known) {
@@ -392,6 +401,16 @@ export async function run(args: string[], out: (line: string) => void = console.
         else {
           facts.fundingPendingRefused = pending.refused;
           out(`pending change not trusted: ${pending.refused}`);
+        }
+      }
+      // A release of a send stuck in the mempool spends the same coin again: check that the spender is that send.
+      if (request.kind === "release" && facts.funding?.exists && !facts.funding.spent && facts.funding.mempoolSpent) {
+        const target = release.releases ? store.all().find((s) => s.sendId === release.releases) ?? null : null;
+        const replaced = await checkReplacedSpend(request, target, release.ownTxid, spenderRead(rpc));
+        if ("parent" in replaced) facts.fundingReplaces = replaced;
+        else {
+          facts.fundingReplacesRefused = replaced.refused;
+          out(`mempool spend not replaceable: ${replaced.refused}`);
         }
       }
       return facts;
@@ -405,7 +424,7 @@ export async function run(args: string[], out: (line: string) => void = console.
         if (existing) {
           if (existing.requestDigest !== digest) throw new Error(`request ${request.requestId} was planned with other content`);
           // Re-plan: rebuild the same PSBT from fresh facts, check it against the recorded hash, rewrite the file.
-          const again = planTransfer(request, await freshFacts(request, rpcFor()), pf.policy, store.view(existing.sendId));
+          const again = planTransfer(request, await freshFacts(request, rpcFor(), { releases: existing.releases }), pf.policy, store.view(existing.sendId));
           if (!again.ok || again.built.psbtSha256 !== existing.psbtSha256) {
             show(again.problems, out);
             out(`already planned: send ${existing.sendId}. The PSBT cannot be rebuilt as recorded (the chain changed); void the send and plan a new request.`);
@@ -427,7 +446,7 @@ export async function run(args: string[], out: (line: string) => void = console.
         if (flag.releases !== undefined && (request.kind !== "release" || releases === undefined)) throw new Error("--releases SEND is only for a release request");
         if (flag.accelerates !== undefined && (request.kind !== "cpfp" || accelerates === undefined)) throw new Error("--accelerates SEND is only for a cpfp request");
         if (accelerates !== undefined && pendingParent(store.all(), request.funding)?.sendId !== accelerates) throw new Error(`--accelerates ${accelerates} must name the one send waiting in the mempool whose change ${request.funding} is`);
-        const facts = await freshFacts(request, rpcFor());
+        const facts = await freshFacts(request, rpcFor(), { releases });
         const result = planTransfer(request, facts, pf.policy, store.view(releases));
         if (!show(result.problems, out) || !result.ok) return 1;
         const fields: Record<string, unknown> = {
@@ -508,7 +527,7 @@ export async function run(args: string[], out: (line: string) => void = console.
         store.check(send.sendId, "broadcast", { txid: send.txid });
         const rpc = rpcFor();
         const request = requestOfSend(send, pf);
-        const facts = await freshFacts(request, rpc);
+        const facts = await freshFacts(request, rpc, { releases: send.releases, ownTxid: send.txid });
         const chainName = store.network === "mainnet" ? "main" : store.network;
         if (facts.nodeChain !== chainName && facts.nodeChain !== store.network) throw new Error(`the node is on ${facts.nodeChain}; this ledger is for ${store.network}`);
         // P22: fresh facts, the rows that can change, and the static ones.

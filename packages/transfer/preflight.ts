@@ -180,7 +180,9 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   const f = facts.funding;
   const isItem = request.items.some((item) => item.outpoint === request.funding);
   if (isItem) add("P13", `Funding coin ${request.funding} is also an item.`);
-  if (!f || !f.exists || f.spent || f.mempoolSpent) add("P13", `Funding coin ${request.funding} is spent.`);
+  const replacing = request.kind === "release" && !!f && f.exists && !f.spent && f.mempoolSpent && !!facts.fundingReplaces;
+  if (replacing) add("P13", `Funding coin ${request.funding} is spent in the mempool by send ${facts.fundingReplaces!.parent} (${facts.fundingReplaces!.spender}), which this release replaces.`, undefined, true);
+  if (!f || !f.exists || f.spent || (f.mempoolSpent && !replacing)) add("P13", `Funding coin ${request.funding} is spent.${request.kind === "release" && facts.fundingReplacesRefused ? ` Not a replaceable spend: ${facts.fundingReplacesRefused}.` : ""}`);
   else {
     if (request.kind !== "cpfp" && f.confirmations < policy.fundingConfirmations) add("P13", `Funding coin ${request.funding} is not confirmed.`);
     if (request.kind === "cpfp" && f.confirmations > 0) add("P13", `Funding coin ${request.funding} is already confirmed; no CPFP is needed.`);

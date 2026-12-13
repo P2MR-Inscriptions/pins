@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addressToScriptPubKey, bytesToHex, hexToBytes } from "@qbit-oss/protocol";
 import type { Send } from "./ledger.ts";
-import { checkPendingChange, pendingParent, type MempoolAnswer, type MempoolReads } from "./pending-change.ts";
+import { checkPendingChange, checkReplacedSpend, pendingParent, type MempoolAnswer, type MempoolReads } from "./pending-change.ts";
 import { indexedInputs, planTransfer } from "./plan.ts";
 import { serializeTx, txidOfRaw, type RawTx } from "./rawtx.ts";
 import { sha256Hex } from "./tx.ts";
@@ -165,4 +165,38 @@ test("cpfp plan: P18's index data takes the pending change only for a cpfp, for 
   assert.deepEqual(indexedInputs(cpfp, f, null)[change], unknown, "no ledger, no trust");
   const known = { ...f, fundingIndexed: { outpoint: change, known: true, rows: [{ id: "x", offset: "0", state: "authentic" }] } };
   assert.deepEqual(indexedInputs(cpfp, known, view)[change], known.fundingIndexed, "the indexer's answer wins");
+});
+
+test("release replacing a send stuck in the mempool: only that send's own spend of its coin", async () => {
+  const req = request({ kind: "release", items: [], requestId: "rel", funding: FUNDING_OUT });
+  const by = (t: string | null) => async () => t;
+  const replaced = async (reason: RegExp, r: TransferRequest, target: Send | null, read: () => Promise<string | null>, own?: string) => {
+    const out = await checkReplacedSpend(r, target, own, read);
+    assert.ok("refused" in out, `accepted, expected ${reason}`);
+    assert.match(out.refused, reason);
+  };
+  assert.deepEqual(await checkReplacedSpend(req, parent, undefined, by(parent.txid!)), { parent: "parent", spender: parent.txid });
+  assert.deepEqual(await checkReplacedSpend(req, parent, "aa".repeat(32), by("aa".repeat(32))), { parent: "parent", spender: "aa".repeat(32) }, "a repeated broadcast: the spender is this release");
+  await replaced(/only a release/, { ...req, kind: "gift" }, parent, by(parent.txid!));
+  await replaced(/names no send/, req, null, by(parent.txid!));
+  await replaced(/is signed, not waiting/, req, { ...parent, state: "signed" }, by(parent.txid!));
+  await replaced(/spends .*, not /, { ...req, funding: `${"77".repeat(32)}:0` }, parent, by(parent.txid!));
+  await replaced(/no verified raw transaction/, req, { ...parent, rawtxSha256: "33".repeat(32) }, by(parent.txid!));
+  const otherFunding = sendOf("of", "gift", { ...giftTx, inputs: [giftTx.inputs[0], giftTx.inputs[1], input(`${"77".repeat(32)}:0`)] }, 2, { funding: FUNDING_OUT });
+  await replaced(/does not spend .* as its funding input/, req, otherFunding, by(otherFunding.txid!));
+  await replaced(/no transaction in the node's mempool spends/, req, parent, by(null));
+  await replaced(/spent in the mempool by 88+, not by send parent/, req, parent, by("88".repeat(32)));
+  await replaced(/could not be read .*timeout/, req, parent, async () => { throw new Error("timeout"); });
+});
+
+test("P13: a mempool spend is lifted only for a release with the checked replacement", () => {
+  const rel = request({ kind: "release", items: [] });
+  const spentInPool = facts({ funding: { ...facts().funding, mempoolSpent: true } });
+  const p13 = (f: typeof spentInPool, r = rel) => planTransfer(r, f, policy(), null).problems.filter((p) => p.code === "P13");
+  assert.ok(p13(spentInPool).some((p) => !p.warning && /is spent/.test(p.message)));
+  assert.ok(p13({ ...spentInPool, fundingReplacesRefused: "no transaction in the node's mempool spends x" }).some((p) => !p.warning && /Not a replaceable spend: no transaction/.test(p.message)));
+  const lifted = p13({ ...spentInPool, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } });
+  assert.ok(lifted.length === 1 && lifted[0].warning && /which this release replaces/.test(lifted[0].message), JSON.stringify(lifted));
+  assert.ok(p13({ ...spentInPool, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } }, request({ kind: "cpfp", items: [] })).some((p) => !p.warning), "only a release");
+  assert.ok(p13({ ...spentInPool, funding: { ...spentInPool.funding, spent: true }, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } }).some((p) => !p.warning && /is spent/.test(p.message)), "a confirmed spend is never lifted");
 });

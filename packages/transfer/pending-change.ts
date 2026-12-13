@@ -84,3 +84,40 @@ export async function checkPendingChange(request: TransferRequest, parent: Send 
   }
   return { indexed: { outpoint: request.funding, known: true, rows: [] }, parent: parent.sendId, value: tx.outputs[vout].value };
 }
+
+/** The node read a release needs: which transaction in the mempool spends an outpoint, or null; throws on an RPC error. */
+export type SpenderRead = (outpoint: string) => Promise<string | null>;
+
+/**
+ * A release replaces a send of this ledger that is stuck in the mempool: it spends the same funding coin again, with a
+ * higher fee. P13 refuses a coin spent in the mempool; this lifts that for one spend only. Every condition must hold:
+ * the release names that send (`--releases`), the send is `broadcast` or `seen`, its funding coin is this one, its
+ * recorded raw transaction and sha256 agree and spend this coin as their last input, and the node says the coin's
+ * mempool spender is that transaction (or, at a repeated broadcast, this release itself). The coin stays a confirmed,
+ * indexed coin, so P13's other checks and P14 still apply to it, and a release has no item inputs: no P2MR Inscription
+ * bit can reach its fee.
+ */
+export async function checkReplacedSpend(request: TransferRequest, target: Send | null, ownTxid: string | undefined, spender: SpenderRead): Promise<{ parent: string; spender: string } | { refused: string }> {
+  if (request.kind !== "release") return { refused: "only a release may replace a send in the mempool" };
+  if (!target) return { refused: "the release names no send of this ledger (--releases)" };
+  if (target.state !== "broadcast" && target.state !== "seen") return { refused: `send ${target.sendId} is ${target.state}, not waiting in the mempool` };
+  if (target.funding !== request.funding) return { refused: `send ${target.sendId} spends ${target.funding}, not ${request.funding}` };
+  if (!target.txid || !target.rawtx || !target.rawtxSha256 || !/^(?:[0-9a-f]{2})+$/i.test(target.rawtx) || sha256Hex(hexToBytes(target.rawtx)) !== target.rawtxSha256) return { refused: `send ${target.sendId} has no verified raw transaction in the ledger` };
+  let tx;
+  try {
+    tx = rawTxFor(target.txid, target.rawtx.toLowerCase());
+  } catch (error) {
+    return { refused: `the recorded raw transaction of send ${target.sendId} does not parse: ${(error as Error).message}` };
+  }
+  const last = tx.inputs.at(-1);
+  if (!last || `${last.txid}:${last.vout}` !== request.funding) return { refused: `the raw transaction of send ${target.sendId} does not spend ${request.funding} as its funding input` };
+  let by: string | null;
+  try {
+    by = await spender(request.funding);
+  } catch (error) {
+    return { refused: `the node could not be read for ${request.funding}: ${(error as Error).message}` };
+  }
+  if (by === null) return { refused: `no transaction in the node's mempool spends ${request.funding}` };
+  if (by !== target.txid && by !== ownTxid) return { refused: `${request.funding} is spent in the mempool by ${by}, not by send ${target.sendId}` };
+  return { parent: target.sendId, spender: by };
+}

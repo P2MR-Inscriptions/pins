@@ -113,6 +113,14 @@ export type TransferFacts = {
    * (P14 and P18 both re-check) and the node's value of the coin equals `value`.
    */
   fundingPendingChange?: { indexed: IndexedOutput; parent: string; value: bigint };
+  /**
+   * Release only: the funding coin is spent in the mempool by the send this release replaces. Only the CLI's server
+   * path sets it, after `checkReplacedSpend` (`pending-change.ts`) checked the ledger record, the recorded bytes and the
+   * node's spender of the coin. It lifts P13's "spent" for that mempool spend only.
+   */
+  fundingReplaces?: { parent: string; spender: string };
+  /** Release only: why `checkReplacedSpend` refused; P13 quotes it. */
+  fundingReplacesRefused?: string;
   /** CPFP only: why `checkPendingChange` refused the funding coin; P14 quotes it. */
   fundingPendingRefused?: string;
   /** P3: rows held at the holder address (whole list), or null when it was not read. */

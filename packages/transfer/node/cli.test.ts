@@ -544,7 +544,7 @@ test("CLI release of a gift stuck in the mempool: planned, signed and broadcast 
 /**
  * Re-plan of a request that is already planned, and the link flags (--accelerates, --releases). A flag that is not the
  * one recorded for the send is refused and writes nothing; the same flag, or none, is "already planned". The funding
- * coin of a live send is refused with the send's id and the way out (void it while it is still planned).
+ * coin of a live send is refused with the send's id and the way out (if the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain).
  */
 function replanWorld(net: Net, dir: string) {
   const w = world(net);
@@ -612,17 +612,25 @@ async function refusedReplan(x: ReturnType<typeof replanWorld>, id: string, kind
   assert.deepEqual(readdirSync(x.out).sort(), filesBefore, "a refused re-plan rewrites no file");
 }
 
-test("CLI help: help, --help, -h and a bare call print the commands and the exit codes, exit 0", { timeout: 120_000 }, async () => {
-  for (const args of [["help"], ["--help"], ["-h"], []]) {
+test("CLI help: help, --help and -h print the commands and the exit codes to stdout, exit 0; no arguments prints the same text to stderr, exit 2", { timeout: 120_000 }, async () => {
+  for (const args of [["help"], ["--help"], ["-h"]]) {
     const r = await cli(args, { fetcher: fetch });
     assert.equal(r.code, 0, args.join(" "));
     assert.ok(r.lines.some((l) => l.startsWith("commands: plan, attest, ")), r.lines.join("\n"));
-    assert.ok(r.lines.some((l) => /^ {2}1 {2}refused because of the state of the ledger or the chain.*voided, released or final/.test(l)), r.lines.join("\n"));
-    assert.ok(r.lines.some((l) => /^ {2}2 {2}input conflict or usage error.*--accelerates or --releases that does not match/.test(l)), r.lines.join("\n"));
+    assert.ok(r.lines.some((l) => /^ {2}1 {2}refused by a check or by the chain.*voided, released or final/.test(l)), r.lines.join("\n"));
+    assert.ok(r.lines.some((l) => /^ {2}2 {2}input conflict or usage error.*no command/.test(l)), r.lines.join("\n"));
   }
-  const shell = spawnCli(["--help"]);
-  assert.equal(shell.status, 0, shell.stderr);
-  assert.ok(shell.stdout.includes("exit codes:"), shell.stdout);
+  for (const flag of ["--help", "-h", "help"]) {
+    const shell = spawnCli([flag]);
+    assert.equal(shell.status, 0, shell.stderr);
+    assert.ok(shell.stdout.includes("exit codes:"), shell.stdout);
+    assert.equal(shell.stderr, "");
+  }
+  const bare = spawnCli([]);
+  assert.equal(bare.status, 2, bare.stdout + bare.stderr);
+  assert.equal(bare.stdout, "");
+  assert.ok(bare.stderr.includes("exit codes:") && bare.stderr.includes("commands: plan, attest, "), bare.stderr);
+  assert.equal(bare.stderr, spawnCli(["--help"]).stdout);
 });
 
 /** A re-plan of a send that no longer holds its plan: exit 1, the send id and state named, nothing written or rebuilt. */
@@ -716,10 +724,10 @@ for (const terminal of ["voided", "released", "final"] as const) {
       const ledgerBefore = x.ledgerBytes();
       const clash = await x.plan("real", "cpfp", change, ["--accelerates", gift]);
       assert.notEqual(clash.code, 0);
-      assert.ok(clash.lines.some((l) => l.includes("P15") && l.includes("Funding coin " + change + " is reserved by send " + probeSend + ". Void it if it is still planned, then plan a new request.")), clash.lines.join("\n"));
+      assert.ok(clash.lines.some((l) => l.includes("P15") && l.includes("Funding coin " + change + " is reserved by send " + probeSend + ". If the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain.")), clash.lines.join("\n"));
       assert.deepEqual(x.ledgerBytes(), ledgerBefore, "a refused plan writes nothing to the ledger");
       // The same request id again with the link: refused, nothing written, nothing rewritten (the flag is never ignored).
-      await refusedReplan(x, "probe", "cpfp", change, ["--accelerates", gift], new RegExp("--accelerates " + gift + " does not match send " + probeSend + ", planned without it \\(void it and plan a new request\\)"));
+      await refusedReplan(x, "probe", "cpfp", change, ["--accelerates", gift], new RegExp("--accelerates " + gift + " does not match send " + probeSend + ", planned without it \\(if the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain\\)"));
       assert.equal(x.sendOf(probeSend)?.accelerates, undefined);
       // The same request id with other content (another fee rate): refused, exit 2, nothing written.
       await refusedReplan(x, "probe", "cpfp", change, [], /was planned with other content/, "4000");
@@ -748,12 +756,34 @@ for (const terminal of ["voided", "released", "final"] as const) {
       assert.ok(none.lines.some((l) => l.startsWith("already planned: send " + realSend)), none.lines.join("\n"));
       assert.deepEqual(x.ledgerBytes(), linked);
       // A flag that names another send than the recorded one is refused, whether or not it exists.
-      await refusedReplan(x, "real", "cpfp", change, ["--accelerates", probeSend], new RegExp("--accelerates " + probeSend + " does not match send " + realSend + ", planned with --accelerates " + gift + " \\(void it and plan a new request\\)"));
+      await refusedReplan(x, "real", "cpfp", change, ["--accelerates", probeSend], new RegExp("--accelerates " + probeSend + " does not match send " + realSend + ", planned with --accelerates " + gift + " \\(if the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain\\)"));
       await refusedReplan(x, "real", "cpfp", change, ["--accelerates", "f".repeat(64)], new RegExp("--accelerates " + "f".repeat(64) + " does not match send " + realSend));
+      // The parent leaves the mempool: the identical re-plan of the linked cpfp cannot be rebuilt as recorded. Exit 1, the
+      // advice in the message, nothing written to the ledger.
+      x.w.mempool.delete(txid);
+      const ledgerBeforeGone = x.ledgerBytes();
+      const gone = await x.plan("real", "cpfp", change, ["--accelerates", gift]);
+      assert.equal(gone.code, 1, gone.lines.join("\n"));
+      assert.ok(gone.lines.some((l) => l === "already planned: send " + realSend + ". The PSBT cannot be rebuilt as recorded (the chain changed); if the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain."), gone.lines.join("\n"));
+      assert.deepEqual(x.ledgerBytes(), ledgerBeforeGone);
+      x.w.mempool.add(txid);
       // A flag with no value is not a send id.
-      await refusedReplan(x, "real", "cpfp", change, ["--accelerates"], /--accelerates SEND is only for a cpfp request/);
+      await refusedReplan(x, "real", "cpfp", change, ["--accelerates"], /--accelerates needs a send id/);
+      await refusedReplan(x, "real", "cpfp", change, ["--releases"], /--releases needs a send id/);
+      // A first plan with a flag and no value: the same message, exit 2, nothing written (an input error, not "only for a cpfp request").
+      for (const [kind, name, funding] of [["cpfp", "--accelerates", change], ["release", "--releases", change]] as const) {
+        const ledgerBefore = x.ledgerBytes();
+        const shell = spawnCli(["plan", ...x.server, "--request", x.request("v-" + name.slice(2), kind, funding), name, "--out", x.out]);
+        assert.equal(shell.status, 2, shell.stdout + shell.stderr);
+        assert.equal(shell.stderr.trim(), "error: " + name + " needs a send id");
+        assert.deepEqual(x.ledgerBytes(), ledgerBefore);
+      }
+      // A flag with a value on a request of another kind keeps its own message.
+      const wrongKind = spawnCli(["plan", ...x.server, "--request", x.request("v-gift", "gift", change), "--accelerates", gift, "--out", x.out]);
+      assert.equal(wrongKind.status, 2, wrongKind.stderr);
+      assert.equal(wrongKind.stderr.trim(), "error: --accelerates SEND is only for a cpfp request");
       // The other link flag on a cpfp send is refused too: this send was planned without it.
-      await refusedReplan(x, "real", "cpfp", change, ["--releases", gift], new RegExp("--releases " + gift + " does not match send " + realSend + ", planned without it \\(void it and plan a new request\\)"));
+      await refusedReplan(x, "real", "cpfp", change, ["--releases", gift], new RegExp("--releases " + gift + " does not match send " + realSend + ", planned without it \\(if the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain\\)"));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -784,7 +814,7 @@ for (const terminal of ["voided", "released", "final"] as const) {
       const before = x.ledgerBytes();
       const clash = await x.plan("r-2", "release", coin, ["--releases", gift], "4000");
       assert.notEqual(clash.code, 0);
-      assert.ok(clash.lines.some((l) => l.includes("P15") && l.includes("Funding coin " + coin + " is reserved by send " + relSend + ". Void it if it is still planned, then plan a new request.")), clash.lines.join("\n"));
+      assert.ok(clash.lines.some((l) => l.includes("P15") && l.includes("Funding coin " + coin + " is reserved by send " + relSend + ". If the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain.")), clash.lines.join("\n"));
       assert.deepEqual(x.ledgerBytes(), before);
       // Re-plan of the release that replaces the gift, identical, with the same flag or with none (even with its file lost):
       // "already planned", exit 0, the same PSBT, nothing written to the ledger. P15 above still refused the other request.
@@ -804,10 +834,10 @@ for (const terminal of ["voided", "released", "final"] as const) {
         }
       }
       // Re-plan of the release that replaces the gift: a differing flag is refused.
-      await refusedReplan(x, "r-1", "release", coin, ["--releases", aloneSend], new RegExp("--releases " + aloneSend + " does not match send " + relSend + ", planned with --releases " + gift + " \\(void it and plan a new request\\)"), "5000");
+      await refusedReplan(x, "r-1", "release", coin, ["--releases", aloneSend], new RegExp("--releases " + aloneSend + " does not match send " + relSend + ", planned with --releases " + gift + " \\(if the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain\\)"), "5000");
       await refusedReplan(x, "r-1", "release", coin, ["--releases", "e".repeat(64)], new RegExp("--releases " + "e".repeat(64) + " does not match send " + relSend), "5000");
       // A release planned without --releases refuses one given later; the same plan with none is already planned.
-      await refusedReplan(x, "r-alone", "release", x.w.fund.txid + ":1", ["--releases", gift], new RegExp("--releases " + gift + " does not match send " + aloneSend + ", planned without it \\(void it and plan a new request\\)"), "5000");
+      await refusedReplan(x, "r-alone", "release", x.w.fund.txid + ":1", ["--releases", gift], new RegExp("--releases " + gift + " does not match send " + aloneSend + ", planned without it \\(if the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain\\)"), "5000");
       const aloneAgain = await x.plan("r-alone", "release", x.w.fund.txid + ":1", [], "5000");
       assert.equal(aloneAgain.code, 0, aloneAgain.lines.join("\n"));
       assert.ok(aloneAgain.lines.some((l) => l.startsWith("already planned: send " + aloneSend)));

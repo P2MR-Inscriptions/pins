@@ -404,8 +404,8 @@ export const HELP_LINES: readonly string[] = [
   "commands: plan, attest, signing, holder-signed, signed, broadcast, reconcile, release, void, status, verify-psbt, verify-psbt init",
   "exit codes:",
   "  0  done (an identical plan of a send that still holds its plan is \"already planned\")",
-  "  1  refused because of the state of the ledger or the chain: a preflight problem, a send that is voided, released or final (plan a new request), a PSBT that cannot be rebuilt as recorded",
-  "  2  input conflict or usage error, printed as \"error: ...\": a missing or unknown flag or command, a request id already planned with other content, a --accelerates or --releases that does not match the send recorded for the request",
+  "  1  refused by a check or by the chain: a preflight problem (plan), a send that is voided, released or final (plan of its request: plan a new request), a PSBT that cannot be rebuilt as recorded (a re-plan, for example of a send whose coin or item was spent), a check that fails on verify-psbt, holder-signed, signed or broadcast (the fresh re-run, the node's acceptance or fee), a transaction the node did not take, a send reconcile could not settle",
+  "  2  input conflict or usage error, printed as \"error: ...\": no command, a missing or unknown flag or command, a request id already planned with other content, a --accelerates or --releases that does not match the send recorded for the request",
   "A refusal with exit 1 or 2 from plan writes no file and no ledger line.",
 ];
 
@@ -428,6 +428,11 @@ export async function run(args: string[], out: (line: string) => void = console.
     out(`attestation key ${key}`);
     out("Put this key in the server policy as attestationKey. It controls no funds; the private key stays on this computer.");
     return 0;
+  }
+  if (args.length === 0) {
+    // No command is an input error: the help goes to stderr and the exit code is 2.
+    for (const line of HELP_LINES) console.error(line);
+    return 2;
   }
   const { command, flag } = parseFlags(args);
   if (command === "help" || command === "--help" || command === "-h") {
@@ -491,15 +496,15 @@ export async function run(args: string[], out: (line: string) => void = console.
           for (const name of ["accelerates", "releases"] as const) {
             const given = flag[name];
             if (given === undefined) continue;
-            if (typeof given !== "string") throw new Error(`--${name} SEND is only for a ${name === "accelerates" ? "cpfp" : "release"} request`);
+            if (typeof given !== "string") throw new Error(`--${name} needs a send id`);
             const recorded = existing[name];
-            if (given !== recorded) throw new Error(`--${name} ${given} does not match send ${existing.sendId}, planned ${recorded === undefined ? "without it" : `with --${name} ${recorded}`} (void it and plan a new request)`);
+            if (given !== recorded) throw new Error(`--${name} ${given} does not match send ${existing.sendId}, planned ${recorded === undefined ? "without it" : `with --${name} ${recorded}`} (if the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain)`);
           }
           // Re-plan: rebuild the same PSBT from fresh facts, check it against the recorded hash, rewrite the file.
           const again = planTransfer(request, await freshFacts(request, rpcFor(), { releases: existing.releases }), pf.policy, store.replanView(existing));
           if (!again.ok || again.built.psbtSha256 !== existing.psbtSha256) {
             show(again.problems, out);
-            out(`already planned: send ${existing.sendId}. The PSBT cannot be rebuilt as recorded (the chain changed); void the send and plan a new request.`);
+            out(`already planned: send ${existing.sendId}. The PSBT cannot be rebuilt as recorded (the chain changed); if the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain.`);
             return 1;
           }
           const dir = need(flag, "out");
@@ -515,8 +520,10 @@ export async function run(args: string[], out: (line: string) => void = console.
         }
         const releases = typeof flag.releases === "string" ? flag.releases : undefined;
         const accelerates = typeof flag.accelerates === "string" ? flag.accelerates : undefined;
-        if (flag.releases !== undefined && (request.kind !== "release" || releases === undefined)) throw new Error("--releases SEND is only for a release request");
-        if (flag.accelerates !== undefined && (request.kind !== "cpfp" || accelerates === undefined)) throw new Error("--accelerates SEND is only for a cpfp request");
+        if (flag.releases !== undefined && releases === undefined) throw new Error("--releases needs a send id");
+        if (flag.accelerates !== undefined && accelerates === undefined) throw new Error("--accelerates needs a send id");
+        if (releases !== undefined && request.kind !== "release") throw new Error("--releases SEND is only for a release request");
+        if (accelerates !== undefined && request.kind !== "cpfp") throw new Error("--accelerates SEND is only for a cpfp request");
         if (accelerates !== undefined && pendingParent(store.all(), request.funding)?.sendId !== accelerates) throw new Error(`--accelerates ${accelerates} must name the one send waiting in the mempool whose change ${request.funding} is`);
         const facts = await freshFacts(request, rpcFor(), { releases });
         const result = planTransfer(request, facts, pf.policy, store.view(releases));

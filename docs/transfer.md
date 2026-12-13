@@ -48,8 +48,9 @@ leaves, fee and change recomputed from the PSBT) and P18 (first-in-first-out map
 verify). Every check fails closed. The operator's computer runs all of them except the ledger rows P8 and P15. The
 fresh re-run before broadcast (P22) repeats P1 to P8 and P13 to P15 on new facts.
 
-P15 refuses a funding coin that a live send of the ledger already reserves. Its message names that send and says to
-void it if it is still planned (a send can be voided only before its first signing).
+P15 refuses a funding coin that a live send of the ledger already reserves. Its message names that send and says:
+"If the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain"
+(a send can be voided only before its first signing).
 
 A move carries exactly one collection record, to the cold address, which must be a P2MR address that is neither the
 holder nor the funding address.
@@ -101,13 +102,20 @@ node --experimental-strip-types packages/transfer/node/cli-transfer.ts <command>
 
 ### Exit codes
 
-`help`, `--help` and `-h` print the command list and these codes.
+`help`, `--help` and `-h` print the command list and these codes to standard output and exit 0. A call with no arguments
+is an input error: it prints the same text to standard error and exits 2.
 
 - `0`: done. An identical `plan` of a send that still holds its plan is "already planned" and also exits 0.
-- `1`: a refusal that depends on the state of the ledger or the chain: a preflight problem, a PSBT that cannot be rebuilt
-  as recorded, or a request whose send is voided, released or final (the states that no longer hold a plan: the message
-  names the send and its state and says to plan a new request).
-- `2`: an input conflict or a usage error, printed as `error: ...`: a missing or unknown flag or command, a request id
+- `1`: a refusal by a check or by the chain:
+  - `plan`: a preflight problem; a request whose send is voided, released or final (the states that no longer hold a plan:
+    the message names the send and its state and says to plan a new request); a PSBT that cannot be rebuilt as recorded
+    (a re-plan, for example of a send whose coin or item was spent);
+  - `verify-psbt`: the facts cannot be read, the expected transaction cannot be built, or a check fails;
+  - `holder-signed` and `signed`: the signed PSBT fails its check (P19, P20);
+  - `broadcast`: the fresh re-run refuses (P22), the node would not accept the transaction or computes another fee (P21),
+    or the node did not take it;
+  - `reconcile`: at least one send could not be settled (an RPC error is reported, and the other sends go on).
+- `2`: an input conflict or a usage error, printed as `error: ...`: no command, a missing or unknown flag or command, a request id
   already planned with other content, or a `--accelerates` or `--releases` that does not match the send recorded for
   the request.
 
@@ -219,8 +227,8 @@ Running `plan` again for a request id (a re-plan) follows one rule for every sen
 
 1. The request must have the same content as when it was planned; otherwise `plan` refuses it (`request ID was planned with other content`, exit 2).
 2. If its send is voided, released or final (the states that no longer hold a plan), `plan` prints the send id and its state, says to plan a new request, exits 1 and writes no file and no ledger line. It never rebuilds or prints such a plan.
-3. A link flag given on the re-plan must be the one recorded for the send. `--accelerates` or `--releases` with another send, or with a send when the request was planned without it, is refused (`--accelerates X does not match send Y, planned without it (void it and plan a new request)`, exit 2), and nothing is written or rebuilt. A link cannot be added to a planned send: void it and plan a new request with the flag.
-4. Otherwise the PSBT is rebuilt from fresh facts, with the ledger view the first plan had: the send itself and, for a release that replaces a send, that one replaced send are left out of the view, and every other send is kept (another live send on the same coin or item still refuses with P15). If the rebuilt PSBT has the recorded hash, `plan` writes the file again (for a lost file), prints "already planned" and exits 0, with the same flag or with none. If the chain changed so that it cannot be rebuilt as recorded, `plan` exits 1: void the send and plan a new request.
+3. A link flag given on the re-plan must be the one recorded for the send. `--accelerates` or `--releases` with another send, or with a send when the request was planned without it, is refused (`--accelerates X does not match send Y, planned without it (if the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain)`, exit 2), and nothing is written or rebuilt. A link cannot be added to a planned send: if the send is still planned, void it and plan a new request with the flag; once it is signed, release it or wait for the chain.
+4. Otherwise the PSBT is rebuilt from fresh facts, with the ledger view the first plan had: the send itself and, for a release that replaces a send, that one replaced send are left out of the view, and every other send is kept (another live send on the same coin or item still refuses with P15). If the rebuilt PSBT has the recorded hash, `plan` writes the file again (for a lost file), prints "already planned" and exits 0, with the same flag or with none. If the chain changed so that it cannot be rebuilt as recorded, `plan` exits 1: if the send is still planned, void it and plan a new request; once it is signed, release it or wait for the chain.
 
 `--releases SEND` is
 only for a release request and must name a send that is signed or later and not settled, with the same funding coin.

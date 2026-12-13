@@ -123,11 +123,17 @@ first, as `!!! OVERRIDE: … !!!`.
 `reconcile` handles each send on its own (an RPC error is reported and the others go on; the exit code is then 1). A
 confirmed send is checked again at its recorded height: if the block hash there changed, it records `reorged`; it
 records `final` only with the same block hash and 6 confirmations. It finds a send in the mempool
-(`getmempoolentry`) or in a block through one of its own unspent outputs (`gettxout`, then `getrawtransaction` with the
-block hash), so no `-txindex` is needed. When an input is gone and the send is nowhere, it records `conflicted`, or
+(a verbose `getrawtransaction` without a block hash) or in a block through one of its own unspent outputs (`gettxout`,
+then `getrawtransaction` with the block hash, whose confirmations give the height, checked with `getblockhash`), so no
+`-txindex` is needed. The engine calls only the node methods in `ENGINE_NODE_METHODS` (`node/reads-node.ts`), so a
+login whose `rpcwhitelist` has those is enough. When an input is gone and the send is nowhere, it records `conflicted`, or
 `parent-missing` for a CPFP whose parent left the mempool and is not a confirmed send of the ledger. A send whose
-outputs are all spent (a CPFP chain mined together) is looked up in the blocks of its linked confirmed sends (its
-parent and its children), which needs no `-txindex`. Only a confirmed send whose outputs are all spent needs
+outputs are all spent is looked up in the blocks of its linked confirmed sends (its parent and its children), then at
+every height from its parent's block to its child's (from the parent's block to the tip, or up to the child's block,
+when only one is known; at most 1000 heights), which needs no `-txindex`. A linked block that is no longer on the best
+chain is never used, and a parent counts as confirmed only while its recorded block is still on the best chain. Only
+the node's "not found in the provided block" and "block not available" answers are read as "not in this block"; any
+other error is reported. Only a confirmed send whose outputs are all spent needs
 `-txindex` to be found; without it, that send stays as it is. `release --spent-by TXID --block HASH` reads the
 conflicting transaction in that block, so it needs no `-txindex` either.
 
@@ -186,9 +192,15 @@ this coin as their last input, and the node's `gettxspendingprevout` names that 
 at a repeated broadcast, this release). P13 then shows a warning instead of "spent". Any other mempool spender, a
 confirmed spend, or a node error still refuses. The coin itself is a confirmed coin, so P13's confirmation, script and
 value checks and P14's indexed check still apply, and a release has no item inputs: no P2MR Inscription bit can reach
-its fee. A child already signed on the replaced send's change is then refused at `broadcast` (P14: its parent is not
-in the mempool). On the operator's computer, `verify-psbt` makes the same check from its `--ledger-copy` (the one live send
-with this funding coin) and the explorer's spender of the coin; without a ledger copy the coin stays "spent".
+its fee. The replaced send leaves the mempool and `reconcile` records it `conflicted`; once the release has 6 confirmations,
+`release --send <replaced> --spent-by <release txid> --block <hash>` records it `released`, and its items can be planned
+again. A child already signed on the replaced send's change is refused at `broadcast` (P14: its parent is not in the
+mempool); once the replaced send is `released`, `reconcile` closes that child as `released` too (proof
+`parentReleased`: the coin it spends can never exist). On the operator's computer, `verify-psbt` makes the same check
+from its `--ledger-copy` (the send that the copy's planned release for this request names with `--releases`; a release
+may replace a stuck release, as on the server) and the explorer's spender of the coin, unconfirmed only; without a
+ledger copy, or without a planned release for the request in it, the coin stays "spent". The ledger copy is read once
+and must end at `--ledger-head` in both facts modes. On regtest there is no official explorer: give `--explorer`.
 
 `--accelerates SEND` is optional and only for a cpfp request; when given, it must name the one send waiting in the
 mempool whose change the request spends, and the ledger records it as the link. Without it the parent is still found

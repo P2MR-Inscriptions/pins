@@ -137,22 +137,22 @@ when only one is known; at most 1000 heights per send), which needs no `-txindex
 is remembered for the rest of the run, and so is each height's block hash, which is forgotten at the start of every pass and
 when the tip is read again after a height mismatch. The walk costs at most one `getblockhash` per height per pass and one
 `getrawtransaction` per height and send per run. These cached hashes only find a block: before `reconcile` records
-`confirmed` or `final`, it reads the tip and the block hash at that height from the node again (the tip first), so a block
-replaced during the run is never recorded, a `confirmed` send
-whose block was replaced is recorded `reorged`, and `final` (never re-checked) is only written on a block that was on the
-best chain at that moment. A best chain shorter than that
-height counts as replaced only when `getblockhash` gives the node's own answer for it (RPC error -8, "Block height out of
-range"); any other error is reported and `reconcile` exits 1. A send can only be found through a linked send already recorded confirmed, so `reconcile` repeats its
-pass while the previous pass recorded a new confirmation (at most once per send), and writes `parent-missing` only after
-the last pass: one run settles a release and a chain of CPFPs mined together. When the height a block answer implies
-holds another block, the tip and the answer are read once more (a block may have arrived); only a second mismatch is
-reported (with `-txindex`) or read as "not in this block". A linked block that is no longer on the best
-chain is never used, and a parent counts as confirmed only while its recorded block is still on the best chain. Only
-the node's "not found in the provided block" and "block not available" answers are read as "not in this block"; any
-other error is reported. Only a confirmed send whose outputs are all spent needs
-`-txindex` to be found; without it, that send stays as it is and `reconcile` says so. If another transaction spent one of
-its inputs, record that with `release --send SEND --spent-by TXID --block HASH` once that spend is 6 blocks deep. `release --spent-by TXID --block HASH` reads the
-conflicting transaction in that block, so it needs no `-txindex` either.
+`confirmed` or `final`, it reads the tip and the block hash at that height from the node again (the tip first), so a
+block replaced during the run is never recorded, a `confirmed` send whose block was replaced is recorded `reorged`, and
+`final` (never re-checked) is only written on a block that was on the best chain at that moment. A best chain shorter
+than that height counts as replaced only when `getblockhash` gives the node's own answer for it (RPC error -8, "Block
+height out of range"); any other error is reported and `reconcile` exits 1. A send can only be found through a linked
+send already recorded confirmed, so `reconcile` repeats its pass while the previous pass recorded a new confirmation (at
+most once per send), and writes `parent-missing` only after the last pass: one run settles a release and a chain of
+CPFPs mined together. When the height a block answer implies holds another block, the tip and the answer are read once
+more (a block may have arrived); only a second mismatch is reported (with `-txindex`) or read as "not in this block". A
+linked block that is no longer on the best chain is never used, and a parent counts as confirmed only while its recorded
+block is still on the best chain. Only the node's "not found in the provided block" and "block not available" answers
+are read as "not in this block"; any other error is reported. Only a confirmed send whose outputs are all spent needs
+`-txindex` to be found; without it, that send stays as it is and `reconcile` says so. If another transaction spent one
+of its inputs, record that with `release --send SEND --spent-by TXID --block HASH` once that spend is 6 blocks deep.
+`release --spent-by TXID --block HASH` reads the conflicting transaction in that block, so it needs no `-txindex`
+either.
 
 A CPFP plan spends the change of a send still in the mempool, which no indexer has seen yet. The server checks that
 one output against its ledger and its node (`pending-change.ts`), and P14 (with a warning) and P18 then accept it only

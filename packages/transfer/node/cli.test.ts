@@ -1058,15 +1058,22 @@ test("reconcile: the note for a send the node cannot place without -txindex name
 });
 
 /** An error as the node's client makes it. */
-const rpcErr = (message: string, code: number | null = null) => Object.assign(new Error(message), { code });
+const rpcErr = (message: string, code: unknown = null) => Object.assign(new Error(message), { code });
 
 test("reconcile: only the node's exact out-of-range answer counts as a replaced block; any other getblockhash error is reported", async () => {
-  const others: [string, number | null][] = [
+  // The match is exact: no prefix, suffix, other case or whitespace, and only the number -8 (never the string "-8").
+  const others: [string, unknown][] = [
     ["getblockhash failed: HTTP 500 out of range", null],
     ["getblockhash failed: Block height out of range", null],
     ["getblockhash failed: Block height out of range", -1],
     ["getblockhash failed: proxy says Block height out of range", -8],
     ["getblockhash failed: connect ECONNRESET", null],
+    ["getblockhash failed: Block height out of range.", -8],
+    ["getblockhash failed: Block height out of range at height 5", -8],
+    ["getblockhash failed: block height out of range", -8],
+    ["getblockhash failed: Block height out of range ", -8],
+    ["getblockhash failed: Block height out of range", "-8"],
+    ["getblockhash failed: Invalid parameter", -8],
   ];
   for (const [message, code] of others) {
     const dir = mkdtempSync(join(tmpdir(), "range-"));
@@ -1074,7 +1081,7 @@ test("reconcile: only the node's exact out-of-range answer counts as a replaced 
       const { store, a } = confirmedPair(dir);
       const { rpc } = chainRpc({ tip: 107, at: {}, fail: (m) => { if (m === "getblockhash") throw rpcErr(message, code); } });
       const lines: string[] = [];
-      assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 1, `${message} (${code}): ${lines.join("\n")}`);
+      assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 1, `${message} (${JSON.stringify(code)}): ${lines.join("\n")}`);
       assert.ok(lines.some((l) => l.startsWith(`ERROR send ${a}: ${message}`)), lines.join("\n"));
       assert.equal(store.send(a)?.state, "confirmed", "not reorged on an error");
       store.close();
@@ -1109,6 +1116,11 @@ test("the node client keeps the RPC error code, and a real -8 answer from a node
     globalThis.fetch = answer(500, { result: null, error: { code: -1, message: "out of range" }, id: 1 });
     const o = await httpRpc("http://127.0.0.1:1/", { user: "user", password: "secret-value" }).call("getblockhash", [1]).then(() => null, (x: Error & { code?: unknown }) => x);
     assert.equal(o?.code, -1);
+    // A code that is not a JSON number is not kept, and not coerced: the string "-8" is no -8.
+    globalThis.fetch = answer(500, { result: null, error: { code: "-8", message: "Block height out of range" }, id: 1 });
+    const t = await httpRpc("http://127.0.0.1:1/", { user: "user", password: "secret-value" }).call("getblockhash", [999999]).then(() => null, (x: Error & { code?: unknown }) => x);
+    assert.equal(t?.message, "getblockhash failed: Block height out of range");
+    assert.equal(t?.code, null);
   } finally {
     globalThis.fetch = real;
   }
@@ -1121,7 +1133,6 @@ test("reconcile: the check before a new confirmed reads the tip before the block
     send("lone", "release", `${T(0xd1)}:0`, T(0xd2));
     const { rpc, calls } = chainRpc({ tip: 110, at: { [T(0xd2)]: 101 }, unspent: [`${T(0xd2)}:0`] });
     await reconcile(store, rpc, () => {});
-    // Start-of-run tip, then the live pair right before the write: tip, hash.
     // Before the write: tip, hash; then settle reads the tip and the hash again.
     assert.deepEqual(calls.slice(-4), ["getblockchaininfo", "getblockhash", "getblockchaininfo", "getblockhash"], calls.join(","));
     store.close();

@@ -421,6 +421,67 @@ describe("the signer socket against malformed requests", { timeout: SUITE_TIMEOU
     }
   });
 
+  it("an unfinished line over MAX_LINE bytes destroys its connection: nothing sent after it is read", async () => {
+    const opened: Opened = { servers: [], sockets: [], children: [] };
+    try {
+      const path = await start(opened);
+      const server = opened.servers[opened.servers.length - 1];
+      const before = (accepted.get(server) ?? []).length;
+      let received = "";
+      // allowHalfOpen: the client keeps its write side open after the server ends its own, so later writes still
+      // reach a server that only half-closed the connection.
+      const socket = connect({ path, allowHalfOpen: true });
+      opened.sockets.push(socket);
+      socket.setEncoding("utf8");
+      socket.on("data", (d: string) => (received += d));
+      socket.on("error", () => undefined);
+      await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+      const clientSawEnd = new Promise<void>((resolve) => {
+        socket.once("end", () => resolve());
+        socket.once("close", () => resolve());
+      });
+      // An unfinished line, with no newline, one byte over the limit: the unfinished-line check closes it.
+      socket.write(lineOfBytes(MAX_LINE + 1, "x", 1));
+      await clientSawEnd;
+      const mine = (accepted.get(server) ?? []).slice(before);
+      assert.equal(mine.length, 1, "one server-side connection");
+      const serverSide = mine[0];
+      // Counting hook on the server side, installed once the client was told the connection ended: it counts every
+      // byte the server reads from then on. destroy() closes both sides and stops reading; end() only ends the
+      // server's write side, and the server keeps reading what the client still writes.
+      let reads = 0;
+      let bytes = 0;
+      serverSide.on("data", (d: string | Buffer) => {
+        reads += 1;
+        bytes += typeof d === "string" ? Buffer.byteLength(d) : d.length;
+      });
+      const bytesBefore = serverSide.bytesRead;
+      // A newline-free client keeps sending. If the server only half-closed, it reads these bytes, and the read shows
+      // on the server side. If the connection was destroyed, the server side is closed and reads nothing more. The
+      // wait ends on one of those two events, never on a timer.
+      const outcome = new Promise<"read" | "closed">((resolve) => {
+        if (serverSide.destroyed) resolve("closed");
+        serverSide.once("data", () => resolve("read"));
+        serverSide.once("close", () => resolve("closed"));
+      });
+      if (!socket.destroyed) socket.write("y".repeat(MAX_LINE));
+      const seen = await outcome;
+      // A request on a new connection is answered only after everything the server already read was handled.
+      const [fresh] = await exchange(opened, path, [STATUS("other")], 1);
+      assert.equal(fresh.ok, true, "another connection is served");
+      assert.equal(seen, "closed", "the server side read data sent after the unfinished line instead of being closed");
+      assert.equal(reads, 0, "the server side read " + reads + " time(s) after the unfinished line");
+      assert.equal(bytes, 0, "the server side accepted " + bytes + " byte(s) after the unfinished line");
+      assert.equal(serverSide.bytesRead, bytesBefore, "the server side's byte count grew after the unfinished line");
+      assert.equal(serverSide.destroyed, true, "the server side of the connection is destroyed");
+      assert.equal(serverSide.readable, false, "the server side no longer reads");
+      assert.equal(socket.destroyed, true, "the client sees the connection closed");
+      assert.equal(received, "", "nothing was answered on that connection");
+    } finally {
+      await closeAll(opened);
+    }
+  });
+
   it("a string id of up to MAX_ID_LENGTH characters is echoed, a longer one is refused with params and id null", async () => {
     const opened: Opened = { servers: [], sockets: [], children: [] };
     try {

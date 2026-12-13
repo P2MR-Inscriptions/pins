@@ -2,16 +2,27 @@
 // A signing thread that stops without answering must fail the run, not leave it waiting forever.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
 import type { Worker } from "node:worker_threads";
 import { SignerPool } from "./plan-dir.ts";
 
+/** Every scratch folder of this file, removed when its tests are done. */
+const scratchDirs: string[] = [];
+const scratch = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
 function workerScript(body: string): URL {
-  const path = join(mkdtempSync(join(tmpdir(), "pins-signer-")), "worker.mjs");
+  const path = join(scratch("pins-signer-"), "worker.mjs");
   writeFileSync(path, `import { parentPort } from "node:worker_threads";\n${body}\n`);
   return pathToFileURL(path);
 }

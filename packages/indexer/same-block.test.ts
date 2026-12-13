@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -28,7 +28,7 @@ function rawTx(input: { coinbase: true } | { txid: string; vout: number }, value
   return `0100000001${prev}${vout}00ffffffff01${le(value, 8)}0000000000`;
 }
 
-test("follow commits a same-block spend without fetching that parent", async () => {
+test("follow commits a same-block spend without fetching that parent", async (t) => {
   const asked: string[] = [];
   const hash = "11".repeat(32);
   const rpc: Rpc = {
@@ -55,6 +55,7 @@ test("follow commits a same-block spend without fetching that parent", async () 
     },
   };
   const dir = mkdtempSync(join(tmpdir(), "pins-same-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const store = new Store(join(dir, "index.sqlite"), { network: "regtest" });
   try {
     const synced = await follow(store, rpc, 0, "regtest");

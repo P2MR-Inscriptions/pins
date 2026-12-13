@@ -1,16 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { writeCompactSize } from "../inscriber/compact.ts";
 import { buildEnvelope, concatBytes, contentTypeField, revealLeaf } from "../inscriber/script.ts";
 import { fillBlockPrevouts, toChainBlock, type RpcBlock } from "./chain.ts";
 import { follow, type Rpc } from "./follow.ts";
 import { Indexer } from "./pins.ts";
 import { Store } from "./store.ts";
+
+/** Every scratch folder of this file, removed when its tests are done. */
+const scratchDirs: string[] = [];
+const scratch = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const PUBKEY = new Uint8Array(32).fill(7);
 const P2MR = Uint8Array.of(0x52, 0x20, ...new Uint8Array(32).fill(1));
@@ -161,7 +172,7 @@ function rpcFor(blocks: RpcBlock[], parents: Record<string, string> = {}): Rpc {
   };
 }
 
-const open = () => new Store(join(mkdtempSync(join(tmpdir(), "pins-spend-")), "index.sqlite"), { network: "regtest" });
+const open = () => new Store(join(scratch("pins-spend-"), "index.sqlite"), { network: "regtest" });
 
 test("follow records the type of each output and indexes a P2MR spend", async () => {
   const fund: RpcBlock = { hash: "22".repeat(32), height: 0, tx: [{ txid: PARENT, hex: rawTx({ coinbase: true }, [{ value: 10_000, script: P2MR }, { value: 10_000, script: ANCHOR }], null), vin: [], vout: [] }] };
@@ -215,7 +226,7 @@ test("follow reads the type of an output from before the activation height", asy
 });
 
 test("a database from before the output type was stored is opened, and its rows stay unknown", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "pins-legacy-")), "index.sqlite");
+  const path = join(scratch("pins-legacy-"), "index.sqlite");
   new Store(path, { network: "regtest" }).close();
   const raw = new DatabaseSync(path);
   raw.exec("ALTER TABLE outputs DROP COLUMN p2mr");

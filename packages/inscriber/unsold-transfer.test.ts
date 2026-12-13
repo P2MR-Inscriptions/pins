@@ -1,13 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { p2mrAddressFromPubkey, parsePsbt, psbtUnsignedTransaction } from "@qbit-oss/protocol";
 import { UNSOLD_MAX_ITEMS, keyCoin, verifyUnsoldTransferPsbt } from "../sale/unsold.ts";
 import { unsoldAddressScript } from "./records.ts";
+
+/** Every scratch folder of this file, removed when its tests are done. */
+const scratchDirs: string[] = [];
+const scratch = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const SALE_KEY = "05".repeat(32);
 const FEE_KEY = "06".repeat(32);
@@ -20,7 +31,7 @@ function cli(args: string[]): { status: number | null; out: string } {
 }
 
 function files(count: number, fundingCount: number) {
-  const dir = mkdtempSync(join(tmpdir(), "pins-unsold-"));
+  const dir = scratch("pins-unsold-");
   const items = join(dir, "items.json");
   const funding = join(dir, "funding.json");
   writeFileSync(items, JSON.stringify(Array.from({ length: count }, (_, i) => ({ id: `${"aa".repeat(32)}i${i}`, txid: (i + 1).toString(16).padStart(64, "0"), vout: 1, value: "10000" }))));
@@ -65,8 +76,9 @@ test("unsold-transfer refuses an unsold address of another network, a bad key an
   assert.match(cli([...base(f).map((value) => value === CHANGE ? UNSOLD : value), "--dry-run"]).out, /must not go to the unsold address/);
 });
 
-test("unsold-transfer reads the rows of a wallet's listunspent as they are, and refuses a row that disagrees", () => {
+test("unsold-transfer reads the rows of a wallet's listunspent as they are, and refuses a row that disagrees", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pins-unsold-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const row = (n: number, key: string, over: Record<string, unknown> = {}) => ({
     txid: n.toString(16).padStart(64, "0"), vout: 0, amount: 0.0001, desc: `mr(pk(${key}))#abcdefgh`,
     scriptPubKey: Buffer.from(keyCoin(n.toString(16).padStart(64, "0"), 0, 10_000n, Buffer.from(key, "hex")).scriptPubKey).toString("hex"), ...over,

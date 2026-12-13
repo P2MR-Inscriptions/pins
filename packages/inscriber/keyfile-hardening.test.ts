@@ -2,13 +2,24 @@
 import assert from "node:assert/strict";
 import crypto, { createCipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
 import { init, keygen } from "@qbit-oss/pqc";
 import { createKeyfile, KEYFILE_LIMITS, KEYFILE_N, openKeyfile, writeKeyfile, zeroSecrets } from "./keyfile.ts";
+
+/** Every scratch folder of this file, removed when its tests are done. */
+const scratchDirs: string[] = [];
+const scratch = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(HERE, "fixtures", "keyfiles");
@@ -17,7 +28,7 @@ const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("he
 type Expected = Record<string, { issuerPublic: string; recoveryPublic: string; hasSale: boolean; saleSecretHex: string | null; issuerSecretSha: string; recoverySecretSha: string }>;
 const expected = JSON.parse(readFileSync(join(FIXTURES, "expected.json"), "utf8")) as Expected;
 const FAST = { n: KEYFILE_LIMITS.minN };
-const tmp = () => mkdtempSync(join(tmpdir(), "pins-keyfile-"));
+const tmp = () => scratch("pins-keyfile-");
 
 test("the recorded keyfiles at the lowest accepted cost (N = 2^14) open, with the same keys", async () => {
   await init();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -52,8 +52,9 @@ test("a truncated header and an oversized declared length are rejected before th
   assert.throws(() => decodeCbor(Uint8Array.of(0xa1)), /exceeds data|truncated/);
 });
 
-test("a declared array of twenty million items does not exhaust a small heap", async () => {
+test("a declared array of twenty million items does not exhaust a small heap", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pins-cbor-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "child.mts");
   writeFileSync(file, `
     import { decodeCbor } from ${JSON.stringify(join(process.cwd(), "packages/indexer/cbor.ts"))};

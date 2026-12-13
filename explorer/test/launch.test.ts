@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseEnvFile, parseQbitConf } from "../scripts/credentials.ts";
@@ -46,8 +46,9 @@ test("the indexer command never carries the password", () => {
   }), /must not contain credentials/);
 });
 
-test("a temp env file is not required to contain a real secret", () => {
+test("a temp env file is not required to contain a real secret", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pins-env-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, ".env"), "QBIT_RPC_PASSWORD=\nQBIT_RPC_USER=\n");
   const parsed = parseEnvFile(readFileSync(join(dir, ".env"), "utf8"));
   assert.equal(parsed.QBIT_RPC_PASSWORD, "");

@@ -1,13 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { p2mrAddressFromPubkey, p2mrLeafHash, p2mrScriptPubKey, P2MR_LEAF_VERSION_V1 } from "@qbit-oss/protocol";
 import { COMMANDS } from "./help.ts";
 import { recoveryFor } from "./reveal.ts";
+
+/** Every scratch folder of this file, removed when its tests are done. */
+const scratchDirs: string[] = [];
+const scratch = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function cli(args: string[]): { status: number | null; out: string } {
   const run = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "packages/inscriber/cli.ts", ...args], { encoding: "utf8" });
@@ -18,7 +29,7 @@ function cli(args: string[]): { status: number | null; out: string } {
 function price(schema: string | null): { status: number | null; out: string } {
   const issuer = Buffer.alloc(32, 7);
   const recovery = Buffer.alloc(32, 8);
-  const dir = mkdtempSync(join(tmpdir(), "pins-price-mainnet-"));
+  const dir = scratch("pins-price-mainnet-");
   const write = (name: string, value: unknown): string => {
     const path = join(dir, name);
     writeFileSync(path, JSON.stringify(value));

@@ -5,7 +5,7 @@
  * reports a manifest that is not JSON instead of ignoring it, and rate-limits by the address its proxy appended.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -29,8 +29,9 @@ test("the version comes from package.json", () => {
   assert.equal(readFileSync(new URL("../server/config.ts", import.meta.url), "utf8").includes(`version: "${written}"`), false);
 });
 
-test("a missing manifest is no collection, and one that is not JSON is an error", () => {
+test("a missing manifest is no collection, and one that is not JSON is an error", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pins-manifest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   assert.equal(loadManifest(join(dir, "absent.json")), null);
   const bad = join(dir, "bad.json");
   writeFileSync(bad, "{ not json");

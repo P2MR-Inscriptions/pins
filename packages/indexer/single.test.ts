@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -106,7 +106,7 @@ function singlePlan(k: Keys, utxo: { txid: string }, inscription: SingleInscript
 
 const cursor = { tipHeight: 100, blockHash: () => "22".repeat(32) };
 
-test("a single inscription is numbered, owned, and moved like any inscription, and is not a collection", async () => {
+test("a single inscription is numbered, owned, and moved like any inscription, and is not a collection", async (t) => {
   const k = await keys();
   const fundA = funded(k, 1);
   const fundB = funded(k, 2);
@@ -128,6 +128,7 @@ test("a single inscription is numbered, owned, and moved like any inscription, a
     [legacyTx("coinbase", [{ value: 50n, script: k.funding }], 13), move],
   ];
   const dir = mkdtempSync(join(tmpdir(), "pins-single-index-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const store = new Store(join(dir, "index.sqlite"), { network: "regtest" });
   try {
     await follow(store, node(chain, parents), 0, "regtest");
@@ -161,7 +162,7 @@ test("a single inscription is numbered, owned, and moved like any inscription, a
   }
 });
 
-test("a one-item collection with no sale is indexed as a collection with one authentic item", async () => {
+test("a one-item collection with no sale is indexed as a collection with one authentic item", async (t) => {
   const k = await keys();
   const body = text("item one");
   const metadata = new Uint8Array(encodeCbor({ meta: { name: "Item#1", attributes: [] } }));
@@ -182,6 +183,7 @@ test("a one-item collection with no sale is indexed as a collection with one aut
     [legacyTx("coinbase", [{ value: 50n, script: k.funding }], 22), { txid: batch.txid, hex: batch.raw }],
   ];
   const dir = mkdtempSync(join(tmpdir(), "pins-one-item-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const store = new Store(join(dir, "index.sqlite"), { network: "regtest" });
   try {
     await follow(store, node(chain, new Map([[fund.txid, fund.hex]])), 0, "regtest");

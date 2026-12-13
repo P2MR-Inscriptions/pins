@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -111,9 +111,10 @@ function cli(args: string[]): { status: number | null; out: string } {
   return { status: run.status, out: `${run.stdout}${run.stderr}` };
 }
 
-test("sign signs a price plan with the committed sale secret and refuses a wrong one", async () => {
+test("sign signs a price plan with the committed sale secret and refuses a wrong one", async (t) => {
   const f = await fixture();
   const dir = mkdtempSync(join(tmpdir(), "pins-price-sign-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const write = (name: string, value: unknown): string => {
     const path = join(dir, name);
     writeFileSync(path, JSON.stringify(value));

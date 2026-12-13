@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -55,8 +55,9 @@ test("parameters: cap null needs a stated reason", () => {
   assert.match(collectionProblems({ ...base, uncappedReason: "x\ny" }).join(), /uncappedReason/);
 });
 
-test("--params files are checked like a collection config's parameters, with a readable error", () => {
+test("--params files are checked like a collection config's parameters, with a readable error", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "params-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const write = (name: string, text: string) => (writeFileSync(join(dir, name), text), join(dir, name));
   assert.deepEqual(loadParameters(write("ok.json", '{"N":2000}')), { ...DEFAULT_SALE_PARAMETERS, N: 2_000 });
   assert.throws(() => loadParameters(write("junk.json", "not json")), /junk\.json: .*JSON/);

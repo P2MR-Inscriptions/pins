@@ -18,6 +18,8 @@ npm test
 
 `npm run build` and `npm run typecheck` both run `tsc --noEmit`. The programs run with `node --experimental-strip-types`. There is no compiler emit.
 
+A test that makes a folder in the system temp directory removes it (in `finally` or `t.after`, or with a file-level `after`). `npm run check:test-tmp` runs the tests with an empty temp directory of its own and fails if anything is left in it; `npm run check:test-tmp -- --explorer` adds the explorer's tests.
+
 The package is marked `private`. Do not publish it to npm. The name `pins` is already an unrelated package.
 
 ## Proposing changes

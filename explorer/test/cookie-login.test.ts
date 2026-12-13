@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -44,7 +44,7 @@ test("the indexer launch of a cookie login carries the path and no password", ()
   assert.throws(() => buildIndexerLaunch({ rpcUrl: "http://127.0.0.1:18452/", db: "d", port: 1, network: "regtest" }), /login is required/);
 });
 
-test("the node call reads the cookie again each time, and an error never shows it", async () => {
+test("the node call reads the cookie again each time, and an error never shows it", async (t) => {
   const seen: string[] = [];
   const node = createServer((request, response) => {
     seen.push(request.headers.authorization ?? "");
@@ -54,6 +54,7 @@ test("the node call reads the cookie again each time, and an error never shows i
   await new Promise<void>((done) => node.listen(0, "127.0.0.1", done));
   const port = (node.address() as { port: number }).port;
   const datadir = mkdtempSync(join(tmpdir(), "pins-cookie-"));
+  t.after(() => rmSync(datadir, { recursive: true, force: true }));
   mkdirSync(join(datadir, "regtest"));
   const cookie = join(datadir, "regtest", ".cookie");
   writeFileSync(cookie, "__cookie__:first\n");

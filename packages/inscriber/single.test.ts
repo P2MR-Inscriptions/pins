@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -178,9 +178,10 @@ function cli(args: string[]): { status: number | null; out: string } {
   return { status: run.status, out: `${run.stdout}${run.stderr}` };
 }
 
-test("the command line plans and signs a single inscription offline, and refuses a changed body at sign", async () => {
+test("the command line plans and signs a single inscription offline, and refuses a changed body at sign", async (t) => {
   const f = await setup();
   const dir = mkdtempSync(join(tmpdir(), "pins-single-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const write = (name: string, value: string | Uint8Array): string => {
     const path = join(dir, name);
     writeFileSync(path, value);

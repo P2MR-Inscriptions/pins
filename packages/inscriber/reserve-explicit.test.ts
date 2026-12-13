@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -123,9 +123,10 @@ function cli(args: string[]): { status: number | null; out: string } {
   return { status: run.status, out: `${run.stdout}${run.stderr}` };
 }
 
-test("price builds a plan for a collection with a sale and refuses one with no sale", async () => {
+test("price builds a plan for a collection with a sale and refuses one with no sale", async (t) => {
   const f = await fixture();
   const dir = mkdtempSync(join(tmpdir(), "pins-price-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const write = (name: string, value: unknown): string => {
     const path = join(dir, name);
     writeFileSync(path, JSON.stringify(value));

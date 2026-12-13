@@ -434,6 +434,14 @@ test("CLI release of a gift stuck in the mempool: planned, signed and broadcast 
       assert.equal(r.code, 0, r.lines.join("\n"));
       return r;
     };
+    // An unrelated release, broadcast first, sits in the ledger copy: the operator must not take it as the target.
+    writeFileSync(join(dir, "r-0.json"), JSON.stringify({ requestId: "r-0", network: net, kind: "release", items: [], funding: `${w.fund.txid}:2`, feeRateMilli: "1000" }));
+    const r0 = await ok(["plan", ...server, "--request", join(dir, "r-0.json"), "--out", join(dir, "out")]);
+    const r0Send = pick(r0.lines, "send");
+    await ok(["signing", ...server, "--send", r0Send, "--pass", "funding"]);
+    writeFileSync(join(dir, "r0.psbt"), serializePsbt(finalizeP2mrPsbt(signInputs(readPsbt(readFileSync(pick(r0.lines, "psbt"))), [0], fundingPair, coinOfKey(fundingKey, net)))));
+    await ok(["signed", ...server, "--send", r0Send, "--psbt", join(dir, "r0.psbt")]);
+    await ok(["broadcast", ...server, "--send", r0Send]);
     writeFileSync(join(dir, "gift.json"), JSON.stringify({ requestId: "g-1", network: net, kind: "gift", items: w.items.map((x, i) => ({ ...x, recipient: recipients[i] })), funding: `${w.fund.txid}:0`, feeRateMilli: "1000" }));
     const plan = await ok(["plan", ...server, "--request", join(dir, "gift.json"), "--out", join(dir, "out")]);
     const gift = pick(plan.lines, "send");

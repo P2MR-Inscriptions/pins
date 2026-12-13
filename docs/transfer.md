@@ -138,9 +138,11 @@ is remembered for the rest of the run, and so is each height's block hash, which
 when the tip is read again after a height mismatch. The walk costs at most one `getblockhash` per height per pass and one
 `getrawtransaction` per height and send per run. These cached hashes only find a block: before `reconcile` records
 `confirmed` or `final`, it reads the tip and the block hash at that height from the node again (the tip first), so a block
-replaced during the run is never recorded (a best chain shorter than that height counts as replaced), a `confirmed` send
+replaced during the run is never recorded, a `confirmed` send
 whose block was replaced is recorded `reorged`, and `final` (never re-checked) is only written on a block that was on the
-best chain at that moment. A send can only be found through a linked send already recorded confirmed, so `reconcile` repeats its
+best chain at that moment. A best chain shorter than that
+height counts as replaced only when `getblockhash` gives the node's own answer for it (RPC error -8, "Block height out of
+range"); any other error is reported and `reconcile` exits 1. A send can only be found through a linked send already recorded confirmed, so `reconcile` repeats its
 pass while the previous pass recorded a new confirmation (at most once per send), and writes `parent-missing` only after
 the last pass: one run settles a release and a chain of CPFPs mined together. When the height a block answer implies
 holds another block, the tip and the answer are read once more (a block may have arrived); only a second mismatch is

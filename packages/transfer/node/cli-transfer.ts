@@ -773,12 +773,16 @@ export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string
   const notHere = new Set<string>();
   let held = new Map<string, { send: Send; where: Where }>();
   const passes = store.all().length + 1;
-  /** The block hash at `height` from the node now (never cached); null when the chain is shorter than that (a reorg to a shorter best chain). */
+  /**
+   * The block hash at `height` from the node now (never cached); null only for the node's own "no such height" answer:
+   * RPC error code -8 (`RPC_INVALID_PARAMETER`) with the message "Block height out of range" (qbitd `rpc/blockchain.cpp`),
+   * which the client reports as "getblockhash failed: Block height out of range". Any other error is thrown, reported.
+   */
   const liveHash = async (height: number): Promise<string | null> => {
     try {
       return await rpc.call<string>("getblockhash", [height]);
     } catch (error) {
-      if (/out of range/i.test((error as Error).message)) return null;
+      if ((error as { code?: unknown }).code === -8 && (error as Error).message === "getblockhash failed: Block height out of range") return null;
       throw error;
     }
   };
@@ -825,6 +829,7 @@ export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string
         }
         const where = await locate(rpc, send, tip, linkedBlocks(store.all(), send), notHere);
         if (where.kind === "block") {
+          tip.height = await tipOf(rpc);
           if ((await liveHash(where.height)) !== where.blockHash) {
             out(`send ${send.sendId}: block ${where.blockHash} at height ${where.height} was replaced during this run, so it is not recorded; run reconcile again`);
           } else {

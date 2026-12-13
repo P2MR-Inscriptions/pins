@@ -127,10 +127,19 @@ records `final` only with the same block hash and 6 confirmations. It finds a se
 then `getrawtransaction` with the block hash, whose confirmations give the height, checked with `getblockhash`), so no
 `-txindex` is needed. The engine calls only the node methods in `ENGINE_NODE_METHODS` (`node/reads-node.ts`), so a
 login whose `rpcwhitelist` has those is enough. When an input is gone and the send is nowhere, it records `conflicted`, or
-`parent-missing` for a CPFP whose parent left the mempool and is not a confirmed send of the ledger. A send whose
+`parent-missing` for a CPFP whose parent left the mempool and is not a confirmed send of the ledger. An input that is
+spent in the mempool but still unspent in the chain (`gettxout` with and without the mempool) means the send cannot be
+in a block: it is `conflicted` (the spender named from `gettxspendingprevout`), with or without `-txindex`; this is how
+a send replaced by its release is recorded on a node without `-txindex`. A send whose
 outputs are all spent is looked up in the blocks of its linked confirmed sends (its parent and its children), then at
 every height from its parent's block to its child's (from the parent's block to the tip, or up to the child's block,
-when only one is known; at most 1000 heights), which needs no `-txindex`. A linked block that is no longer on the best
+when only one is known; at most 1000 heights per send), which needs no `-txindex`. A block's "not in this block" answer
+is remembered for the rest of the run, so the walk costs at most one `getblockhash` and one `getrawtransaction` per
+height and send. A send can only be found through a linked send already recorded confirmed, so `reconcile` repeats its
+pass while the previous pass recorded a new confirmation (at most once per send), and writes `parent-missing` only after
+the last pass: one run settles a release and a chain of CPFPs mined together. When the height a block answer implies
+holds another block, the tip and the answer are read once more (a block may have arrived); only a second mismatch is
+reported (with `-txindex`) or read as "not in this block". A linked block that is no longer on the best
 chain is never used, and a parent counts as confirmed only while its recorded block is still on the best chain. Only
 the node's "not found in the provided block" and "block not available" answers are read as "not in this block"; any
 other error is reported. Only a confirmed send whose outputs are all spent needs
@@ -196,9 +205,14 @@ its fee. The replaced send leaves the mempool and `reconcile` records it `confli
 `release --send <replaced> --spent-by <release txid> --block <hash>` records it `released`, and its items can be planned
 again. A child already signed on the replaced send's change is refused at `broadcast` (P14: its parent is not in the
 mempool); once the replaced send is `released`, `reconcile` closes that child as `released` too (proof
-`parentReleased`: the coin it spends can never exist). On the operator's computer, `verify-psbt` makes the same check
-from its `--ledger-copy` (the send that the copy's planned release for this request names with `--releases`; a release
-may replace a stuck release, as on the server) and the explorer's spender of the coin, unconfirmed only; without a
+`parentReleased`: the coin it spends can never exist). A stuck stand-alone release (one that released nothing in the
+mempool) can be replaced the same way by a release that names it with `--releases`. A release that itself replaced a
+send cannot be replaced: the send it replaced is still a live `conflicted` send that reserves the same funding coin, so
+`plan` refuses a second release of that coin. Accelerate such a release with a CPFP of its change instead
+(`--accelerates <release>`); its change is the one output of the release, which the CPFP check above accepts. On the
+operator's computer, `verify-psbt` makes the same check
+from its `--ledger-copy` (the send that the copy's planned release for this request names with `--releases`) and the
+spender that the facts' own explorer answer named for the coin (unconfirmed only, no second read); without a
 ledger copy, or without a planned release for the request in it, the coin stays "spent". The ledger copy is read once
 and must end at `--ledger-head` in both facts modes. On regtest there is no official explorer: give `--explorer`.
 

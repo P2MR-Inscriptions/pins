@@ -32,6 +32,7 @@ import { coinOfKey } from "../keys.ts";
 import type { Rpc } from "../../indexer/rpc.ts";
 import { replay, requestDigest, viewOf, type Send } from "../ledger.ts";
 import { checkHolderPass, checkSignedTransaction, finishTransfer, planTransfer, printout } from "../plan.ts";
+import { checkPendingChange, pendingParent, type MempoolReads } from "../pending-change.ts";
 import { blocking, preflight } from "../preflight.ts";
 import { buildTransferPsbt, isSelfSpend, requestWeight, verifyTransferPsbt } from "../psbt.ts";
 import { gatherFacts } from "../reads.ts";
@@ -320,6 +321,14 @@ async function verifyPsbt(flag: Flags, out: (line: string) => void, fetcher: typ
   return 0;
 }
 
+/** Mempool reads for a CPFP parent. Any error reads as "not there", so the change stays unknown and is refused. */
+function mempoolReads(rpc: Rpc): MempoolReads {
+  return {
+    inMempool: (txid) => rpc.call("getmempoolentry", [txid]).then(() => true, () => false),
+    rawHex: (txid) => rpc.call<string>("getrawtransaction", [txid, false]).then((hex) => (typeof hex === "string" ? hex : null), () => null),
+  };
+}
+
 export type RunDeps = { fetcher?: typeof fetch; rpc?: Rpc };
 
 export async function run(args: string[], out: (line: string) => void = console.log, deps: RunDeps | typeof fetch = {}): Promise<number> {
@@ -360,8 +369,16 @@ export async function run(args: string[], out: (line: string) => void = console.
   const store = LedgerStore.open(need(flag, "ledger"), { network: pf.network, log: out });
   try {
     const rpcFor = (): Rpc => injectedRpc ?? nodeRpc(need(flag, "rpc"), rpcAuth(flag, pf.network));
-    const freshFacts = (request: TransferRequest, rpc: Rpc) =>
-      gatherFacts(request, pf.policy, { chain: nodeChain(rpc), indexer: httpIndexer(need(flag, "indexer"), fetcher) }, { holder: coinOfKey(request.holderKey, request.network).address, funding: coinOfKey(request.fundingKey, request.network).address });
+    const freshFacts = async (request: TransferRequest, rpc: Rpc) => {
+      const facts = await gatherFacts(request, pf.policy, { chain: nodeChain(rpc), indexer: httpIndexer(need(flag, "indexer"), fetcher) }, { holder: coinOfKey(request.holderKey, request.network).address, funding: coinOfKey(request.fundingKey, request.network).address });
+      // A CPFP spends the change of a send in the mempool, which no indexer has seen: check it against the ledger and the node.
+      if (request.kind === "cpfp" && !facts.fundingIndexed?.known) {
+        const pending = await checkPendingChange(request, pendingParent(store.all(), request.funding), coinOfKey(request.fundingKey, request.network).scriptHex, mempoolReads(rpc));
+        if ("indexed" in pending) facts.fundingPendingChange = pending;
+        else out(`pending change not trusted: ${pending.refused}`);
+      }
+      return facts;
+    };
     switch (command) {
       case "plan": {
         const request = loadRequest(need(flag, "request"), pf);

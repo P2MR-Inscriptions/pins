@@ -106,6 +106,8 @@ export type TransferFacts = {
   inscriptions: Record<string, InscriptionFact>;
   funding: OutputFact;
   fundingIndexed: IndexedOutput;
+  /** CPFP only: the parent's change, checked against the ledger and the node's mempool (`pending-change.ts`). */
+  fundingPendingChange?: { indexed: IndexedOutput; parent: string };
   /** P3: rows held at the holder address (whole list), or null when it was not read. */
   holderHeld: { inscription: string; outpoint: string }[] | null;
   /** P3: where each canary is, by P2MR Inscription id. */

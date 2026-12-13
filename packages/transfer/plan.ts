@@ -25,13 +25,20 @@ export function inputValues(request: TransferRequest, facts: TransferFacts): Inp
   return { items: items as bigint[], funding };
 }
 
+/** P18's index data: the indexer's, or for a CPFP the parent's change once `pending-change.ts` checked it. */
+export function indexedInputs(request: TransferRequest, facts: TransferFacts) {
+  const pending = facts.fundingPendingChange;
+  const funding = (!facts.fundingIndexed || !facts.fundingIndexed.known) && request.kind === "cpfp" && pending && pending.indexed.outpoint === request.funding ? pending.indexed : facts.fundingIndexed;
+  return { ...facts.itemsIndexed, [request.funding]: funding };
+}
+
 export function planTransfer(request: TransferRequest, facts: TransferFacts, policy: Policy, ledger: LedgerView | null): PlanResult {
   const problems = preflight(request, facts, policy, { ledger });
   if (blocking(problems).length > 0) return { ok: false, problems };
   const values = inputValues(request, facts);
   if (!values) return { ok: false, problems: [...problems, { code: "facts", message: "Could not check the input values: a value is missing." }] };
   const built = buildTransferPsbt(request, values);
-  const shape = verifyTransferPsbt(built.psbt, { request, values, caps: policy.caps, changeFloor: policy.changeFloor, indexed: { ...facts.itemsIndexed, [request.funding]: facts.fundingIndexed } });
+  const shape = verifyTransferPsbt(built.psbt, { request, values, caps: policy.caps, changeFloor: policy.changeFloor, indexed: indexedInputs(request, facts) });
   if (shape.length > 0) return { ok: false, problems: [...problems, ...shape] };
   const n = isSelfSpend(request) ? 0 : request.items.length;
   return { ok: true, problems, built, values, sendId: sendIdOf(request.requestId, built.unsignedTxid), change: `${built.unsignedTxid}:${n}` };

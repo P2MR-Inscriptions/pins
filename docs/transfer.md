@@ -129,9 +129,19 @@ block hash), so no `-txindex` is needed. When an input is gone and the send is n
 `-txindex` to be found; without it, that send stays as it is. `release --spent-by TXID --block HASH` reads the
 conflicting transaction in that block, so it needs no `-txindex` either.
 
-A CPFP plan spends the change of a send still in the mempool, which no indexer has seen yet. P14 accepts that one case
-with a warning: the coin is the recorded change of a send this ledger verified (P17: every item bit lands in an item
-output) and that send is `broadcast` or `seen`. Any other funding coin the indexer does not know is refused.
+A CPFP plan spends the change of a send still in the mempool, which no indexer has seen yet. The server checks that
+one output against its ledger and its node (`pending-change.ts`), and P14 (with a warning) and P18 then accept it only
+when all of these hold:
+
+- the ledger has exactly one send in `broadcast` or `seen` whose change is this outpoint, with its txid, its raw
+  transaction and that transaction's sha256 recorded and in agreement, and (for a send with items) its holder pass;
+- the outpoint is that send's last output, after one output per item, and pays the funding address;
+- the node has the send in its mempool (`getmempoolentry`) and serves exactly the recorded bytes
+  (`getrawtransaction`).
+
+That send passed P14 and P18 on indexed data when it was planned and broadcast, so its funding input held no
+P2MR Inscription and every item bit landed in an item output: the change holds only funding bits. Any other funding coin
+the indexer does not know is refused, including an item output of the same send.
 
 `--funding-allow FILE` (testnet4 and regtest only; refused on mainnet) replaces the policy's funding coins. Its sha256
 is printed and bound into the verdict; pass it to `attest` with `--funding-allow-sha256`. Item labels in the printout

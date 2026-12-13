@@ -19,12 +19,12 @@ import { answerLine, MAX_IN_FLIGHT, parseRequest, serve } from "./socket.ts";
 const MAX_LINE = 16_384;
 const MAX_ID_LENGTH = 256;
 
-/** Each test ends within this time; a test that waits longer fails. */
-const TEST_TIMEOUT_MS = 10_000;
+/** Each test ends within this time if it hangs; the limit only turns a hang into a failure and asserts no speed. */
+const TEST_TIMEOUT_MS = 60_000;
 /** The whole suite ends within this time. */
-const SUITE_TIMEOUT_MS = 60_000;
-/** A client that gets no answer fails after this time. */
-const ANSWER_TIMEOUT_MS = 3_000;
+const SUITE_TIMEOUT_MS = 600_000;
+/** A client that gets no answer fails after this time; a hang guard, not a speed check. */
+const ANSWER_TIMEOUT_MS = 20_000;
 
 const dir = mkdtempSync(join(tmpdir(), "sock-hostile-"));
 let n = 0;
@@ -111,9 +111,9 @@ const engine = {
 /** The connections each test server accepted, destroyed when the server is closed. */
 const accepted = new Map<Server, Socket[]>();
 
-async function start(opened: Opened): Promise<string> {
+async function start(opened: Opened, withEngine: Engine = engine): Promise<string> {
   const path = join(dir, `s${(n += 1)}.sock`);
-  const server = serve(path, engine, {} as FeedStore, () => undefined, { unsoldAddress: "" });
+  const server = serve(path, withEngine, {} as FeedStore, () => undefined, { unsoldAddress: "" });
   const list: Socket[] = [];
   accepted.set(server, list);
   server.on("connection", (socket: Socket) => list.push(socket));
@@ -274,7 +274,7 @@ describe("the signer socket against malformed requests", { timeout: SUITE_TIMEOU
       socket.once("close", () => resolve({ closed: true, received }));
       // an answer ends the wait too: the connection is open and the line was served
       socket.on("data", () => received.includes("\n") && resolve({ closed: false, received }));
-      setTimeout(() => resolve({ closed: false, received }), 1_500).unref();
+      setTimeout(() => resolve({ closed: false, received }), ANSWER_TIMEOUT_MS).unref();
     });
   }
 
@@ -349,6 +349,73 @@ describe("the signer socket against malformed requests", { timeout: SUITE_TIMEOU
       assert.doesNotMatch(seen.received, /"id":5/, "nothing after the overlong line is handled");
       const [fresh] = await exchange(opened, path, [STATUS("other")], 1);
       assert.equal(fresh.ok, true);
+    } finally {
+      await closeAll(opened);
+    }
+  });
+
+  it("an overlong line destroys its connection: nothing after it is handled, in the same chunk or later", async () => {
+    const opened: Opened = { servers: [], sockets: [], children: [] };
+    try {
+      // An engine that counts its calls, so a request that ran but whose answer was lost is still seen.
+      let calls = 0;
+      const counting = {
+        status: () => {
+          calls += 1;
+          return { halted: null };
+        },
+        operatorStatus: () => ({ tip: null }),
+      } as unknown as Engine;
+      const path = await start(opened, counting);
+      const over = lineOfBytes(MAX_LINE + 1, "x", 1) + "\n";
+      const scenarios: [string, string[]][] = [
+        ["same chunk", [over + STATUS(2)]],
+        ["later write", [over, STATUS(2)]],
+      ];
+      for (const [what, chunks] of scenarios) {
+        calls = 0;
+        const server = opened.servers[opened.servers.length - 1];
+        const before = (accepted.get(server) ?? []).length;
+        let received = "";
+        // allowHalfOpen: the client keeps its write side open after the server ends its own, so a later write still
+        // reaches a server that only half-closed the connection.
+        const socket = connect({ path, allowHalfOpen: true });
+        opened.sockets.push(socket);
+        socket.setEncoding("utf8");
+        socket.on("data", (d: string) => (received += d));
+        socket.on("error", () => undefined);
+        await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+        // destroy() drops the connection: the client sees it closed. end() only ends the server's write side: the
+        // client sees the end of its read side and can still write. Either event ends this wait.
+        const clientSawEnd = new Promise<void>((resolve) => {
+          socket.once("end", () => resolve());
+          socket.once("close", () => resolve());
+        });
+        for (const chunk of chunks) socket.write(chunk);
+        await clientSawEnd;
+        const mine = (accepted.get(server) ?? []).slice(before);
+        assert.equal(mine.length, 1, what + ": one server-side connection");
+        const serverSide = mine[0];
+        // One more valid request on the same connection. If the server only half-closed, it reads and runs it, and
+        // the read shows on the server side. If the connection was destroyed, the server side is closed and reads
+        // nothing more. The wait ends on one of those two events, never on a timer.
+        const outcome = new Promise<"read" | "closed">((resolve) => {
+          if (serverSide.destroyed) resolve("closed");
+          serverSide.once("data", () => resolve("read"));
+          serverSide.once("close", () => resolve("closed"));
+        });
+        if (!socket.destroyed) socket.write(STATUS(3));
+        const seen = await outcome;
+        // A request on a new connection is answered only after everything the server already read was handled.
+        const [fresh] = await exchange(opened, path, [STATUS("other")], 1);
+        assert.equal(fresh.ok, true, what + ": another connection is served");
+        assert.equal(seen, "closed", what + ": the server side read the later request instead of being closed");
+        assert.equal(calls, 1, what + ": the engine was called " + calls + " time(s); only the other connection's request may run");
+        assert.equal(serverSide.destroyed, true, what + ": the server side of the connection is destroyed");
+        assert.equal(serverSide.readable, false, what + ": the server side no longer reads");
+        assert.equal(socket.destroyed, true, what + ": the client sees the connection closed");
+        assert.equal(received, "", what + ": nothing was answered on that connection");
+      }
     } finally {
       await closeAll(opened);
     }

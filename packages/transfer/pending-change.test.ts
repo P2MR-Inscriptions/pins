@@ -4,6 +4,7 @@ import { addressToScriptPubKey, bytesToHex, hexToBytes } from "@qbit-oss/protoco
 import type { Send } from "./ledger.ts";
 import { checkPendingChange, checkReplacedSpend, pendingParent, type MempoolAnswer, type MempoolReads } from "./pending-change.ts";
 import { indexedInputs, planTransfer } from "./plan.ts";
+import { EMPTY_LEDGER_VIEW } from "./types.ts";
 import { serializeTx, txidOfRaw, type RawTx } from "./rawtx.ts";
 import { sha256Hex } from "./tx.ts";
 import type { TransferRequest } from "./types.ts";
@@ -44,8 +45,9 @@ const nodeWith = (...sends: Send[]): MempoolReads => ({
     const s = sends.find((x) => x.txid === t);
     return s ? { state: "mempool", hex: s.rawtx! } : { state: "absent", why: "the node does not have it" };
   },
+  chainValue: async (o) => (items.some((i) => i.outpoint === o) ? 10_000n : null),
 });
-const answer = (a: MempoolAnswer): MempoolReads => ({ mempoolTx: async () => a });
+const answer = (a: MempoolAnswer): MempoolReads => ({ mempoolTx: async () => a, chainValue: async () => 10_000n });
 
 const check = (req: TransferRequest, p: Send | null, n: MempoolReads = nodeWith(parent)) => checkPendingChange(req, p, funding.scriptHex, n);
 /** Asserts a refusal and that it is refused for the expected reason. */
@@ -192,11 +194,25 @@ test("release replacing a send stuck in the mempool: only that send's own spend 
 test("P13: a mempool spend is lifted only for a release with the checked replacement", () => {
   const rel = request({ kind: "release", items: [] });
   const spentInPool = facts({ funding: { ...facts().funding, mempoolSpent: true } });
-  const p13 = (f: typeof spentInPool, r = rel) => planTransfer(r, f, policy(), null).problems.filter((p) => p.code === "P13");
+  const waiting = { ...EMPTY_LEDGER_VIEW, replaceable: () => ({ sendId: "parent", state: "broadcast", txid: "ab".repeat(32) }) };
+  const p13 = (f: typeof spentInPool, r = rel, view: typeof waiting | null = waiting) => planTransfer(r, f, policy(), view).problems.filter((p) => p.code === "P13");
   assert.ok(p13(spentInPool).some((p) => !p.warning && /is spent/.test(p.message)));
   assert.ok(p13({ ...spentInPool, fundingReplacesRefused: "no transaction in the node's mempool spends x" }).some((p) => !p.warning && /Not a replaceable spend: no transaction/.test(p.message)));
   const lifted = p13({ ...spentInPool, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } });
   assert.ok(lifted.length === 1 && lifted[0].warning && /which this release replaces/.test(lifted[0].message), JSON.stringify(lifted));
   assert.ok(p13({ ...spentInPool, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } }, request({ kind: "cpfp", items: [] })).some((p) => !p.warning), "only a release");
+  // N3: the library lifts it only when the ledger view names the same send waiting with this coin.
+  const noView = p13({ ...spentInPool, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } }, rel, null);
+  assert.ok(noView.some((p) => !p.warning && /the ledger does not show send parent waiting in the mempool with this coin/.test(p.message)), JSON.stringify(noView));
+  const otherSend = p13({ ...spentInPool, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } }, rel, { ...EMPTY_LEDGER_VIEW, replaceable: () => ({ sendId: "other", state: "seen", txid: "cd".repeat(32) }) });
+  assert.ok(otherSend.some((p) => !p.warning && /does not show send parent waiting/.test(p.message)), JSON.stringify(otherSend));
   assert.ok(p13({ ...spentInPool, funding: { ...spentInPool.funding, spent: true }, fundingReplaces: { parent: "parent", spender: "ab".repeat(32) } }).some((p) => !p.warning && /is spent/.test(p.message)), "a confirmed spend is never lifted");
+});
+
+test("N2: the parent's item outputs must hold the values of the items in the chain", async () => {
+  const node = (v: (o: string) => Promise<bigint | null>): MempoolReads => ({ ...nodeWith(parent), chainValue: v });
+  await refused(/output 0 of send parent holds 10000 bits, item .* holds 10001/, cpfp, parent, node(async () => 10_001n));
+  await refused(/item .* of send parent is not an unspent output in the chain/, cpfp, parent, node(async () => null));
+  await refused(/could not be read for item .*: login refused/, cpfp, parent, node(async () => { throw new Error("login refused"); }));
+  await accepted(cpfp, parent, nodeWith(parent), 500_000n);
 });

@@ -116,7 +116,8 @@ export type TransferFacts = {
   /**
    * Release only: the funding coin is spent in the mempool by the send this release replaces. Only the CLI's server
    * path sets it, after `checkReplacedSpend` (`pending-change.ts`) checked the ledger record, the recorded bytes and the
-   * node's spender of the coin. It lifts P13's "spent" for that mempool spend only.
+   * node's spender of the coin. It lifts P13's "spent" for that mempool spend only, and only when the ledger view
+   * names the same send as the one waiting with this coin (`LedgerView.replaceable`).
    */
   fundingReplaces?: { parent: string; spender: string };
   /** Release only: why `checkReplacedSpend` refused; P13 quotes it. */
@@ -143,6 +144,8 @@ export type LedgerView = {
   liveFunding: (outpoint: string) => { sendId: string; state: string } | null;
   /** The send whose change this is, while that send waits in the mempool (a cpfp spends it before any indexer can). */
   pendingChange?: (outpoint: string) => { sendId: string; state: string } | null;
+  /** The one send waiting in the mempool (`broadcast` or `seen`) that spends this funding coin: what a release may replace. */
+  replaceable?: (outpoint: string) => { sendId: string; state: string; txid: string } | null;
 };
 
 export const EMPTY_LEDGER_VIEW: LedgerView = { sentItem: () => null, liveItem: () => null, liveFunding: () => null };

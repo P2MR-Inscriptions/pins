@@ -263,7 +263,17 @@ export function applyEvent(sends: Map<string, Send>, line: LedgerLine, mainnet: 
       break;
     case "released": {
       if (TERMINAL.includes(send.state)) throw new Error(`a send in state ${send.state} cannot be released`);
-      const proof = line.proof as { input?: string; spentBy?: string; height?: number; confirmations?: number } | undefined;
+      const proof = line.proof as { input?: string; spentBy?: string; height?: number; confirmations?: number; parentReleased?: string } | undefined;
+      // A cpfp whose parent send is released: the parent can never confirm (one of its inputs is spent six deep by another
+      // transaction), so the change this cpfp spends can never exist.
+      if (proof && typeof proof.parentReleased === "string") {
+        const parent = sends.get(proof.parentReleased);
+        if (send.sendKind !== "cpfp") throw new Error("only a cpfp is released through its parent");
+        if (!parent || parent.change !== send.funding) throw new Error(`send ${proof.parentReleased} is not the parent whose change this cpfp spends`);
+        if (parent.state !== "released") throw new Error(`send ${parent.sendId} is ${parent.state}, not released`);
+        send.state = "released";
+        break;
+      }
       if (!proof || typeof proof.spentBy !== "string" || typeof proof.input !== "string" || !Number.isSafeInteger(proof.confirmations) || (proof.confirmations as number) < 6) {
         throw new Error("a release needs proof: a spend of one of its inputs with 6 confirmations");
       }
@@ -314,6 +324,11 @@ export function viewOf(sends: Map<string, Send>, except?: string): LedgerView {
     liveFunding: (outpoint) => {
       const s = all.find((x) => isLive(x) && x.funding === outpoint);
       return s ? { sendId: s.sendId, state: s.state } : null;
+    },
+    replaceable: (outpoint) => {
+      // Over every send, the one a release plan leaves out included: it is the send being replaced.
+      const found = [...sends.values()].filter((s) => (s.state === "broadcast" || s.state === "seen") && s.funding === outpoint && typeof s.txid === "string");
+      return found.length === 1 ? { sendId: found[0].sendId, state: found[0].state, txid: found[0].txid as string } : null;
     },
     pendingChange: (outpoint) => {
       const s = pendingParent(all, outpoint);

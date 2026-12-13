@@ -8,7 +8,8 @@
  *   transaction and its sha256 are recorded and agree, a send with items has its holder pass recorded, and on mainnet
  *   the operator's verified-b verdict names this raw transaction (as `broadcast` already requires).
  * - The recorded raw transaction is the planned one: its inputs are the recorded item outpoints in order and then the
- *   recorded funding coin, output `i` pays the recipient of item `i`, and the outpoint is the last output, right after
+ *   recorded funding coin, output `i` pays the recipient of item `i` exactly the value the node shows for item `i` in
+ *   the chain, and the outpoint is the last output, right after
  *   one output per item, paying the funding script. The coin's value is read from these bytes.
  * - The node has the parent in its mempool (not in a block) and serves a transaction with the same txid. The txid
  *   commits to every input and output, so the outputs are the recorded ones; only the witness may differ.
@@ -31,7 +32,11 @@ export type PendingChange = { indexed: IndexedOutput; parent: string; value: big
 export type MempoolAnswer = { state: "mempool"; hex: string } | { state: "absent"; why: string } | { state: "error"; message: string };
 
 /** The node read this needs: one call, so the answer cannot mix two moments. No `-txindex` is needed. */
-export type MempoolReads = { mempoolTx: (txid: string) => Promise<MempoolAnswer> };
+export type MempoolReads = {
+  mempoolTx: (txid: string) => Promise<MempoolAnswer>;
+  /** The value of an outpoint in the chain alone (not the mempool), or null when it is not an unspent output there. */
+  chainValue: (outpoint: string) => Promise<bigint | null>;
+};
 
 /** The one `broadcast` or `seen` send whose change is this outpoint, or null (none, or more than one). The ledger view uses it too. */
 export function pendingParent(sends: Send[], outpoint: string): Send | null {
@@ -72,6 +77,18 @@ export async function checkPendingChange(request: TransferRequest, parent: Send 
       return { refused: `send ${parent.sendId} records an unreadable recipient for item ${i}` };
     }
     if (bytesToHex(tx.outputs[i].script) !== script) return { refused: `output ${i} of send ${parent.sendId} does not pay the recorded recipient` };
+  }
+  // Output i must hold exactly the value of item i (P18: then every item bit stays in its own output under FIFO). The
+  // items are still unspent in the chain while the parent waits in the mempool.
+  for (const [i, item] of parent.items.entries()) {
+    let value: bigint | null;
+    try {
+      value = await node.chainValue(item.outpoint);
+    } catch (error) {
+      return { refused: `the node could not be read for item ${item.outpoint}: ${(error as Error).message}` };
+    }
+    if (value === null) return { refused: `item ${item.outpoint} of send ${parent.sendId} is not an unspent output in the chain` };
+    if (tx.outputs[i].value !== value) return { refused: `output ${i} of send ${parent.sendId} holds ${tx.outputs[i].value} bits, item ${item.outpoint} holds ${value}` };
   }
   if (bytesToHex(tx.outputs[vout].script) !== fundingScriptHex) return { refused: `${request.funding} does not pay the funding address` };
   const answer = await node.mempoolTx(txid);

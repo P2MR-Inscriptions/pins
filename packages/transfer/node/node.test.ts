@@ -385,7 +385,6 @@ test("reconcile: a send with every output spent is unknown without -txindex, nev
   const send = { sendId: "s", sendKind: "gift", txid: "a".repeat(64), items: [{ inscription: `${"b".repeat(64)}i0`, outpoint: `${"b".repeat(64)}:0`, recipient: "x" }], funding: `${"c".repeat(64)}:0` } as never;
   const rpc = (txindexError: string) => ({
     call: async (method: string) => {
-      if (method === "getmempoolentry") throw new Error("Transaction not in mempool");
       if (method === "gettxout") return null;
       if (method === "getrawtransaction") throw new Error(txindexError);
       throw new Error(method);

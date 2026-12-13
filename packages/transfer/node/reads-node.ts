@@ -10,6 +10,22 @@ import { checkLogin, cookieFileIn, httpRpc, type Rpc, type RpcAuth } from "../..
 import type { ChainReads } from "../reads.ts";
 import type { Network, OutputFact } from "../types.ts";
 
+/**
+ * Every node method the transfer engine calls, and nothing else: a deployment can give the engine a login whose
+ * `rpcwhitelist` has exactly these (plus whatever else the same login is used for). The engine reads the tip from
+ * `getblockchaininfo`, whether a transaction is in the mempool from a verbose `getrawtransaction` without a block
+ * hash, and a block's place in the best chain from `getblockhash`; it never needs `getblockcount`, `getmempoolentry`
+ * or `getblockheader`. A test scans the engine's sources against this list.
+ */
+export const ENGINE_NODE_METHODS = ["getblockchaininfo", "getblockhash", "getrawtransaction", "gettxout", "gettxspendingprevout", "testmempoolaccept", "sendrawtransaction"] as const;
+
+/** The best chain's height, from `getblockchaininfo` (one of the methods above). */
+export async function tipOf(rpc: Rpc): Promise<number> {
+  const info = await rpc.call<{ blocks?: unknown }>("getblockchaininfo");
+  if (typeof info?.blocks !== "number" || !Number.isSafeInteger(info.blocks) || info.blocks < 0) throw new Error("getblockchaininfo gave no height");
+  return info.blocks;
+}
+
 /** Flags that would carry a credential: any rpc flag naming a user, password, auth or a cookie value (a cookie file path is fine). */
 const CREDENTIAL_FLAG = /^-*rpc[-_]?(.*[-_])?(user(name)?|pass(word)?|auth|login|secret|cookie|token)$/i;
 
@@ -78,7 +94,7 @@ export function nodeChain(rpc: Rpc): ChainReads {
       const info = await rpc.call<{ chain: string; blocks: number; headers: number; initialblockdownload: boolean }>("getblockchaininfo");
       return { chain: info.chain, syncing: info.initialblockdownload || info.blocks !== info.headers };
     },
-    tipHeight: () => rpc.call<number>("getblockcount"),
+    tipHeight: () => tipOf(rpc),
     blockHash: (height) => rpc.call<string>("getblockhash", [height]),
     output: async (outpoint): Promise<OutputFact> => {
       const [txid, vout] = outpoint.split(":");

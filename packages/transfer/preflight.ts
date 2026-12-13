@@ -180,9 +180,11 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   const f = facts.funding;
   const isItem = request.items.some((item) => item.outpoint === request.funding);
   if (isItem) add("P13", `Funding coin ${request.funding} is also an item.`);
-  const replacing = request.kind === "release" && !!f && f.exists && !f.spent && f.mempoolSpent && !!facts.fundingReplaces;
+  const waiting = facts.fundingReplaces ? options.ledger?.replaceable?.(request.funding) ?? null : null;
+  const replacing = request.kind === "release" && !!f && f.exists && !f.spent && f.mempoolSpent && !!facts.fundingReplaces && waiting?.sendId === facts.fundingReplaces.parent;
+  const replaceNote = facts.fundingReplaces && !replacing && request.kind === "release" ? ` Not a replaceable spend: the ledger does not show send ${facts.fundingReplaces.parent} waiting in the mempool with this coin.` : "";
   if (replacing) add("P13", `Funding coin ${request.funding} is spent in the mempool by send ${facts.fundingReplaces!.parent} (${facts.fundingReplaces!.spender}), which this release replaces.`, undefined, true);
-  if (!f || !f.exists || f.spent || (f.mempoolSpent && !replacing)) add("P13", `Funding coin ${request.funding} is spent.${request.kind === "release" && facts.fundingReplacesRefused ? ` Not a replaceable spend: ${facts.fundingReplacesRefused}.` : ""}`);
+  if (!f || !f.exists || f.spent || (f.mempoolSpent && !replacing)) add("P13", `Funding coin ${request.funding} is spent.${request.kind === "release" && facts.fundingReplacesRefused ? ` Not a replaceable spend: ${facts.fundingReplacesRefused}.` : replaceNote}`);
   else {
     if (request.kind !== "cpfp" && f.confirmations < policy.fundingConfirmations) add("P13", `Funding coin ${request.funding} is not confirmed.`);
     if (request.kind === "cpfp" && f.confirmations > 0) add("P13", `Funding coin ${request.funding} is already confirmed; no CPFP is needed.`);

@@ -30,7 +30,7 @@ import { httpIndexer } from "../indexer-http.ts";
 import { indexerIndependentFacts, tracedIndependentFacts, type IndependentFacts } from "../independent.ts";
 import { coinOfKey } from "../keys.ts";
 import type { Rpc } from "../../indexer/rpc.ts";
-import { replay, requestDigest, viewOf, type Send } from "../ledger.ts";
+import { isLive, replay, requestDigest, viewOf, type Send } from "../ledger.ts";
 import { checkHolderPass, checkSignedTransaction, finishTransfer, planTransfer, printout } from "../plan.ts";
 import { checkPendingChange, checkReplacedSpend, pendingParent, type MempoolReads, type SpenderRead } from "../pending-change.ts";
 import { blocking, preflight } from "../preflight.ts";
@@ -41,7 +41,7 @@ import { canonicalDigest, parseOutpoint, sha256Hex as shaHex } from "../tx.ts";
 import { EMPTY_LEDGER_VIEW, type AllowRow, type Network, type Policy, type Problem, type TransferRequest } from "../types.ts";
 import { initOperator, loadOperator, makeVerdict, parseVerdict, verdictValid } from "./attest.ts";
 import { LedgerStore } from "./ledger-store.ts";
-import { nodeChain, nodeRpc, refuseCredentialFlags, rpcAuth } from "./reads-node.ts";
+import { nodeChain, nodeRpc, refuseCredentialFlags, rpcAuth, tipOf } from "./reads-node.ts";
 
 type Flags = Record<string, string | boolean | undefined>;
 
@@ -185,7 +185,21 @@ async function verifier() {
 }
 
 /** The independent source of `verify-psbt`. Mainnet: traced through the official explorer only. */
-export function independentSource(flag: Flags, pf: PolicyFile, fetcher: typeof fetch = fetch): IndependentFacts {
+/**
+ * The operator's ledger copy, read once: it must be for the policy's network and end at the head the operator recorded
+ * (`--ledger-head`). Both facts sources and the release check use these same sends.
+ */
+export function ledgerCopy(flag: Flags, network: string): Map<string, Send> | null {
+  if (typeof flag["ledger-copy"] !== "string") return null;
+  const lines = readFileSync(flag["ledger-copy"], "utf8").split("\n").filter((l) => l.length > 0);
+  const { sends, head, network: copyNetwork } = replay(lines);
+  if (copyNetwork !== network) throw new Error(`the ledger copy is for ${String(copyNetwork)}, not ${network}`);
+  const expected = headOf(flag);
+  if (head.hash !== expected.hash || head.seq !== expected.seq) throw new Error(`the ledger copy ends at ${head.seq}:${head.hash}, not the head ${expected.seq}:${expected.hash} you recorded`);
+  return sends;
+}
+
+export function independentSource(flag: Flags, pf: PolicyFile, fetcher: typeof fetch = fetch, copy: Map<string, Send> | null = ledgerCopy(flag, pf.network)): IndependentFacts {
   const facts = typeof flag.facts === "string" ? flag.facts : pf.network === "mainnet" ? "traced" : "";
   const official = OFFICIAL_EXPLORERS[pf.network];
   if (pf.network === "mainnet") {
@@ -202,14 +216,7 @@ export function independentSource(flag: Flags, pf: PolicyFile, fetcher: typeof f
   }
   if (facts !== "traced") throw new Error("give --facts traced or --facts indexer");
   const engineChange = new Map<string, { funding: string; items: number }>();
-  if (typeof flag["ledger-copy"] === "string") {
-    const lines = readFileSync(flag["ledger-copy"], "utf8").split("\n").filter((l) => l.length > 0);
-    const { sends, head, network } = replay(lines);
-    if (network !== pf.network) throw new Error(`the ledger copy is for ${String(network)}, not ${pf.network}`);
-    const expected = headOf(flag);
-    if (head.hash !== expected.hash || head.seq !== expected.seq) throw new Error(`the ledger copy ends at ${head.seq}:${head.hash}, not the head ${expected.seq}:${expected.hash} you recorded`);
-    for (const s of sends.values()) if (s.txid) engineChange.set(s.change, { funding: s.funding, items: s.items.length });
-  }
+  if (copy) for (const s of copy.values()) if (s.txid) engineChange.set(s.change, { funding: s.funding, items: s.items.length });
   const fundingAllow = flag["funding-allow"] === undefined ? pf.fundingAllow : (JSON.parse(readFileSync(need(flag, "funding-allow"), "utf8")) as string[]);
   return tracedIndependentFacts({ network: pf.network, chain, txs: explorerTxs(explorer, fetcher), decode: (script) => parseEnvelopes(script), allow: pf.allow, fundingAllow, engineChange });
 }
@@ -249,7 +256,9 @@ async function verifyPsbt(flag: Flags, out: (line: string) => void, fetcher: typ
   overridesAllowed(request, flag);
   const isPsbt = bytesToHex(bytes.slice(0, 5)) === PSBT_MAGIC;
   if (stage === "a" && !isPsbt) throw new Error("stage a checks the unsigned PSBT");
-  const source = independentSource(flag, pf, fetcher);
+  // The ledger copy is read once and bound to the recorded head and network in both facts modes.
+  const copySends = ledgerCopy(flag, pf.network);
+  const source = independentSource(flag, pf, fetcher, copySends);
   out(`source: ${source.source}`);
   let facts;
   try {
@@ -260,23 +269,24 @@ async function verifyPsbt(flag: Flags, out: (line: string) => void, fetcher: typ
   }
   // With the operator's ledger copy, rows it shows as sent are no longer expected at the holder address (P3).
   let sentView = null;
-  let copySends: Map<string, Send> | null = null;
-  if (typeof flag["ledger-copy"] === "string") {
-    const { sends } = replay(readFileSync(flag["ledger-copy"], "utf8").split("\n").filter((l) => l.length > 0));
-    copySends = sends;
-    sentView = { ...EMPTY_LEDGER_VIEW, sentItem: viewOf(sends).sentItem };
+  if (copySends) {
+    const view = viewOf(copySends);
+    sentView = { ...EMPTY_LEDGER_VIEW, sentItem: view.sentItem, replaceable: view.replaceable };
   }
-  // A release that replaces a send stuck in the mempool: the same narrow check as the server's, from the operator's
-  // ledger copy and the explorer's spender of the coin. Without a ledger copy the coin stays "spent".
+  // A release that replaces a send stuck in the mempool: the same narrow check as the server's. The target is the send
+  // that the copy's planned release for this request names (`--releases` at plan time), exactly as on the server, so a
+  // release may replace a stuck release too. The spender is read from the explorer, unconfirmed only. Without a ledger
+  // copy, or without a planned release in it, the coin stays "spent".
   if (request.kind === "release" && facts.funding?.exists && !facts.funding.spent && facts.funding.mempoolSpent) {
-    const all = copySends ? [...copySends.values()] : [];
-    const live = all.filter((s) => (s.state === "broadcast" || s.state === "seen") && s.funding === request.funding && s.sendKind !== "release");
+    const me = copySends ? [...copySends.values()].find((s) => s.requestId === request.requestId && s.sendKind === "release") ?? null : null;
     const explorer = typeof flag.explorer === "string" ? flag.explorer : OFFICIAL_EXPLORERS[pf.network];
     const replaced = !copySends
       ? { refused: "verify-psbt needs --ledger-copy to check the send this release replaces" }
-      : !explorer
-        ? { refused: "no explorer to read the coin's spender" }
-        : await checkReplacedSpend(request, live.length === 1 ? live[0] : null, undefined, async (outpoint) => {
+      : !me
+        ? { refused: `the ledger copy has no planned release for request ${request.requestId}` }
+        : !explorer
+          ? { refused: "no explorer to read the coin's spender" }
+          : await checkReplacedSpend(request, me.releases ? copySends.get(me.releases) ?? null : null, me.txid, async (outpoint) => {
             const { txid, vout } = parseOutpoint(outpoint);
             const spend = await explorerTxs(explorer, fetcher).outspend(txid, vout);
             return spend.spent && spend.status?.confirmed !== true && typeof spend.txid === "string" ? spend.txid : null;
@@ -341,12 +351,6 @@ async function verifyPsbt(flag: Flags, out: (line: string) => void, fetcher: typ
   return 0;
 }
 
-/**
- * The mempool read for a CPFP parent: one verbose `getrawtransaction` without a block hash, so the bytes and the
- * "not in a block" answer come from the same moment. A node without `-txindex` answers -5 for a transaction that is not
- * in its mempool; with `-txindex` a mined one comes back with a block hash. Both read as absent. Any other failure
- * (transport, login, timeout) is reported as an error. Every case but "in the mempool" refuses.
- */
 /** The mempool spender of an outpoint (`gettxspendingprevout`), or null. RPC errors are thrown, and refuse. */
 export function spenderRead(rpc: Rpc): SpenderRead {
   return async (outpoint) => {
@@ -356,6 +360,15 @@ export function spenderRead(rpc: Rpc): SpenderRead {
   };
 }
 
+/**
+ * The mempool read for a CPFP parent: one verbose `getrawtransaction` without a block hash, so the bytes and the
+ * "not in a block" answer come from the same moment. A node without `-txindex` answers -5 for a transaction that is not
+ * in its mempool; with `-txindex` a mined one comes back with a block hash. Both read as absent. Any other failure
+ * (transport, login, timeout) is reported as an error. Every case but "in the mempool" refuses.
+ *
+ * `chainValue` is the value of an outpoint in the chain alone (`gettxout` without the mempool): an item a parent in
+ * the mempool spends is still unspent there.
+ */
 export function mempoolReads(rpc: Rpc): MempoolReads {
   return {
     mempoolTx: async (txid) => {
@@ -368,6 +381,14 @@ export function mempoolReads(rpc: Rpc): MempoolReads {
       if (!answer || typeof answer.hex !== "string") return { state: "error", message: "the node answered without the raw transaction" };
       if (answer.blockhash !== undefined || (typeof answer.confirmations === "number" && answer.confirmations > 0)) return { state: "absent", why: "it is in a block" };
       return { state: "mempool", hex: answer.hex };
+    },
+    chainValue: async (outpoint) => {
+      const { txid, vout } = parseOutpoint(outpoint);
+      const o = await rpc.call<{ value?: unknown } | null>("gettxout", [txid, vout, false]);
+      if (!o || typeof o.value !== "number") return null;
+      const bits = Math.round(o.value * 1e8);
+      if (!Number.isSafeInteger(bits) || bits < 0) throw new Error("the node gave a bad amount");
+      return BigInt(bits);
     },
   };
 }
@@ -552,7 +573,9 @@ export async function run(args: string[], out: (line: string) => void = console.
         if (facts.nodeChain !== chainName && facts.nodeChain !== store.network) throw new Error(`the node is on ${facts.nodeChain}; this ledger is for ${store.network}`);
         // P22: fresh facts, the rows that can change, and the static ones.
         const others = new Map([...store.all().filter((s) => s.sendId !== send.sendId && s.sendId !== send.releases).map((s) => [s.sendId, s] as const)]);
-        const fresh = preflight(request, facts, pf.policy, { ledger: viewOf(others) })
+        // The send a release replaces is left out of the other checks, but it is the one the release may replace.
+        const replaceable = viewOf(new Map(store.all().filter((s) => s.sendId !== send.sendId).map((s) => [s.sendId, s] as const))).replaceable;
+        const fresh = preflight(request, facts, pf.policy, { ledger: { ...viewOf(others), replaceable } })
           .filter((p) => ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P13", "P14", "P15"].includes(p.code))
           .map((p) => ({ ...p, message: `Before sending: ${p.message}` }));
         if (!show(fresh, out)) return 1;
@@ -605,12 +628,14 @@ export async function run(args: string[], out: (line: string) => void = console.
         const block = need(flag, "block");
         const tx = await rpc.call<{ confirmations?: number; blockhash?: string; vin: { txid: string; vout: number }[] }>("getrawtransaction", [spentBy, true, block]);
         if (tx.blockhash !== block) throw new Error(`${spentBy} is not in block ${block}`);
+        const tip = await tipOf(rpc);
+        const height = await inBlock(rpc, spentBy, block, tip);
+        if (height === null) throw new Error(`block ${block} is not on the best chain`);
+        const confirmations = tip - height + 1;
         const inputs = [...send.items.map((i) => i.outpoint), send.funding];
         const input = tx.vin.map((v) => `${v.txid}:${v.vout}`).find((o) => inputs.includes(o));
         if (!input) throw new Error(`${spentBy} spends no input of send ${send.sendId}`);
-        const header = await rpc.call<{ height: number; confirmations: number }>("getblockheader", [block]);
-        if (header.confirmations < 1) throw new Error(`block ${block} is not on the best chain`);
-        store.append(send.sendId, "released", { proof: { input, spentBy, height: header.height, blockHash: block, confirmations: header.confirmations } });
+        store.append(send.sendId, "released", { proof: { input, spentBy, height, blockHash: block, confirmations } });
         out(`released ${send.sendId}`);
         return 0;
       }
@@ -629,16 +654,73 @@ export async function run(args: string[], out: (line: string) => void = console.
 }
 
 const notInMempool = (error: unknown) => /not in mempool|no such mempool/i.test((error as Error).message);
+/** The only answers of a block-scoped `getrawtransaction` read as "not in this block": the node's "not found in the provided block" and a block it does not store. Anything else (transport, login) is thrown. */
+const notInBlock = (error: unknown) => /no such transaction found in the provided block|block not (available|found)|pruned/i.test((error as Error).message);
+
+type TxAnswer = { blockhash?: unknown; confirmations?: unknown; in_active_chain?: unknown } | null;
+type NodeTx = { at: "mempool" } | { at: "block"; blockHash: string; confirmations: number } | { at: "absent"; noIndex: boolean };
+
+/**
+ * Where the node has a transaction, from one verbose `getrawtransaction` without a block hash: in the mempool, in a
+ * block (only a node with -txindex answers that), or absent. `noIndex` is the node's own "use -txindex" answer.
+ */
+export async function nodeTx(rpc: Rpc, txid: string): Promise<NodeTx> {
+  let tx: TxAnswer;
+  try {
+    tx = await rpc.call<TxAnswer>("getrawtransaction", [txid, true]);
+  } catch (error) {
+    const m = (error as Error).message;
+    if (/no such mempool or blockchain transaction/i.test(m)) return { at: "absent", noIndex: false };
+    if (notInMempool(error)) return { at: "absent", noIndex: /-txindex/i.test(m) };
+    throw error;
+  }
+  if (!tx) throw new Error(`the node answered nothing for ${txid}`);
+  if (typeof tx.blockhash === "string") {
+    const confirmations = Number(tx.confirmations ?? 0);
+    return confirmations > 0 ? { at: "block", blockHash: tx.blockhash, confirmations } : { at: "absent", noIndex: false };
+  }
+  return { at: "mempool" };
+}
+
+/**
+ * The height of `txid` in block `hash`, or null when the node says it is not there. Accepted only when the node serves
+ * it from that block with confirmations (no `getblockheader`: the height is the tip minus the confirmations, plus one)
+ * and `getblockhash` at that height is the same block, so the block is on the best chain.
+ */
+export async function inBlock(rpc: Rpc, txid: string, hash: string, tip: number): Promise<number | null> {
+  let tx: TxAnswer;
+  try {
+    tx = await rpc.call<TxAnswer>("getrawtransaction", [txid, true, hash]);
+  } catch (error) {
+    if (notInBlock(error)) return null;
+    throw error;
+  }
+  if (!tx || tx.blockhash !== hash || tx.in_active_chain === false) return null;
+  const confirmations = Number(tx.confirmations ?? 0);
+  if (!Number.isSafeInteger(confirmations) || confirmations < 1) return null;
+  const height = tip - confirmations + 1;
+  if (height < 0 || (await rpc.call<string>("getblockhash", [height])) !== hash) return null;
+  return height;
+}
 
 /**
  * Chain facts into the ledger, one send at a time (one failure does not stop the others; RPC errors are reported and
- * make the exit code 1). Needs no -txindex while any output of the send is unspent or the send is in the mempool;
- * a confirmed send whose outputs are all spent needs -txindex to be found.
+ * make the exit code 1). Needs no -txindex while any output of the send is unspent or the send is in the mempool; a
+ * confirmed send whose outputs are all spent is found through the blocks of linked ledger sends (see `locate`), or
+ * with -txindex. A cpfp whose parent send is `released` is closed as `released`: the coin it spends can never exist.
  */
 export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string) => void): Promise<number> {
   let failed = 0;
-  const tip = await rpc.call<number>("getblockcount");
+  const tip = await tipOf(rpc);
   for (const s of store.all()) {
+    if (s.sendKind === "cpfp" && isLive(s)) {
+      const parent = store.all().find((p) => p.change === s.funding && p.state === "released");
+      if (parent) {
+        store.append(s.sendId, "released", { proof: { parentReleased: parent.sendId } });
+        out(`released ${s.sendId}: its parent ${parent.sendId} is released, so the coin it spends can never exist`);
+        continue;
+      }
+    }
     if (!s.txid || ["final", "released", "voided", "planned"].includes(s.state)) continue;
     try {
       let send = s;
@@ -678,24 +760,32 @@ export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string
 
 type Where = { kind: "block"; height: number; blockHash: string } | { kind: "mempool" } | { kind: "conflict"; input: string } | { kind: "parent-missing"; input: string } | { kind: "nowhere" } | { kind: "unknown"; input: string };
 
+export type LinkedBlock = { hash: string; height: number };
+export type Linked = { parents: LinkedBlock[]; children: LinkedBlock[] };
+
+/** How many heights `locate` walks between the blocks of linked sends, at most. */
+export const LINKED_WALK_MAX = 1000;
+
 /**
- * The blocks of the confirmed ledger sends linked to `send` through a CPFP chain: its parent (whose change it spends)
- * and its children (which spend its outputs). A send whose outputs are all spent is found in one of them without
- * -txindex (a CPFP chain is usually mined in one block), and its parent being confirmed means it is not missing.
+ * The blocks of the confirmed ledger sends linked to `send` through a CPFP chain: its parents (whose change it spends)
+ * and its children (which spend its outputs), with the heights the ledger recorded. Only sends recorded `confirmed` or
+ * `final` count; `locate` checks each block against the best chain before it uses it.
  */
-export function linkedBlocks(all: Send[], send: Send): { hashes: string[]; parentConfirmed: boolean } {
-  const confirmed = (s: Send) => (s.state === "confirmed" || s.state === "final") && typeof s.blockHash === "string";
-  const parents = all.filter((s) => s.change === send.funding && confirmed(s));
-  const children = all.filter((s) => s.funding.startsWith(`${send.txid}:`) && confirmed(s));
-  return { hashes: [...new Set([...parents, ...children].map((s) => s.blockHash as string))], parentConfirmed: parents.length > 0 };
+export function linkedBlocks(all: Send[], send: Send): Linked {
+  const confirmed = (s: Send) => (s.state === "confirmed" || s.state === "final") && typeof s.blockHash === "string" && typeof s.height === "number";
+  const block = (s: Send): LinkedBlock => ({ hash: s.blockHash as string, height: s.height as number });
+  const parents = all.filter((s) => s.change === send.funding && confirmed(s)).map(block);
+  const children = all.filter((s) => send.txid !== undefined && s.funding.startsWith(`${send.txid}:`) && confirmed(s)).map(block);
+  return { parents, children };
 }
 
-export async function locate(rpc: Rpc, send: Send, tip: number, linked: { hashes: string[]; parentConfirmed: boolean } = { hashes: [], parentConfirmed: false }): Promise<Where> {
-  try {
-    await rpc.call("getmempoolentry", [send.txid]);
-    return { kind: "mempool" };
-  } catch (error) {
-    if (!notInMempool(error)) throw error;
+export async function locate(rpc: Rpc, send: Send, tip: number, linked: Linked = { parents: [], children: [] }): Promise<Where> {
+  const here = await nodeTx(rpc, send.txid!);
+  if (here.at === "mempool") return { kind: "mempool" };
+  if (here.at === "block") {
+    const height = tip - here.confirmations + 1;
+    if ((await rpc.call<string>("getblockhash", [height])) !== here.blockHash) throw new Error(`${send.txid} is in block ${here.blockHash}, which is not at height ${height} of the best chain`);
+    return { kind: "block", height, blockHash: here.blockHash };
   }
   // In a block: one of its own outputs still unspent tells the height; the block is then checked to contain it.
   const outputs = isSelfSpend({ kind: send.sendKind } as TransferRequest) ? 1 : send.items.length + 1;
@@ -704,19 +794,36 @@ export async function locate(rpc: Rpc, send: Send, tip: number, linked: { hashes
     if (o && o.confirmations > 0) {
       const height = tip - o.confirmations + 1;
       const blockHash = await rpc.call<string>("getblockhash", [height]);
-      const tx = await rpc.call<{ blockhash?: string }>("getrawtransaction", [send.txid, true, blockHash]);
-      if (tx.blockhash !== blockHash) throw new Error(`${send.txid} is not in block ${blockHash}`);
+      if ((await inBlock(rpc, send.txid!, blockHash, tip)) !== height) throw new Error(`${send.txid} is not in block ${blockHash}`);
       return { kind: "block", height, blockHash };
     }
   }
-  // Every output spent: look in the blocks of the linked confirmed sends (a block hash needs no -txindex).
-  for (const hash of linked.hashes) {
-    const tx = await rpc.call<{ blockhash?: string } | null>("getrawtransaction", [send.txid, true, hash]).catch(() => null);
-    if (tx?.blockhash === hash) {
-      const header = await rpc.call<{ height: number; confirmations: number }>("getblockheader", [hash]);
-      if (header.confirmations > 0) return { kind: "block", height: header.height, blockHash: hash };
+  // Every output spent: look in the blocks of the linked confirmed sends, then at every height between the parent's
+  // block and the child's (a block hash needs no -txindex). A block off the best chain is never used.
+  const onBest = async (b: LinkedBlock) => b.height >= 0 && b.height <= tip && (await rpc.call<string>("getblockhash", [b.height])) === b.hash;
+  const linkedAll = [...linked.parents, ...linked.children];
+  const tried = new Set<string>();
+  for (const b of linkedAll) {
+    if (tried.has(b.hash)) continue;
+    tried.add(b.hash);
+    if (!(await onBest(b))) continue;
+    const height = await inBlock(rpc, send.txid!, b.hash, tip);
+    if (height !== null) return { kind: "block", height, blockHash: b.hash };
+  }
+  if (linkedAll.length > 0) {
+    const low = linked.parents.length > 0 ? Math.max(...linked.parents.map((b) => b.height)) : Math.min(...linked.children.map((b) => b.height)) - LINKED_WALK_MAX + 1;
+    const high = linked.children.length > 0 ? Math.min(...linked.children.map((b) => b.height)) : tip;
+    for (let h = Math.max(0, low); h <= high && h < Math.max(0, low) + LINKED_WALK_MAX; h += 1) {
+      const hash = await rpc.call<string>("getblockhash", [h]);
+      if (tried.has(hash)) continue;
+      tried.add(hash);
+      const height = await inBlock(rpc, send.txid!, hash, tip);
+      if (height !== null) return { kind: "block", height, blockHash: hash };
     }
   }
+  // A parent counts as confirmed only while its recorded block is still on the best chain (the chain, not the label).
+  let parentConfirmed = false;
+  for (const b of linked.parents) if (await onBest(b)) parentConfirmed = true;
   // Not in the mempool and no unspent output: either every output is spent (needs -txindex to see the block) or the
   // send is not in the chain. Its inputs tell which.
   const inputs = [...send.items.map((i) => i.outpoint), send.funding];
@@ -724,27 +831,12 @@ export async function locate(rpc: Rpc, send: Send, tip: number, linked: { hashes
     const [txid, vout] = input.split(":");
     const o = await rpc.call<unknown>("gettxout", [txid, Number(vout), true]);
     if (o) continue;
-    if (send.sendKind === "cpfp" && input === send.funding && !linked.parentConfirmed) {
-      const parentKnown = await rpc.call("getmempoolentry", [txid]).then(() => true, (error: unknown) => {
-        if (notInMempool(error)) return false;
-        throw error;
-      });
-      if (!parentKnown) return { kind: "parent-missing", input };
+    if (send.sendKind === "cpfp" && input === send.funding && !parentConfirmed) {
+      if ((await nodeTx(rpc, txid)).at === "absent") return { kind: "parent-missing", input };
     }
-    // An input is gone. If the send itself is in a block (all outputs spent), only -txindex shows it.
-    // Without -txindex the node cannot say whether the send is in a block with every output spent: that is unknown,
-    // never a conflict.
-    let noIndex = false;
-    const tx = await rpc.call<{ blockhash?: string; confirmations?: number } | null>("getrawtransaction", [send.txid, true]).catch((error: Error) => {
-      if (/-txindex/i.test(error.message)) {
-        noIndex = true;
-        return null;
-      }
-      if (/No such mempool or blockchain transaction/i.test(error.message)) return null;
-      throw error;
-    });
-    if (tx?.blockhash && (tx.confirmations ?? 0) > 0) return { kind: "block", height: tip - (tx.confirmations as number) + 1, blockHash: tx.blockhash };
-    if (noIndex) return { kind: "unknown", input };
+    // An input is gone. Without -txindex the node cannot say whether the send is in a block with every output spent:
+    // that is unknown, never a conflict.
+    if (here.noIndex) return { kind: "unknown", input };
     return { kind: "conflict", input };
   }
   return { kind: "nowhere" };

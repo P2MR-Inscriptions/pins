@@ -134,8 +134,8 @@ a send replaced by its release is recorded on a node without `-txindex`. A send 
 outputs are all spent is looked up in the blocks of its linked confirmed sends (its parent and its children), then at
 every height from its parent's block to its child's (from the parent's block to the tip, or up to the child's block,
 when only one is known; at most 1000 heights per send), which needs no `-txindex`. A block's "not in this block" answer
-is remembered for the rest of the run, so the walk costs at most one `getblockhash` and one `getrawtransaction` per
-height and send. A send can only be found through a linked send already recorded confirmed, so `reconcile` repeats its
+is remembered for the rest of the run, and so is each height's block hash (forgotten when the tip is read again), so
+the walk costs at most one `getblockhash` per height in a run and one `getrawtransaction` per height and send, not per pass. A send can only be found through a linked send already recorded confirmed, so `reconcile` repeats its
 pass while the previous pass recorded a new confirmation (at most once per send), and writes `parent-missing` only after
 the last pass: one run settles a release and a chain of CPFPs mined together. When the height a block answer implies
 holds another block, the tip and the answer are read once more (a block may have arrived); only a second mismatch is
@@ -143,7 +143,8 @@ reported (with `-txindex`) or read as "not in this block". A linked block that i
 chain is never used, and a parent counts as confirmed only while its recorded block is still on the best chain. Only
 the node's "not found in the provided block" and "block not available" answers are read as "not in this block"; any
 other error is reported. Only a confirmed send whose outputs are all spent needs
-`-txindex` to be found; without it, that send stays as it is. `release --spent-by TXID --block HASH` reads the
+`-txindex` to be found; without it, that send stays as it is and `reconcile` says so. If another transaction spent one of
+its inputs, record that with `release --send SEND --spent-by TXID --block HASH` once that spend is 6 blocks deep. `release --spent-by TXID --block HASH` reads the
 conflicting transaction in that block, so it needs no `-txindex` either.
 
 A CPFP plan spends the change of a send still in the mempool, which no indexer has seen yet. The server checks that

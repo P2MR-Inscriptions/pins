@@ -20,7 +20,7 @@ import { parseRawTx, serializeTx, txidOfRaw, type RawTx } from "../rawtx.ts";
 import { fundingKey, fundingPair, holderKey, holderPair, otherPair, signInputs } from "../test/fixture.ts";
 import { sendIdOf, type Send } from "../ledger.ts";
 import { explorerChain } from "../explorer.ts";
-import { amountBits, inBlock, linkedBlocks, locate, reconcile, run } from "./cli-transfer.ts";
+import { amountBits, inBlock, linkedBlocks, locate, reconcile, run, tipFor } from "./cli-transfer.ts";
 import { LedgerStore } from "./ledger-store.ts";
 import { ENGINE_NODE_METHODS } from "./reads-node.ts";
 
@@ -539,6 +539,8 @@ test("CLI release of a gift stuck in the mempool: planned, signed and broadcast 
  */
 function chainRpc(opts: { tip: number; at: Record<string, number>; mempool?: string[]; unspent?: string[]; stale?: Record<number, string>; fail?: (method: string, params: unknown[]) => void; mempoolSpent?: Record<string, string>; txindex?: boolean; tips?: number[] }) {
   const calls: string[] = [];
+  /** The height of every getblockhash call, in order. */
+  const hashReads: number[] = [];
   const tips = [...(opts.tips ?? [])];
   const hashAt = (h: number) => opts.stale?.[h] ?? blockHash(h);
   const rpc: Rpc = {
@@ -548,7 +550,10 @@ function chainRpc(opts: { tip: number; at: Record<string, number>; mempool?: str
       opts.fail?.(method, params);
       const [a, b, c] = params as [string, number, unknown];
       if (method === "getblockchaininfo") return { blocks: tips.length > 0 ? tips.shift() : opts.tip } as T;
-      if (method === "getblockhash") return hashAt(Number(a)) as T;
+      if (method === "getblockhash") {
+        hashReads.push(Number(a));
+        return hashAt(Number(a)) as T;
+      }
       if (method === "gettxspendingprevout") {
         const [{ txid, vout }] = a as unknown as { txid: string; vout: number }[];
         const by = opts.mempoolSpent?.[`${txid}:${vout}`];
@@ -573,7 +578,7 @@ function chainRpc(opts: { tip: number; at: Record<string, number>; mempool?: str
       throw new Error(`unexpected ${method}`);
     },
   };
-  return { rpc, calls };
+  return { rpc, calls, hashReads };
 }
 
 const T = (n: number) => n.toString(16).padStart(2, "0").repeat(32);
@@ -749,10 +754,12 @@ test("reconcile: a release, its cpfp and a cpfp of that, mined in one block with
     const rel = send("rel", "release", `${T(0x61)}:0`, T(0x62));
     const c1 = send("c1", "cpfp", `${T(0x62)}:0`, T(0x63));
     const c2 = send("c2", "cpfp", `${T(0x63)}:0`, T(0x64));
-    const { rpc, calls } = chainRpc({ tip: 110, at: { [T(0x62)]: 101, [T(0x63)]: 101, [T(0x64)]: 101 }, unspent: [`${T(0x64)}:0`] });
+    const { rpc, calls, hashReads } = chainRpc({ tip: 110, at: { [T(0x62)]: 101, [T(0x63)]: 101, [T(0x64)]: 101 }, unspent: [`${T(0x64)}:0`] });
     const lines: string[] = [];
     assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
     for (const id of [rel, c1, c2]) assert.equal(store.send(id)?.state, "final", `${id}: ${lines.join("\n")}`);
+    // Three passes ran, and each height's hash was read once for the whole run.
+    assert.ok(hashReads.length > 0 && new Set(hashReads).size === hashReads.length, `getblockhash heights: ${hashReads.join(",")}`);
     const events = readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith(".jsonl"))!), "utf8");
     assert.ok(!/parent-missing/.test(events), "no parent-missing line is ever written");
     assert.ok(!lines.some((l) => /cannot say/.test(l)), lines.join("\n"));
@@ -852,4 +859,79 @@ test("the explorer's output fact names the mempool spender from the same outspen
   const mined = await explorerChain("http://localhost:9", "regtest", fetcher).output(`${txid}:0`);
   assert.equal(mined.spent, true);
   assert.equal(mined.mempoolSpender, undefined, "a confirmed spender is not a mempool spender");
+});
+
+test("reconcile: a chain of six cpfps mined in one block, listed in the worst order, is final after one run (the pass cap is the number of sends)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chain6-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const ids = [send("s0", "release", `${T(0x90)}:0`, T(0x91))];
+    for (let k = 1; k <= 5; k += 1) ids.push(send(`s${k}`, "cpfp", `${T(0x91 + k - 1)}:0`, T(0x91 + k)));
+    const at = Object.fromEntries([0, 1, 2, 3, 4, 5].map((k) => [T(0x91 + k), 101]));
+    const { rpc, hashReads } = chainRpc({ tip: 110, at, unspent: [`${T(0x96)}:0`] });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
+    for (const id of ids) assert.equal(store.send(id)?.state, "final", `${id}: ${lines.join("\n")}`);
+    assert.ok(!/parent-missing/.test(readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith(".jsonl"))!), "utf8")));
+    assert.equal(new Set(hashReads).size, hashReads.length, `getblockhash heights: ${hashReads.join(",")}`);
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: a block's miss for one send never hides another send in the same block (the cache key has the txid)", async () => {
+  const notHere = new Set<string>();
+  const { rpc } = chainRpc({ tip: 110, at: { [T(0xa2)]: 101 } });
+  assert.equal(await inBlock(rpc, T(0xa1), blockHash(101), 110, notHere), null);
+  assert.equal(notHere.size, 1);
+  assert.equal(await inBlock(rpc, T(0xa2), blockHash(101), 110, notHere), 101, "the other send in that block is still found");
+  assert.equal(await inBlock(rpc, T(0xa1), blockHash(101), 110, notHere), null);
+});
+
+test("reconcile with -txindex: when the second answer is not in a block, the send is located again from it", async () => {
+  const { child } = cpfpChain();
+  const mempool: string[] = [];
+  const { rpc } = chainRpc({ tip: 106, at: { [child.txid!]: 101 }, txindex: true, stale: { 101: T(0x55) }, mempool });
+  // The node's first answer names a block that is off the best chain; by the time the tip is read again the send is in the mempool.
+  const moving: Rpc = { call: async <R>(m: string, p: unknown[] = []): Promise<R> => {
+    if (m === "getblockchaininfo") mempool.push(child.txid!);
+    return rpc.call<R>(m, p);
+  } };
+  assert.deepEqual(await locate(moving, child, 106), { kind: "mempool" });
+});
+
+test("getblockhash is read once per height for a whole run, and again after the tip is read again", async () => {
+  const { parent, child } = cpfpChain("final", 101);
+  const { rpc, hashReads } = chainRpc({ tip: 110, at: { [parent.txid!]: 101 } });
+  const notHere = new Set<string>();
+  const tip = tipFor(rpc, 110);
+  const linked = linkedBlocks([parent, child], child);
+  await locate(rpc, child, tip, linked, notHere);
+  const first = hashReads.length;
+  await locate(rpc, child, tip, linked, notHere);
+  const second = hashReads.length - first;
+  await tip.fresh();
+  await locate(rpc, child, tip, linked, notHere);
+  assert.ok(first > 0);
+  assert.equal(second, 0, "no height is read again within a run");
+  assert.ok(hashReads.length - first - second > 0, "a new tip reading forgets the hashes");
+});
+
+test("reconcile: the note for a send the node cannot place without -txindex names how to record a spend", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "unknown-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const id = send("lone", "release", `${T(0xb1)}:0`, T(0xb2));
+    // Its input is gone from the chain and the mempool, it is nowhere, and the node has no -txindex.
+    const { rpc } = chainRpc({ tip: 110, at: {} });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.equal(store.send(id)?.state, "broadcast", "left as it is");
+    const note = lines.find((l) => l.startsWith(`send ${id}:`)) ?? "";
+    assert.match(note, new RegExp(`Left as broadcast\\. If another transaction spent that input, record it with \`release --send ${id} --spent-by TXID --block HASH\``), note);
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

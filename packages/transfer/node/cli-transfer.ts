@@ -685,10 +685,31 @@ export async function nodeTx(rpc: Rpc, txid: string): Promise<NodeTx> {
   return { at: "mempool" };
 }
 
-/** The tip as a mutable reading: `fresh()` reads it again (a block may arrive while reconcile works). */
-export type Tip = { height: number; fresh: () => Promise<number> };
+/**
+ * The tip as a mutable reading, with the best chain's block hashes read during the run. `fresh()` reads the tip again
+ * (a block may arrive while reconcile works) and forgets the hashes (a reorg can change them); `hashAt(height)` is one
+ * `getblockhash` per height until then.
+ */
+export type Tip = { height: number; fresh: () => Promise<number>; hashAt: (height: number) => Promise<string> };
+/** A tip reading for a run of `locate` calls (`reconcile` makes its own). */
+export const tipFor = (rpc: Rpc, height: number): Tip => tipFrom(rpc, height);
 const tipFrom = (rpc: Rpc, height: number): Tip => {
-  const tip: Tip = { height, fresh: async () => (tip.height = await tipOf(rpc)) };
+  const hashes = new Map<number, string>();
+  const tip: Tip = {
+    height,
+    fresh: async () => {
+      hashes.clear();
+      return (tip.height = await tipOf(rpc));
+    },
+    hashAt: async (h) => {
+      let hash = hashes.get(h);
+      if (hash === undefined) {
+        hash = await rpc.call<string>("getblockhash", [h]);
+        hashes.set(h, hash);
+      }
+      return hash;
+    },
+  };
   return tip;
 };
 const asTip = (rpc: Rpc, tip: number | Tip): Tip => (typeof tip === "number" ? tipFrom(rpc, tip) : tip);
@@ -720,7 +741,7 @@ export async function inBlock(rpc: Rpc, txid: string, hash: string, tipIn: numbe
     const confirmations = Number(tx.confirmations ?? 0);
     if (!Number.isSafeInteger(confirmations) || confirmations < 1) return null;
     const height = tip.height - confirmations + 1;
-    if (height >= 0 && (await rpc.call<string>("getblockhash", [height])) === hash) return height;
+    if (height >= 0 && (await tip.hashAt(height)) === hash) return height;
     if (attempt === 0) {
       const before = tip.height;
       if ((await tip.fresh()) === before) return null;
@@ -767,7 +788,7 @@ export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string
       try {
         let send = s;
         if (send.state === "confirmed") {
-          const hash = await rpc.call<string>("getblockhash", [send.height]);
+          const hash = await tip.hashAt(send.height!);
           if (hash !== send.blockHash) {
             send = store.append(send.sendId, "reorged", { blockHash: send.blockHash });
             out(`reorged ${send.sendId}: block ${s.blockHash} left the best chain`);
@@ -805,7 +826,7 @@ export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string
     if (where.kind === "parent-missing") {
       if (send.state !== "parent-missing") store.append(send.sendId, "parent-missing", { input: where.input });
     } else if (where.kind === "unknown") {
-      out(`send ${send.sendId}: input ${where.input} is spent and every output too; without -txindex the node cannot say whether the send is in a block. Left as ${send.state}.`);
+      out(`send ${send.sendId}: input ${where.input} is spent and every output too; without -txindex the node cannot say whether the send is in a block. Left as ${send.state}. If another transaction spent that input, record it with \`release --send ${send.sendId} --spent-by TXID --block HASH\` once it is 6 blocks deep.`);
     }
   }
   out(`reconciled; head ${store.head().seq}:${store.head().hash}`);
@@ -841,7 +862,7 @@ export async function locate(rpc: Rpc, send: Send, tipIn: number | Tip, linked: 
     // -txindex: the node names the block. Its height must map back to it; on a mismatch the tip and the answer are read once more.
     for (let attempt = 0; ; attempt += 1) {
       const height = tip.height - here.confirmations + 1;
-      if ((await rpc.call<string>("getblockhash", [height])) === here.blockHash) return { kind: "block", height, blockHash: here.blockHash };
+      if ((await tip.hashAt(height)) === here.blockHash) return { kind: "block", height, blockHash: here.blockHash };
       if (attempt > 0) throw new Error(`${send.txid} is in block ${here.blockHash}, which is not at height ${height} of the best chain`);
       await tip.fresh();
       here = await nodeTx(rpc, send.txid!);
@@ -855,15 +876,15 @@ export async function locate(rpc: Rpc, send: Send, tipIn: number | Tip, linked: 
       const o = await rpc.call<{ confirmations: number } | null>("gettxout", [send.txid, vout, false]);
       if (!o || o.confirmations <= 0) break;
       const height = tip.height - o.confirmations + 1;
-      const blockHash = await rpc.call<string>("getblockhash", [height]);
-      if ((await inBlock(rpc, send.txid!, blockHash, tip.height)) === height) return { kind: "block", height, blockHash };
+      const blockHash = await tip.hashAt(height);
+      if ((await inBlock(rpc, send.txid!, blockHash, tip, notHere)) === height) return { kind: "block", height, blockHash };
       if (attempt > 0) throw new Error(`${send.txid} is not in block ${blockHash}`);
       await tip.fresh();
     }
   }
   // Every output spent: look in the blocks of the linked confirmed sends, then at every height between the parent's
   // block and the child's (a block hash needs no -txindex). A block off the best chain is never used.
-  const onBest = async (b: LinkedBlock) => b.height >= 0 && b.height <= tip.height && (await rpc.call<string>("getblockhash", [b.height])) === b.hash;
+  const onBest = async (b: LinkedBlock) => b.height >= 0 && b.height <= tip.height && (await tip.hashAt(b.height)) === b.hash;
   const linkedAll = [...linked.parents, ...linked.children];
   const tried = new Set<string>();
   for (const b of linkedAll) {
@@ -877,7 +898,7 @@ export async function locate(rpc: Rpc, send: Send, tipIn: number | Tip, linked: 
     const low = linked.parents.length > 0 ? Math.max(...linked.parents.map((b) => b.height)) : Math.min(...linked.children.map((b) => b.height)) - LINKED_WALK_MAX + 1;
     const high = linked.children.length > 0 ? Math.min(...linked.children.map((b) => b.height)) : tip.height;
     for (let h = Math.max(0, low); h <= high && h < Math.max(0, low) + LINKED_WALK_MAX; h += 1) {
-      const hash = await rpc.call<string>("getblockhash", [h]);
+      const hash = await tip.hashAt(h);
       if (tried.has(hash)) continue;
       tried.add(hash);
       const height = await inBlock(rpc, send.txid!, hash, tip, notHere);

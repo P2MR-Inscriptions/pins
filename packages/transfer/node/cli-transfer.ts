@@ -20,7 +20,7 @@
  * `verify-psbt` runs on the operator's computer. On mainnet its only source is the official explorer, by provenance
  * tracing (`--facts traced`, the default there); `--pins-indexer` is accepted on testnet4 and regtest only.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bytesToHex, hexToBytes } from "@qbit-oss/protocol";
 import { init, verify as pqcVerify } from "@qbit-oss/pqc";
@@ -398,6 +398,17 @@ export function mempoolReads(rpc: Rpc): MempoolReads {
 
 export type RunDeps = { fetcher?: typeof fetch; rpc?: Rpc };
 
+/** What `help`, `--help` and `-h` print. */
+export const HELP_LINES: readonly string[] = [
+  "usage: cli-transfer.ts <command> [--flag value ...]",
+  "commands: plan, attest, signing, holder-signed, signed, broadcast, reconcile, release, void, status, verify-psbt, verify-psbt init",
+  "exit codes:",
+  "  0  done (an identical plan of a send that still holds its plan is \"already planned\")",
+  "  1  refused because of the state of the ledger or the chain: a preflight problem, a send that is voided, released or final (plan a new request), a PSBT that cannot be rebuilt as recorded",
+  "  2  input conflict or usage error, printed as \"error: ...\": a missing or unknown flag or command, a request id already planned with other content, a --accelerates or --releases that does not match the send recorded for the request",
+  "A refusal with exit 1 or 2 from plan writes no file and no ledger line.",
+];
+
 export async function run(args: string[], out: (line: string) => void = console.log, deps: RunDeps | typeof fetch = {}): Promise<number> {
   const { fetcher = fetch, rpc: injectedRpc } = typeof deps === "function" ? { fetcher: deps, rpc: undefined } : deps;
   if (args[0] === "verify-psbt" && args[1] === "init") {
@@ -419,6 +430,10 @@ export async function run(args: string[], out: (line: string) => void = console.
     return 0;
   }
   const { command, flag } = parseFlags(args);
+  if (command === "help" || command === "--help" || command === "-h") {
+    for (const line of HELP_LINES) out(line);
+    return 0;
+  }
   if (command === "verify-psbt") return verifyPsbt(flag, out, fetcher);
   if (command === "status") {
     const store = LedgerStore.open(need(flag, "ledger"), { log: out });
@@ -467,6 +482,19 @@ export async function run(args: string[], out: (line: string) => void = console.
         const existing = store.byRequest(request.requestId);
         if (existing) {
           if (existing.requestDigest !== digest) throw new Error(`request ${request.requestId} was planned with other content`);
+          // A voided, released or final send no longer holds its plan: nothing is rebuilt, written or taken for a valid plan.
+          if (!isLive(existing)) {
+            out(`send ${existing.sendId} is ${existing.state} and no longer holds its plan; request ${request.requestId} cannot be planned again. Plan a new request.`);
+            return 1;
+          }
+          // A link flag that is not the one recorded for this send is never ignored: nothing is rebuilt, nothing is written.
+          for (const name of ["accelerates", "releases"] as const) {
+            const given = flag[name];
+            if (given === undefined) continue;
+            if (typeof given !== "string") throw new Error(`--${name} SEND is only for a ${name === "accelerates" ? "cpfp" : "release"} request`);
+            const recorded = existing[name];
+            if (given !== recorded) throw new Error(`--${name} ${given} does not match send ${existing.sendId}, planned ${recorded === undefined ? "without it" : `with --${name} ${recorded}`} (void it and plan a new request)`);
+          }
           // Re-plan: rebuild the same PSBT from fresh facts, check it against the recorded hash, rewrite the file.
           const again = planTransfer(request, await freshFacts(request, rpcFor(), { releases: existing.releases }), pf.policy, store.view(existing.sendId));
           if (!again.ok || again.built.psbtSha256 !== existing.psbtSha256) {
@@ -505,7 +533,13 @@ export async function run(args: string[], out: (line: string) => void = console.
         mkdirSync(dir, { recursive: true });
         const file = join(dir, `${result.sendId}.psbt`);
         writeFileSync(`${file}.tmp`, result.built.psbt);
-        store.append(result.sendId, "planned", fields);
+        try {
+          store.append(result.sendId, "planned", fields);
+        } catch (error) {
+          // Nothing was reserved: no temporary file stays behind.
+          rmSync(`${file}.tmp`, { force: true });
+          throw error;
+        }
         renameSync(`${file}.tmp`, file);
         out(`send ${result.sendId}`);
         out(`psbt ${file}`);

@@ -209,7 +209,7 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   // P15
   if (options.ledger) {
     const live = options.ledger.liveFunding(request.funding);
-    if (live) add("P15", `Funding coin ${request.funding} is reserved by send ${live.sendId}.`);
+    if (live) add("P15", `Funding coin ${request.funding} is reserved by send ${live.sendId}. Void it if it is still planned, then plan a new request.`);
   }
 
   // P16 fees.

@@ -78,6 +78,8 @@ export type OutputFact = {
   exists: boolean;
   spent: boolean;
   mempoolSpent: boolean;
+  /** The transaction that spends it in the mempool, when the source names it (the explorer's `outspend`); only set with `mempoolSpent`. */
+  mempoolSpender?: string;
   value?: bigint;
   scriptHex?: string;
   confirmations: number;

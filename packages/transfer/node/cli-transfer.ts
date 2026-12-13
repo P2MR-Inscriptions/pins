@@ -686,17 +686,17 @@ export async function nodeTx(rpc: Rpc, txid: string): Promise<NodeTx> {
 }
 
 /**
- * The tip as a mutable reading, with the best chain's block hashes read during the run. `fresh()` reads the tip again
- * (a block may arrive while reconcile works) and forgets the hashes (a reorg can change them); `hashAt(height)` is one
- * `getblockhash` per height until then.
+ * The tip as a mutable reading, with the best chain's block hashes read since the last `forget()`. `hashAt(height)` is
+ * one `getblockhash` per height until then, for the lookups that only find a block (the walk, `inBlock`, `onBest`).
+ * `fresh()` reads the tip again (a block may arrive while reconcile works) and forgets the hashes; `forget()` only
+ * drops them (reconcile does at the start of every pass). Nothing is recorded on a cached hash: see `reconcile`.
  */
-export type Tip = { height: number; fresh: () => Promise<number>; hashAt: (height: number) => Promise<string> };
-/** A tip reading for a run of `locate` calls (`reconcile` makes its own). */
-export const tipFor = (rpc: Rpc, height: number): Tip => tipFrom(rpc, height);
+export type Tip = { height: number; fresh: () => Promise<number>; hashAt: (height: number) => Promise<string>; forget: () => void };
 const tipFrom = (rpc: Rpc, height: number): Tip => {
   const hashes = new Map<number, string>();
   const tip: Tip = {
     height,
+    forget: () => hashes.clear(),
     fresh: async () => {
       hashes.clear();
       return (tip.height = await tipOf(rpc));
@@ -759,6 +759,12 @@ export async function inBlock(rpc: Rpc, txid: string, hash: string, tipIn: numbe
  * A send can only be found through a linked send that is already recorded confirmed, so the pass is repeated while
  * the previous one recorded a new confirmation (at most once per send). `parent-missing` and the "unknown" note are
  * written only after the last pass, when no new link can appear: one run settles a whole CPFP chain mined together.
+ *
+ * The ledger gets a block only from a live read. Cached hashes find a block (the walk, `onBest`, `inBlock`) and are
+ * dropped at the start of every pass, but before `confirmed` or `final` is written the tip and the block hash at that
+ * height are read from the node again, the tip first (so the hash is at least as new as the tip): a block that was
+ * replaced during the run is never recorded `confirmed` or `final`, and a recorded `confirmed` send whose block was
+ * replaced is recorded `reorged` (`final` is never re-checked, so it must not be wrong when written).
  */
 export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string) => void): Promise<number> {
   let failed = 0;
@@ -767,8 +773,31 @@ export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string
   const notHere = new Set<string>();
   let held = new Map<string, { send: Send; where: Where }>();
   const passes = store.all().length + 1;
+  /** The block hash at `height` from the node now (never cached); null when the chain is shorter than that (a reorg to a shorter best chain). */
+  const liveHash = async (height: number): Promise<string | null> => {
+    try {
+      return await rpc.call<string>("getblockhash", [height]);
+    } catch (error) {
+      if (/out of range/i.test((error as Error).message)) return null;
+      throw error;
+    }
+  };
+  /** A `confirmed` send, checked live: `reorged` when its block left the best chain, `final` at 6 confirmations. True while it stands. */
+  const settle = async (sendId: string, txid: string, height: number, blockHash: string): Promise<boolean> => {
+    const now = (tip.height = await tipOf(rpc));
+    const live = await liveHash(height);
+    if (live !== blockHash) {
+      store.append(sendId, "reorged", { blockHash });
+      out(`reorged ${sendId}: block ${blockHash} left the best chain`);
+      return false;
+    }
+    const confirmations = now - height + 1;
+    if (confirmations >= 6) store.append(sendId, "final", { txid, height, blockHash, confirmations });
+    return true;
+  };
   for (let pass = 0; pass < passes; pass += 1) {
     let progress = false;
+    tip.forget();
     held = new Map();
     for (const s of store.all()) {
       if (decided.has(s.sendId)) continue;
@@ -788,23 +817,21 @@ export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string
       try {
         let send = s;
         if (send.state === "confirmed") {
-          const hash = await tip.hashAt(send.height!);
-          if (hash !== send.blockHash) {
-            send = store.append(send.sendId, "reorged", { blockHash: send.blockHash });
-            out(`reorged ${send.sendId}: block ${s.blockHash} left the best chain`);
-          } else {
-            const confirmations = tip.height - send.height! + 1;
-            if (confirmations >= 6) store.append(send.sendId, "final", { txid: send.txid, height: send.height, blockHash: send.blockHash, confirmations });
+          if (await settle(send.sendId, send.txid!, send.height!, send.blockHash!)) {
             decided.add(send.sendId);
             continue;
           }
+          send = store.send(send.sendId)!;
         }
         const where = await locate(rpc, send, tip, linkedBlocks(store.all(), send), notHere);
         if (where.kind === "block") {
-          store.append(send.sendId, "confirmed", { txid: send.txid, height: where.height, blockHash: where.blockHash });
-          const confirmations = tip.height - where.height + 1;
-          if (confirmations >= 6) store.append(send.sendId, "final", { txid: send.txid, height: where.height, blockHash: where.blockHash, confirmations });
-          progress = true;
+          if ((await liveHash(where.height)) !== where.blockHash) {
+            out(`send ${send.sendId}: block ${where.blockHash} at height ${where.height} was replaced during this run, so it is not recorded; run reconcile again`);
+          } else {
+            store.append(send.sendId, "confirmed", { txid: send.txid, height: where.height, blockHash: where.blockHash });
+            progress = true;
+            await settle(send.sendId, send.txid!, where.height, where.blockHash);
+          }
         } else if (where.kind === "mempool") {
           if (send.state !== "seen") store.append(send.sendId, "seen", { txid: send.txid });
         } else if (where.kind === "conflict") {

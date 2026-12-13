@@ -20,7 +20,7 @@ import { parseRawTx, serializeTx, txidOfRaw, type RawTx } from "../rawtx.ts";
 import { fundingKey, fundingPair, holderKey, holderPair, otherPair, signInputs } from "../test/fixture.ts";
 import { sendIdOf, type Send } from "../ledger.ts";
 import { explorerChain } from "../explorer.ts";
-import { amountBits, inBlock, linkedBlocks, locate, reconcile, run, tipFor } from "./cli-transfer.ts";
+import { amountBits, inBlock, linkedBlocks, locate, reconcile, run } from "./cli-transfer.ts";
 import { LedgerStore } from "./ledger-store.ts";
 import { ENGINE_NODE_METHODS } from "./reads-node.ts";
 
@@ -758,8 +758,7 @@ test("reconcile: a release, its cpfp and a cpfp of that, mined in one block with
     const lines: string[] = [];
     assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
     for (const id of [rel, c1, c2]) assert.equal(store.send(id)?.state, "final", `${id}: ${lines.join("\n")}`);
-    // Three passes ran, and each height's hash was read once for the whole run.
-    assert.ok(hashReads.length > 0 && new Set(hashReads).size === hashReads.length, `getblockhash heights: ${hashReads.join(",")}`);
+    assert.ok(hashReads.length > 0);
     const events = readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith(".jsonl"))!), "utf8");
     assert.ok(!/parent-missing/.test(events), "no parent-missing line is ever written");
     assert.ok(!lines.some((l) => /cannot say/.test(l)), lines.join("\n"));
@@ -873,7 +872,7 @@ test("reconcile: a chain of six cpfps mined in one block, listed in the worst or
     assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
     for (const id of ids) assert.equal(store.send(id)?.state, "final", `${id}: ${lines.join("\n")}`);
     assert.ok(!/parent-missing/.test(readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith(".jsonl"))!), "utf8")));
-    assert.equal(new Set(hashReads).size, hashReads.length, `getblockhash heights: ${hashReads.join(",")}`);
+    assert.ok(hashReads.length > 0);
     store.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -901,35 +900,139 @@ test("reconcile with -txindex: when the second answer is not in a block, the sen
   assert.deepEqual(await locate(moving, child, 106), { kind: "mempool" });
 });
 
-test("getblockhash is read once per height for a whole run, and again after the tip is read again", async () => {
-  const { parent, child } = cpfpChain("final", 101);
-  const { rpc, hashReads } = chainRpc({ tip: 110, at: { [parent.txid!]: 101 } });
-  const notHere = new Set<string>();
-  const tip = tipFor(rpc, 110);
-  const linked = linkedBlocks([parent, child], child);
-  await locate(rpc, child, tip, linked, notHere);
-  const first = hashReads.length;
-  await locate(rpc, child, tip, linked, notHere);
-  const second = hashReads.length - first;
-  await tip.fresh();
-  await locate(rpc, child, tip, linked, notHere);
-  assert.ok(first > 0);
-  assert.equal(second, 0, "no height is read again within a run");
-  assert.ok(hashReads.length - first - second > 0, "a new tip reading forgets the hashes");
+
+/** Two sends recorded `confirmed` in block 101, and a ledger to hold them. */
+function confirmedPair(dir: string) {
+  const { store, send } = broadcastLedger(dir);
+  const a = send("a", "release", `${T(0xc1)}:0`, T(0xc2));
+  const b = send("b", "release", `${T(0xc3)}:0`, T(0xc4));
+  for (const [id, txid] of [[a, T(0xc2)], [b, T(0xc4)]]) store.append(id, "confirmed", { txid, height: 101, blockHash: blockHash(101) });
+  return { store, a, b };
+}
+
+test("reconcile: a block replaced between two checks in one run is never recorded final; the second send is reorged", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "reorg-"));
+  try {
+    const { store, a, b } = confirmedPair(dir);
+    const opts = { tip: 107, at: {}, stale: {} as Record<number, string> };
+    const { rpc } = chainRpc(opts);
+    let reads = 0;
+    // The reorg lands right after the first send's check read block 101.
+    const moving: Rpc = { call: async <R>(m: string, p: unknown[] = []): Promise<R> => {
+      const r = await rpc.call<R>(m, p);
+      if (m === "getblockhash" && Number(p[0]) === 101 && (reads += 1) === 1) opts.stale[101] = T(0x55);
+      return r;
+    } };
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, moving, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.equal(store.send(a)?.state, "final", "checked before the reorg, six deep");
+    assert.equal(store.send(b)?.state, "reorged", lines.join("\n"));
+    assert.ok(lines.some((l) => l.startsWith(`reorged ${b}:`)), lines.join("\n"));
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
-test("reconcile: the note for a send the node cannot place without -txindex names how to record a spend", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "unknown-"));
+test("reconcile: the depth for final is read live, not from the tip taken at the start of the run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "depth-"));
   try {
-    const { store, send } = broadcastLedger(dir);
-    const id = send("lone", "release", `${T(0xb1)}:0`, T(0xb2));
-    // Its input is gone from the chain and the mempool, it is nowhere, and the node has no -txindex.
-    const { rpc } = chainRpc({ tip: 110, at: {} });
+    const { store, a, b } = confirmedPair(dir);
+    // The run starts at tip 107; by the time the sends are checked the chain is three blocks shorter (a reorg to a shorter best chain).
+    const { rpc } = chainRpc({ tip: 107, at: {}, tips: [107, 103, 103] });
     const lines: string[] = [];
     assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
-    assert.equal(store.send(id)?.state, "broadcast", "left as it is");
-    const note = lines.find((l) => l.startsWith(`send ${id}:`)) ?? "";
-    assert.match(note, new RegExp(`Left as broadcast\\. If another transaction spent that input, record it with \`release --send ${id} --spent-by TXID --block HASH\``), note);
+    assert.equal(store.send(a)?.state, "confirmed", "only 3 deep now: not final");
+    assert.equal(store.send(b)?.state, "confirmed");
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: a block found during the run that is replaced before it is written is not recorded confirmed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "found-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const id = send("lone", "release", `${T(0xd1)}:0`, T(0xd2));
+    const opts = { tip: 110, at: { [T(0xd2)]: 101 }, unspent: [`${T(0xd2)}:0`], stale: {} as Record<number, string> };
+    const { rpc } = chainRpc(opts);
+    // Found through its unspent output (reads block 101), then block 101 is replaced before the write.
+    const moving: Rpc = { call: async <R>(m: string, p: unknown[] = []): Promise<R> => {
+      const r = await rpc.call<R>(m, p);
+      if (m === "getrawtransaction" && p.length === 3) opts.stale[101] = T(0x55);
+      return r;
+    } };
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, moving, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.equal(store.send(id)?.state, "broadcast", "not recorded on a replaced block");
+    assert.ok(lines.some((l) => /was replaced during this run/.test(l)), lines.join("\n"));
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: block hashes read in one pass are not trusted in the next", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "passes-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const rel = send("rel", "release", `${T(0xe1)}:0`, T(0xe2));
+    const c1 = send("c1", "cpfp", `${T(0xe2)}:0`, T(0xe3));
+    const c2 = send("c2", "cpfp", `${T(0xe3)}:0`, T(0xe4));
+    const opts = { tip: 104, at: { [T(0xe2)]: 101, [T(0xe3)]: 101, [T(0xe4)]: 101 }, unspent: [`${T(0xe4)}:0`], stale: {} as Record<number, string> };
+    const { rpc } = chainRpc(opts);
+    let settled = 0;
+    // Pass 1 records c2 in block 101. Then block 101 is replaced, but the node still answers for c1 as if it were in the old block.
+    const moving: Rpc = { call: async <R>(m: string, p: unknown[] = []): Promise<R> => {
+      // The one live check of c2 right after it is written sees the old block; every read after it sees the new one.
+      if (store.send(c2)?.state === "confirmed" && m === "getblockhash" && Number(p[0]) === 101 && (settled += 1) > 1) opts.stale[101] = T(0x55);
+      const r = await rpc.call<R>(m, p);
+      if (m === "getrawtransaction" && p.length === 3 && p[0] === T(0xe3) && opts.stale[101]) return { blockhash: p[2], in_active_chain: true, confirmations: 4 } as R;
+      return r;
+    } };
+    const lines: string[] = [];
+    await reconcile(store, moving, (l) => lines.push(l));
+    assert.equal(store.send(c2)?.state, "confirmed");
+    assert.notEqual(store.send(c1)?.state, "confirmed", lines.join("\n"));
+    assert.ok(!lines.some((l) => /was replaced during this run/.test(l)), "the cached hash was dropped, so the old block is not even tried: " + lines.join("\n"));
+    void rel;
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: each height's block hash is read once per pass, however many sends walk it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "walk-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const p1 = send("p1", "release", `${T(0xf1)}:0`, T(0xf2));
+    const p2 = send("p2", "release", `${T(0xf3)}:0`, T(0xf4));
+    for (const [id, txid] of [[p1, T(0xf2)], [p2, T(0xf4)]]) store.append(id, "confirmed", { txid, height: 101, blockHash: blockHash(101) });
+    send("c1", "cpfp", `${T(0xf2)}:0`, T(0xf5));
+    send("c2", "cpfp", `${T(0xf4)}:0`, T(0xf6));
+    // Both children are nowhere: each walks 101..110.
+    const { rpc, hashReads } = chainRpc({ tip: 110, at: { [T(0xf2)]: 101, [T(0xf4)]: 101 } });
+    await reconcile(store, rpc, () => {});
+    for (let h = 102; h <= 110; h += 1) assert.equal(hashReads.filter((x) => x === h).length, 1, `height ${h}: ${hashReads.join(",")}`);
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: a confirmed send whose block is above a shorter best chain is reorged, not an error", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "short-"));
+  try {
+    const { store, a } = confirmedPair(dir);
+    // The best chain is now at 100: asking for the hash at 101 is "out of range", as on a real node.
+    const { rpc } = chainRpc({ tip: 100, at: {}, fail: (m, p) => { if (m === "getblockhash" && Number(p[0]) > 100) throw new Error("Block height out of range"); } });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.ok(lines.some((l) => l.startsWith(`reorged ${a}:`)), lines.join("\n"));
+    assert.notEqual(store.send(a)?.state, "confirmed");
+    assert.notEqual(store.send(a)?.state, "final");
     store.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

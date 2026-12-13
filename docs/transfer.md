@@ -125,7 +125,9 @@ confirmed send is checked again at its recorded height: if the block hash there 
 records `final` only with the same block hash and 6 confirmations. It finds a send in the mempool
 (`getmempoolentry`) or in a block through one of its own unspent outputs (`gettxout`, then `getrawtransaction` with the
 block hash), so no `-txindex` is needed. When an input is gone and the send is nowhere, it records `conflicted`, or
-`parent-missing` for a CPFP whose parent left the mempool. Only a confirmed send whose outputs are all spent needs
+`parent-missing` for a CPFP whose parent left the mempool and is not a confirmed send of the ledger. A send whose
+outputs are all spent (a CPFP chain mined together) is looked up in the blocks of its linked confirmed sends (its
+parent and its children), which needs no `-txindex`. Only a confirmed send whose outputs are all spent needs
 `-txindex` to be found; without it, that send stays as it is. `release --spent-by TXID --block HASH` reads the
 conflicting transaction in that block, so it needs no `-txindex` either.
 

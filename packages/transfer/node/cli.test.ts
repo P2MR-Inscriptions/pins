@@ -18,7 +18,7 @@ import { coinOfKey } from "../keys.ts";
 import { readPsbt } from "../psbt.ts";
 import { parseRawTx, serializeTx, txidOfRaw, type RawTx } from "../rawtx.ts";
 import { fundingKey, fundingPair, holderKey, holderPair, otherPair, signInputs } from "../test/fixture.ts";
-import { run } from "./cli-transfer.ts";
+import { linkedBlocks, locate, run } from "./cli-transfer.ts";
 
 const hexBytes = (h: string) => Uint8Array.from((h.match(/../g) ?? []).map((x) => parseInt(x, 16)));
 const blockHash = (h: number) => createHash("sha256").update(`block ${h}`).digest("hex");
@@ -495,4 +495,28 @@ test("CLI release of a gift stuck in the mempool: planned, signed and broadcast 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("reconcile: a cpfp whose parent confirmed and whose only output is spent is found in a linked block, never parent-missing", async () => {
+  const parentTxid = "aa".repeat(32);
+  const childTxid = "bb".repeat(32);
+  const block = "cc".repeat(32);
+  const base = { requestId: "r", requestDigest: "00".repeat(32), plannedSeq: 1, items: [], unsignedTxid: "", psbtSha256: "", fee: "1", feeRateMilli: "1000", signingStarted: true, verifiedA: [], verifiedB: [], events: 1 };
+  const parent = { ...base, sendId: "p", sendKind: "release", funding: `${"dd".repeat(32)}:0`, change: `${parentTxid}:0`, txid: parentTxid, state: "final", height: 101, blockHash: block } as never;
+  const child = { ...base, sendId: "c", sendKind: "cpfp", funding: `${parentTxid}:0`, change: `${childTxid}:0`, txid: childTxid, state: "broadcast" } as never;
+  const linked = linkedBlocks([parent, child], child);
+  assert.deepEqual(linked, { hashes: [block], parentConfirmed: true });
+  const rpc: Rpc = {
+    call: async <T>(method: string, params: unknown[] = []): Promise<T> => {
+      if (method === "getmempoolentry") throw new Error("Transaction not in mempool");
+      if (method === "gettxout") return null as T;
+      if (method === "getrawtransaction" && params[2] === block && params[0] === childTxid) return { blockhash: block } as T;
+      if (method === "getblockheader") return { height: 101, confirmations: 6 } as T;
+      throw new Error(`unexpected ${method}`);
+    },
+  };
+  assert.deepEqual(await locate(rpc, child, 106, linked), { kind: "block", height: 101, blockHash: block });
+  const noBlock: Rpc = { call: async <T>(method: string, params: unknown[] = []): Promise<T> => (method === "getrawtransaction" && params.length === 3 ? (null as T) : rpc.call<T>(method, params)) };
+  const where = await locate({ call: async <T>(m: string, p: unknown[] = []) => (m === "getrawtransaction" && p.length === 2 ? Promise.reject(new Error("No such mempool transaction. Use -txindex")) : noBlock.call<T>(m, p)) }, child, 106, linked);
+  assert.equal(where.kind, "unknown", "parent confirmed: not parent-missing; without the block, unknown");
 });

@@ -653,7 +653,7 @@ export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string
           continue;
         }
       }
-      const where = await locate(rpc, send, tip);
+      const where = await locate(rpc, send, tip, linkedBlocks(store.all(), send));
       if (where.kind === "block") {
         store.append(send.sendId, "confirmed", { txid: send.txid, height: where.height, blockHash: where.blockHash });
         const confirmations = tip - where.height + 1;
@@ -678,7 +678,19 @@ export async function reconcile(store: LedgerStore, rpc: Rpc, out: (line: string
 
 type Where = { kind: "block"; height: number; blockHash: string } | { kind: "mempool" } | { kind: "conflict"; input: string } | { kind: "parent-missing"; input: string } | { kind: "nowhere" } | { kind: "unknown"; input: string };
 
-export async function locate(rpc: Rpc, send: Send, tip: number): Promise<Where> {
+/**
+ * The blocks of the confirmed ledger sends linked to `send` through a CPFP chain: its parent (whose change it spends)
+ * and its children (which spend its outputs). A send whose outputs are all spent is found in one of them without
+ * -txindex (a CPFP chain is usually mined in one block), and its parent being confirmed means it is not missing.
+ */
+export function linkedBlocks(all: Send[], send: Send): { hashes: string[]; parentConfirmed: boolean } {
+  const confirmed = (s: Send) => (s.state === "confirmed" || s.state === "final") && typeof s.blockHash === "string";
+  const parents = all.filter((s) => s.change === send.funding && confirmed(s));
+  const children = all.filter((s) => s.funding.startsWith(`${send.txid}:`) && confirmed(s));
+  return { hashes: [...new Set([...parents, ...children].map((s) => s.blockHash as string))], parentConfirmed: parents.length > 0 };
+}
+
+export async function locate(rpc: Rpc, send: Send, tip: number, linked: { hashes: string[]; parentConfirmed: boolean } = { hashes: [], parentConfirmed: false }): Promise<Where> {
   try {
     await rpc.call("getmempoolentry", [send.txid]);
     return { kind: "mempool" };
@@ -697,6 +709,14 @@ export async function locate(rpc: Rpc, send: Send, tip: number): Promise<Where> 
       return { kind: "block", height, blockHash };
     }
   }
+  // Every output spent: look in the blocks of the linked confirmed sends (a block hash needs no -txindex).
+  for (const hash of linked.hashes) {
+    const tx = await rpc.call<{ blockhash?: string } | null>("getrawtransaction", [send.txid, true, hash]).catch(() => null);
+    if (tx?.blockhash === hash) {
+      const header = await rpc.call<{ height: number; confirmations: number }>("getblockheader", [hash]);
+      if (header.confirmations > 0) return { kind: "block", height: header.height, blockHash: hash };
+    }
+  }
   // Not in the mempool and no unspent output: either every output is spent (needs -txindex to see the block) or the
   // send is not in the chain. Its inputs tell which.
   const inputs = [...send.items.map((i) => i.outpoint), send.funding];
@@ -704,7 +724,7 @@ export async function locate(rpc: Rpc, send: Send, tip: number): Promise<Where> 
     const [txid, vout] = input.split(":");
     const o = await rpc.call<unknown>("gettxout", [txid, Number(vout), true]);
     if (o) continue;
-    if (send.sendKind === "cpfp" && input === send.funding) {
+    if (send.sendKind === "cpfp" && input === send.funding && !linked.parentConfirmed) {
       const parentKnown = await rpc.call("getmempoolentry", [txid]).then(() => true, (error: unknown) => {
         if (notInMempool(error)) return false;
         throw error;

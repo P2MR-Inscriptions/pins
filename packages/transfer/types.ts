@@ -78,6 +78,8 @@ export type OutputFact = {
   exists: boolean;
   spent: boolean;
   mempoolSpent: boolean;
+  /** The transaction that spends it in the mempool, when the source names it (the explorer's `outspend`); only set with `mempoolSpent`. */
+  mempoolSpender?: string;
   value?: bigint;
   scriptHex?: string;
   confirmations: number;
@@ -106,6 +108,24 @@ export type TransferFacts = {
   inscriptions: Record<string, InscriptionFact>;
   funding: OutputFact;
   fundingIndexed: IndexedOutput;
+  /**
+   * CPFP only: the parent's change, checked against the ledger and the node's mempool by `checkPendingChange`
+   * (`pending-change.ts`), with the coin's value read from the verified raw bytes. Only the CLI's server path sets it,
+   * after that check. The library still trusts it only when the ledger view names the same parent for this outpoint
+   * (P14 and P18 both re-check) and the node's value of the coin equals `value`.
+   */
+  fundingPendingChange?: { indexed: IndexedOutput; parent: string; value: bigint };
+  /**
+   * Release only: the funding coin is spent in the mempool by the send this release replaces. Only the CLI's server
+   * path sets it, after `checkReplacedSpend` (`pending-change.ts`) checked the ledger record, the recorded bytes and the
+   * node's spender of the coin. It lifts P13's "spent" for that mempool spend only, and only when the ledger view
+   * names the same send as the one waiting with this coin (`LedgerView.replaceable`).
+   */
+  fundingReplaces?: { parent: string; spender: string };
+  /** Release only: why `checkReplacedSpend` refused; P13 quotes it. */
+  fundingReplacesRefused?: string;
+  /** CPFP only: why `checkPendingChange` refused the funding coin; P14 quotes it. */
+  fundingPendingRefused?: string;
   /** P3: rows held at the holder address (whole list), or null when it was not read. */
   holderHeld: { inscription: string; outpoint: string }[] | null;
   /** P3: where each canary is, by P2MR Inscription id. */
@@ -126,6 +146,8 @@ export type LedgerView = {
   liveFunding: (outpoint: string) => { sendId: string; state: string } | null;
   /** The send whose change this is, while that send waits in the mempool (a cpfp spends it before any indexer can). */
   pendingChange?: (outpoint: string) => { sendId: string; state: string } | null;
+  /** The one send waiting in the mempool (`broadcast` or `seen`) that spends this funding coin: what a release may replace. */
+  replaceable?: (outpoint: string) => { sendId: string; state: string; txid: string } | null;
 };
 
 export const EMPTY_LEDGER_VIEW: LedgerView = { sentItem: () => null, liveItem: () => null, liveFunding: () => null };

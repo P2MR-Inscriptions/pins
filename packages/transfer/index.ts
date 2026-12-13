@@ -21,3 +21,4 @@ export * from "./independent.ts";
 export * from "./plan.ts";
 export * from "./rawtx.ts";
 export * from "./indexer-rules.ts";
+export * from "./pending-change.ts";

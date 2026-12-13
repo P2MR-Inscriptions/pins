@@ -180,7 +180,11 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   const f = facts.funding;
   const isItem = request.items.some((item) => item.outpoint === request.funding);
   if (isItem) add("P13", `Funding coin ${request.funding} is also an item.`);
-  if (!f || !f.exists || f.spent || f.mempoolSpent) add("P13", `Funding coin ${request.funding} is spent.`);
+  const waiting = facts.fundingReplaces ? options.ledger?.replaceable?.(request.funding) ?? null : null;
+  const replacing = request.kind === "release" && !!f && f.exists && !f.spent && f.mempoolSpent && !!facts.fundingReplaces && waiting?.sendId === facts.fundingReplaces.parent;
+  const replaceNote = facts.fundingReplaces && !replacing && request.kind === "release" ? ` Not a replaceable spend: the ledger does not show send ${facts.fundingReplaces.parent} waiting in the mempool with this coin.` : "";
+  if (replacing) add("P13", `Funding coin ${request.funding} is spent in the mempool by send ${facts.fundingReplaces!.parent} (${facts.fundingReplaces!.spender}), which this release replaces.`, undefined, true);
+  if (!f || !f.exists || f.spent || (f.mempoolSpent && !replacing)) add("P13", `Funding coin ${request.funding} is spent.${request.kind === "release" && facts.fundingReplacesRefused ? ` Not a replaceable spend: ${facts.fundingReplacesRefused}.` : replaceNote}`);
   else {
     if (request.kind !== "cpfp" && f.confirmations < policy.fundingConfirmations) add("P13", `Funding coin ${request.funding} is not confirmed.`);
     if (request.kind === "cpfp" && f.confirmations > 0) add("P13", `Funding coin ${request.funding} is already confirmed; no CPFP is needed.`);
@@ -191,10 +195,13 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   }
   // P14
   const parent = request.kind === "cpfp" ? options.ledger?.pendingChange?.(request.funding) ?? null : null;
-  if ((!facts.fundingIndexed || !facts.fundingIndexed.known) && parent) {
+  const pending = facts.fundingPendingChange;
+  if ((!facts.fundingIndexed || !facts.fundingIndexed.known) && parent && pending && pending.parent === parent.sendId && pending.indexed.outpoint === request.funding && f?.value !== pending.value) {
+    add("P14", `Funding coin ${request.funding} holds ${f?.value ?? "no"} bits on the node, but ${pending.value} in the verified parent ${parent.sendId}. Refusing.`);
+  } else if ((!facts.fundingIndexed || !facts.fundingIndexed.known) && parent && pending && pending.parent === parent.sendId && pending.indexed.outpoint === request.funding) {
     // The change of a send this ledger verified (P17: every item bit lands in an item output), still in the mempool.
-    add("P14", `Funding coin ${request.funding} is the unconfirmed change of send ${parent.sendId} (${parent.state}); the indexer cannot see it yet, and it holds no P2MR Inscription by construction.`, undefined, true);
-  } else if (!facts.fundingIndexed || !facts.fundingIndexed.known) add("P14", `The indexer does not know funding coin ${request.funding}.`);
+    add("P14", `Funding coin ${request.funding} is the unconfirmed change of send ${parent.sendId} (${parent.state}); the indexer cannot see it yet, and the node serves the verified parent from its mempool, so it holds no P2MR Inscription.`, undefined, true);
+  } else if (!facts.fundingIndexed || !facts.fundingIndexed.known) add("P14", `The indexer does not know funding coin ${request.funding}.${request.kind === "cpfp" && facts.fundingPendingRefused ? ` Not a trusted pending change: ${facts.fundingPendingRefused}.` : ""}`);
   else if (facts.fundingIndexed.rows.length > 0) add("P14", `Funding coin ${request.funding} holds a P2MR Inscription; it would be lost as fee or change. Refusing.`);
   if (unobserved.has("funding-address-total")) notChecked("P14", "the other coins at the funding address");
   else if (facts.fundingAddressTotal === null) add("P14", "Could not check the funding address: it was not read.", undefined, true);

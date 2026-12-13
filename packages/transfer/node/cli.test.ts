@@ -7,18 +7,22 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { bytesToHex, finalizeP2mrPsbt, p2mrAddressFromPubkey, serializePsbt } from "@qbit-oss/protocol";
-import type { Rpc } from "../../indexer/rpc.ts";
+import { httpRpc, type Rpc } from "../../indexer/rpc.ts";
 import { buildEnvelope, revealLeaf } from "../../inscriber/script.ts";
 import { coinOfKey } from "../keys.ts";
 import { readPsbt } from "../psbt.ts";
 import { parseRawTx, serializeTx, txidOfRaw, type RawTx } from "../rawtx.ts";
 import { fundingKey, fundingPair, holderKey, holderPair, otherPair, signInputs } from "../test/fixture.ts";
-import { run } from "./cli-transfer.ts";
+import { sendIdOf, type Send } from "../ledger.ts";
+import { explorerChain } from "../explorer.ts";
+import { amountBits, inBlock, linkedBlocks, locate, reconcile, run } from "./cli-transfer.ts";
+import { LedgerStore } from "./ledger-store.ts";
+import { ENGINE_NODE_METHODS } from "./reads-node.ts";
 
 const hexBytes = (h: string) => Uint8Array.from((h.match(/../g) ?? []).map((x) => parseInt(x, 16)));
 const blockHash = (h: number) => createHash("sha256").update(`block ${h}`).digest("hex");
@@ -49,6 +53,8 @@ function world(net: Net) {
   const seed = add(mk([{ txid: filler(0x30), vout: 0 }], [{ value: 900_000n, script: F.scriptHex }]), 80);
   const fund = add(mk([{ txid: seed.txid, vout: 0 }], [250_000n, 250_000n, 250_000n].map((value) => ({ value, script: F.scriptHex }))), 82);
   const mempool = new Set<string>();
+  /** Test switches for the mempool read: an RPC failure, or other bytes served for a txid. */
+  const node = { fail: null as string | null, serve: new Map<string, string>(), sent: 0 };
   const state = { tip: 100 };
   const spentBy = (txid: string, vout: number): { txid: string; vin: number } | null => {
     for (const t of txs.values()) {
@@ -61,7 +67,9 @@ function world(net: Net) {
   const items = reveals.map((r, i) => ({ inscription: `${r.txid}i0`, outpoint: `${r.txid}:0`, label: `Item ${i + 1}` }));
   const indexedRows = (outpoint: string) => {
     const [txid, vout] = outpoint.split(":");
-    if (spentBy(txid, Number(vout))) return [];
+    // The indexer sees blocks only: a spend still in the mempool does not move the item yet.
+    const s = spentBy(txid, Number(vout));
+    if (s && height.has(s.txid)) return [];
     const item = items.find((x) => x.outpoint === outpoint);
     return item ? [{ id: item.inscription, location: { state: "located", offset: 0, txid, vout: Number(vout) } }] : [];
   };
@@ -76,6 +84,8 @@ function world(net: Net) {
       let m = /^\/output\/([0-9a-f]{64}:\d+)$/.exec(p);
       if (m) {
         const offset = Number(url.searchParams.get("offset") ?? 0);
+        // An output of a transaction that is only in the mempool is not indexed yet.
+        if (!height.has(m[1].split(":")[0])) return json({ known: false, inscriptions: [], total: 0 });
         return json({ known: true, inscriptions: offset > 0 ? [] : indexedRows(m[1]), total: indexedRows(m[1]).length });
       }
       m = /^\/inscription\/([0-9a-f]{64}i\d+)$/.exec(p);
@@ -108,12 +118,12 @@ function world(net: Net) {
   }) as typeof fetch;
   const rpc: Rpc = {
     call: async <T>(method: string, params: unknown[] = []): Promise<T> => {
+      // Like a login whose rpcwhitelist has exactly the engine's methods: anything else is refused.
+      if (!(ENGINE_NODE_METHODS as readonly string[]).includes(method)) throw new Error(`HTTP 403: ${method} is not in the login's rpcwhitelist`);
       const [a, b, c] = params as [string, number, unknown];
       switch (method) {
         case "getblockchaininfo":
           return { chain: net === "mainnet" ? "main" : "regtest", blocks: state.tip, headers: state.tip, initialblockdownload: false } as T;
-        case "getblockcount":
-          return state.tip as T;
         case "getblockhash":
           return blockHash(Number(a)) as T;
         case "gettxout": {
@@ -133,21 +143,25 @@ function world(net: Net) {
           return [{ allowed: true, vsize: raw.length, fees: { base: Number(fee) / 1e8 } }] as T;
         }
         case "sendrawtransaction": {
+          node.sent += 1;
           const tx = parseRawTx(hexBytes(a));
           txs.set(tx.txid, tx);
           mempool.add(tx.txid);
           return tx.txid as T;
         }
-        case "getmempoolentry":
-          if (mempool.has(a)) return {} as T;
-          throw new Error("getmempoolentry failed: Transaction not in mempool");
-        case "getrawtransaction": {
-          if (!height.has(a)) throw new Error("getrawtransaction failed: No such mempool or blockchain transaction");
-          return { blockhash: blockHash(height.get(a)!), confirmations: confs(a), vin: txs.get(a)!.inputs.map((x) => ({ txid: x.txid, vout: x.vout })) } as T;
+        case "gettxspendingprevout": {
+          if (node.fail) throw new Error(node.fail);
+          const [{ txid: t, vout: v }] = a as unknown as { txid: string; vout: number }[];
+          const s = spentBy(t, v);
+          return [{ txid: t, vout: v, ...(s && mempool.has(s.txid) ? { spendingtxid: s.txid } : {}) }] as T;
         }
-        case "getblockheader": {
-          const h = [...Array(state.tip + 1).keys()].find((x) => blockHash(x) === a);
-          return { height: h, confirmations: h === undefined ? -1 : state.tip - h + 1 } as T;
+        case "getrawtransaction": {
+          if (node.fail) throw new Error(node.fail);
+          if (b && mempool.has(a) && !height.has(a)) return { hex: node.serve.get(a) ?? bytesToHex(serializeTx(txs.get(a)!)), txid: a } as T;
+          if (!height.has(a) && !mempool.has(a)) throw new Error("getrawtransaction failed: No such mempool transaction. Use -txindex or provide a block hash to enable blockchain transaction queries.");
+          if (!height.has(a)) throw new Error("getrawtransaction failed: No such mempool or blockchain transaction");
+          if (c !== undefined && c !== blockHash(height.get(a)!)) throw new Error("getrawtransaction failed: No such transaction found in the provided block");
+          return { in_active_chain: true, blockhash: blockHash(height.get(a)!), confirmations: confs(a), vin: txs.get(a)!.inputs.map((x) => ({ txid: x.txid, vout: x.vout })) } as T;
         }
         default:
           throw new Error(`unexpected RPC ${method}`);
@@ -159,7 +173,7 @@ function world(net: Net) {
     mempool.delete(txid);
     height.set(txid, state.tip);
   };
-  return { H, F, items, fund, fetcher, rpc, state, mine, add, txs };
+  return { H, F, items, fund, fetcher, rpc, state, mine, add, txs, mempool, node };
 }
 
 async function cli(args: string[], deps: { fetcher: typeof fetch; rpc?: Rpc }): Promise<{ code: number; lines: string[] }> {
@@ -302,3 +316,827 @@ for (const net of ["regtest", "mainnet"] as Net[]) {
     }
   });
 }
+
+test("CLI cpfp of a send in the mempool: plan and broadcast re-check the parent on the node (evicted, replaced, other bytes, RPC down)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cli-cpfp-"));
+  try {
+    const net = "regtest";
+    const w = world(net);
+    const recipients = [p2mrAddressFromPubkey(otherPair.publicKey, net), p2mrAddressFromPubkey(new Uint8Array(otherPair.publicKey).reverse(), net)];
+    const policyFile = join(dir, "policy.json");
+    writeFileSync(policyFile, JSON.stringify({
+      network: net, holderKey, fundingKey, recordTxids: ["7".repeat(64)], attestationKey: "00".repeat(32),
+      allow: w.items.map((x) => ({ inscription: x.inscription, outpoint: x.outpoint, contentType: "image/png", value: "10000", label: x.label })),
+      expectedHeld: w.items.map((x) => ({ inscription: x.inscription, outpoint: x.outpoint })),
+      fundingAllow: [0, 1, 2].map((v) => `${w.fund.txid}:${v}`),
+    }));
+    const server = ["--policy", policyFile, "--ledger", join(dir, "ledger"), "--rpc", "http://127.0.0.1:1", "--indexer", "http://indexer.test"];
+    const deps = { fetcher: w.fetcher, rpc: w.rpc };
+    const ok = async (args: string[]) => {
+      const r = await cli(args, deps);
+      assert.equal(r.code, 0, r.lines.join("\n"));
+      return r;
+    };
+    // The parent: a gift of both items, signed and broadcast (regtest has no verdict gates).
+    writeFileSync(join(dir, "gift.json"), JSON.stringify({ requestId: "g-1", network: net, kind: "gift", items: w.items.map((x, i) => ({ ...x, recipient: recipients[i] })), funding: `${w.fund.txid}:0`, feeRateMilli: "1000" }));
+    const plan = await ok(["plan", ...server, "--request", join(dir, "gift.json"), "--out", join(dir, "out")]);
+    const gift = pick(plan.lines, "send");
+    await ok(["signing", ...server, "--send", gift, "--pass", "holder"]);
+    const pass1 = signInputs(readPsbt(readFileSync(pick(plan.lines, "psbt"))), [0, 1], holderPair, coinOfKey(holderKey, net));
+    writeFileSync(join(dir, "g1.psbt"), serializePsbt(pass1));
+    await ok(["holder-signed", ...server, "--send", gift, "--psbt", join(dir, "g1.psbt")]);
+    await ok(["signing", ...server, "--send", gift, "--pass", "funding"]);
+    writeFileSync(join(dir, "g2.psbt"), serializePsbt(finalizeP2mrPsbt(signInputs(pass1, [2], fundingPair, coinOfKey(fundingKey, net)))));
+    await ok(["signed", ...server, "--send", gift, "--psbt", join(dir, "g2.psbt")]);
+    const parentTxid = pick((await ok(["broadcast", ...server, "--send", gift])).lines, "broadcast");
+    const change = `${parentTxid}:2`;
+    // A child on the change, and a grandchild on the child's change: each is planned, signed and broadcast in turn.
+    const cpfpOn = async (id: string, funding: string) => {
+      writeFileSync(join(dir, `${id}.json`), JSON.stringify({ requestId: id, network: net, kind: "cpfp", items: [], funding, feeRateMilli: "5000" }));
+      const p = await cli(["plan", ...server, "--request", join(dir, `${id}.json`), "--out", join(dir, "out")], deps);
+      return p;
+    };
+    const signCpfp = async (p: { lines: string[] }) => {
+      const send = pick(p.lines, "send");
+      await ok(["signing", ...server, "--send", send, "--pass", "funding"]);
+      writeFileSync(join(dir, `${send}.psbt`), serializePsbt(finalizeP2mrPsbt(signInputs(readPsbt(readFileSync(pick(p.lines, "psbt"))), [0], fundingPair, coinOfKey(fundingKey, net)))));
+      await ok(["signed", ...server, "--send", send, "--psbt", join(dir, `${send}.psbt`)]);
+      return send;
+    };
+    const child = await cpfpOn("c-1", change);
+    assert.equal(child.code, 0, child.lines.join("\n"));
+    assert.ok(child.lines.some((l) => /P14 .*unconfirmed change of send/.test(l) || /unconfirmed change of send/.test(l)), child.lines.join("\n"));
+    const childSend = await signCpfp(child);
+    const refusedBroadcast = async (reason: RegExp) => {
+      const before = w.node.sent;
+      const r = await cli(["broadcast", ...server, "--send", childSend], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+      assert.notEqual(r.code, 0, r.lines.join("\n"));
+      assert.ok(r.lines.some((l) => reason.test(l)), `${reason}:\n${r.lines.join("\n")}`);
+      assert.equal(w.node.sent, before, "nothing was sent");
+    };
+    // The node is down or refuses the login: refused, and the reason says so.
+    w.node.fail = "connect ECONNREFUSED 127.0.0.1:1";
+    await refusedBroadcast(/could not be read .*ECONNREFUSED/);
+    w.node.fail = null;
+    // The node serves other bytes for the parent's txid.
+    w.node.serve.set(parentTxid, bytesToHex(serializeTx({ ...w.txs.get(parentTxid)!, locktime: 1 })));
+    await refusedBroadcast(/differs from the transaction this ledger verified/);
+    w.node.serve.clear();
+    // The parent was evicted between plan and broadcast.
+    w.mempool.delete(parentTxid);
+    await refusedBroadcast(/not in the node's mempool/);
+    // The parent was replaced: another spend of its funding coin is in the mempool instead.
+    const replacement = w.add(mk([{ txid: w.fund.txid, vout: 0 }], [{ value: 240_000n, script: w.F.scriptHex }]), null);
+    w.mempool.add(replacement.txid);
+    await refusedBroadcast(/not in the node's mempool/);
+    w.mempool.delete(replacement.txid);
+    w.txs.delete(replacement.txid);
+    // A plan made while the parent is gone is refused with the reason in the problem list.
+    const planGone = await cpfpOn("c-x", change);
+    assert.notEqual(planGone.code, 0);
+    assert.ok(planGone.lines.some((l) => /P14/.test(l) && /Not a trusted pending change: .*not in the node's mempool/.test(l)), planGone.lines.join("\n"));
+    // The parent is back: the child goes out, then a cpfp of that cpfp.
+    w.mempool.add(parentTxid);
+    const childTxid = pick((await ok(["broadcast", ...server, "--send", childSend])).lines, "broadcast");
+    const grand = await cpfpOn("c-2", `${childTxid}:0`);
+    assert.equal(grand.code, 0, grand.lines.join("\n"));
+    const grandSend = await signCpfp(grand);
+    // --accelerates must name the parent whose change is spent.
+    writeFileSync(join(dir, "c-3.json"), JSON.stringify({ requestId: "c-3", network: net, kind: "cpfp", items: [], funding: `${childTxid}:0`, feeRateMilli: "6000" }));
+    await assert.rejects(cli(["plan", ...server, "--request", join(dir, "c-3.json"), "--accelerates", gift, "--out", join(dir, "out")], deps), /must name the one send waiting in the mempool/);
+    // Broadcast re-checks the whole chain link: the child evicted, the grandchild is refused.
+    w.mempool.delete(childTxid);
+    const r = await cli(["broadcast", ...server, "--send", grandSend], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+    assert.notEqual(r.code, 0);
+    w.mempool.add(childTxid);
+    await ok(["broadcast", ...server, "--send", grandSend]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI release of a gift stuck in the mempool: planned, signed and broadcast through the engine, only over that gift's own spend", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cli-rbf-"));
+  try {
+    const net = "regtest";
+    const w = world(net);
+    const recipients = [p2mrAddressFromPubkey(otherPair.publicKey, net), p2mrAddressFromPubkey(new Uint8Array(otherPair.publicKey).reverse(), net)];
+    const policyFile = join(dir, "policy.json");
+    writeFileSync(policyFile, JSON.stringify({
+      network: net, holderKey, fundingKey, recordTxids: ["7".repeat(64)], attestationKey: "00".repeat(32),
+      allow: w.items.map((x) => ({ inscription: x.inscription, outpoint: x.outpoint, contentType: "image/png", value: "10000", label: x.label })),
+      expectedHeld: w.items.map((x) => ({ inscription: x.inscription, outpoint: x.outpoint })),
+      fundingAllow: [0, 1, 2].map((v) => `${w.fund.txid}:${v}`),
+    }));
+    const server = ["--policy", policyFile, "--ledger", join(dir, "ledger"), "--rpc", "http://127.0.0.1:1", "--indexer", "http://indexer.test"];
+    const deps = { fetcher: w.fetcher, rpc: w.rpc };
+    const ok = async (args: string[]) => {
+      const r = await cli(args, deps);
+      assert.equal(r.code, 0, r.lines.join("\n"));
+      return r;
+    };
+    // An unrelated release, broadcast first, sits in the ledger copy: the operator must not take it as the target.
+    writeFileSync(join(dir, "r-0.json"), JSON.stringify({ requestId: "r-0", network: net, kind: "release", items: [], funding: `${w.fund.txid}:2`, feeRateMilli: "1000" }));
+    const r0 = await ok(["plan", ...server, "--request", join(dir, "r-0.json"), "--out", join(dir, "out")]);
+    const r0Send = pick(r0.lines, "send");
+    await ok(["signing", ...server, "--send", r0Send, "--pass", "funding"]);
+    writeFileSync(join(dir, "r0.psbt"), serializePsbt(finalizeP2mrPsbt(signInputs(readPsbt(readFileSync(pick(r0.lines, "psbt"))), [0], fundingPair, coinOfKey(fundingKey, net)))));
+    await ok(["signed", ...server, "--send", r0Send, "--psbt", join(dir, "r0.psbt")]);
+    await ok(["broadcast", ...server, "--send", r0Send]);
+    writeFileSync(join(dir, "gift.json"), JSON.stringify({ requestId: "g-1", network: net, kind: "gift", items: w.items.map((x, i) => ({ ...x, recipient: recipients[i] })), funding: `${w.fund.txid}:0`, feeRateMilli: "1000" }));
+    const plan = await ok(["plan", ...server, "--request", join(dir, "gift.json"), "--out", join(dir, "out")]);
+    const gift = pick(plan.lines, "send");
+    await ok(["signing", ...server, "--send", gift, "--pass", "holder"]);
+    const pass1 = signInputs(readPsbt(readFileSync(pick(plan.lines, "psbt"))), [0, 1], holderPair, coinOfKey(holderKey, net));
+    writeFileSync(join(dir, "g1.psbt"), serializePsbt(pass1));
+    await ok(["holder-signed", ...server, "--send", gift, "--psbt", join(dir, "g1.psbt")]);
+    await ok(["signing", ...server, "--send", gift, "--pass", "funding"]);
+    writeFileSync(join(dir, "g2.psbt"), serializePsbt(finalizeP2mrPsbt(signInputs(pass1, [2], fundingPair, coinOfKey(fundingKey, net)))));
+    await ok(["signed", ...server, "--send", gift, "--psbt", join(dir, "g2.psbt")]);
+    const giftTxid = pick((await ok(["broadcast", ...server, "--send", gift])).lines, "broadcast");
+    const relReq = (id: string, funding: string) => {
+      writeFileSync(join(dir, `${id}.json`), JSON.stringify({ requestId: id, network: net, kind: "release", items: [], funding, feeRateMilli: "5000" }));
+      return join(dir, `${id}.json`);
+    };
+    // A release without --releases, or of a coin spent by someone else, stays refused (P13, with the reason).
+    const bare = await cli(["plan", ...server, "--request", relReq("r-bare", `${w.fund.txid}:0`), "--out", join(dir, "out")], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+    assert.notEqual(bare.code, 0);
+    assert.ok(bare.lines.some((l) => /P13/.test(l) && /is spent/.test(l)), bare.lines.join("\n"));
+    const stranger = w.add(mk([{ txid: w.fund.txid, vout: 1 }], [{ value: 240_000n, script: w.F.scriptHex }]), null);
+    w.mempool.add(stranger.txid);
+    writeFileSync(join(dir, "g-2.json"), JSON.stringify({ requestId: "g-2", network: net, kind: "gift", items: [], funding: `${w.fund.txid}:1`, feeRateMilli: "1000" }));
+    const notOurs = await cli(["plan", ...server, "--request", relReq("r-x", `${w.fund.txid}:1`), "--releases", gift, "--out", join(dir, "out")], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+    assert.notEqual(notOurs.code, 0, "a release must spend its target's own coin");
+    w.mempool.delete(stranger.txid);
+    // The real release: planned with --releases, signed, broadcast; it replaces the gift.
+    const rel = await ok(["plan", ...server, "--request", relReq("r-1", `${w.fund.txid}:0`), "--releases", gift, "--out", join(dir, "out")]);
+    assert.ok(rel.lines.some((l) => /spent in the mempool by send .* which this release replaces/.test(l)), rel.lines.join("\n"));
+    const relSend = pick(rel.lines, "send");
+    // The operator's independent check of the replacing release (stage a): the target comes from the ledger copy's
+    // planned release for this request, the spender from the explorer, never from the server.
+    const op = join(dir, "operator");
+    await cli(["verify-psbt", "init", "--config", op, "--policy", policyFile], { fetcher: w.fetcher });
+    const copy = join(dir, "ledger", "ledger.jsonl");
+    const head = pick(rel.lines, "ledger head");
+    const verify = (more: string[], request = relReq("r-1", `${w.fund.txid}:0`), h = head) =>
+      cli(["verify-psbt", "--config", op, "--stage", "a", "--policy", policyFile, "--ledger-head", h, "--facts", "indexer", "--pins-indexer", "http://indexer.test", "--explorer", "http://localhost:9", "--request", request, "--psbt", pick(rel.lines, "psbt"), ...more], { fetcher: w.fetcher }).catch((e: Error) => ({ code: 2, lines: [e.message] }));
+    const accepted = await verify(["--ledger-copy", copy]);
+    assert.equal(accepted.code, 0, accepted.lines.join("\n"));
+    assert.ok(accepted.lines.some((l) => /spent in the mempool by send .* which this release replaces/.test(l)), accepted.lines.join("\n"));
+    const noCopy = await verify([]);
+    assert.notEqual(noCopy.code, 0);
+    assert.ok(noCopy.lines.some((l) => /P13/.test(l) && /Not a replaceable spend: verify-psbt needs --ledger-copy/.test(l)), noCopy.lines.join("\n"));
+    // N1: in indexer mode too, the copy must end at the recorded head.
+    const stale = await verify(["--ledger-copy", copy], undefined, `0:${"ab".repeat(32)}`);
+    assert.ok(stale.code !== 0 && stale.lines.some((l) => /the ledger copy ends at .* not the head 0:/.test(l)), stale.lines.join("\n"));
+    // No planned release for this request in the copy: refused with that reason.
+    const unplanned = await verify(["--ledger-copy", copy], relReq("r-zz", `${w.fund.txid}:0`));
+    assert.ok(unplanned.code !== 0 && unplanned.lines.some((l) => /has no planned release for request r-zz/.test(l)), unplanned.lines.join("\n"));
+    // The explorer shows another transaction spending the coin: refused, naming it.
+    const thief = w.add(mk([{ txid: w.fund.txid, vout: 0 }], [{ value: 249_000n, script: w.F.scriptHex }]), null);
+    w.mempool.delete(giftTxid);
+    w.mempool.add(thief.txid);
+    const other = await verify(["--ledger-copy", copy]);
+    assert.ok(other.code !== 0 && other.lines.some((l) => new RegExp(`spent in the mempool by ${thief.txid}, not by send ${gift}`).test(l)), other.lines.join("\n"));
+    w.mempool.delete(thief.txid);
+    w.txs.delete(thief.txid);
+    w.mempool.add(giftTxid);
+    await ok(["signing", ...server, "--send", relSend, "--pass", "funding"]);
+    writeFileSync(join(dir, "r.psbt"), serializePsbt(finalizeP2mrPsbt(signInputs(readPsbt(readFileSync(pick(rel.lines, "psbt"))), [0], fundingPair, coinOfKey(fundingKey, net)))));
+    await ok(["signed", ...server, "--send", relSend, "--psbt", join(dir, "r.psbt")]);
+    // Before it goes out, the coin's mempool spender changes to a stranger: broadcast refuses and sends nothing.
+    w.mempool.delete(giftTxid);
+    w.mempool.add(stranger.txid);
+    const strangerTx = w.add(mk([{ txid: w.fund.txid, vout: 0 }], [{ value: 200_000n, script: w.F.scriptHex }]), null);
+    w.mempool.add(strangerTx.txid);
+    const before = w.node.sent;
+    const refused = await cli(["broadcast", ...server, "--send", relSend], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+    assert.notEqual(refused.code, 0);
+    assert.ok(refused.lines.some((l) => /P13/.test(l) && new RegExp(`spent in the mempool by ${strangerTx.txid}`).test(l)), refused.lines.join("\n"));
+    assert.equal(w.node.sent, before);
+    w.mempool.delete(strangerTx.txid);
+    w.mempool.delete(stranger.txid);
+    w.mempool.add(giftTxid);
+    // The node down: refused with the reason.
+    w.node.fail = "connect ECONNREFUSED 127.0.0.1:1";
+    const down = await cli(["broadcast", ...server, "--send", relSend], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+    assert.notEqual(down.code, 0);
+    assert.ok(down.lines.some((l) => /P13/.test(l) && /could not be read .*ECONNREFUSED/.test(l)), down.lines.join("\n"));
+    w.node.fail = null;
+    const sent = await ok(["broadcast", ...server, "--send", relSend]);
+    const relTxid = pick(sent.lines, "broadcast");
+    w.mempool.delete(giftTxid);
+    assert.ok(w.mempool.has(relTxid));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A small chain for `locate`: blocks by height (hash = blockHash(h)), transactions by height, a mempool, the outputs
+ * still unspent, and no -txindex. It answers only the engine's node methods (ENGINE_NODE_METHODS), like a login whose
+ * rpcwhitelist has exactly those, and records every call.
+ */
+function chainRpc(opts: { tip: number; at: Record<string, number>; mempool?: string[]; unspent?: string[]; stale?: Record<number, string>; fail?: (method: string, params: unknown[]) => void; mempoolSpent?: Record<string, string>; txindex?: boolean; tips?: number[] }) {
+  const calls: string[] = [];
+  /** The height of every getblockhash call, in order. */
+  const hashReads: number[] = [];
+  const tips = [...(opts.tips ?? [])];
+  const hashAt = (h: number) => opts.stale?.[h] ?? blockHash(h);
+  const rpc: Rpc = {
+    call: async <T>(method: string, params: unknown[] = []): Promise<T> => {
+      calls.push(method);
+      if (!(ENGINE_NODE_METHODS as readonly string[]).includes(method)) throw new Error(`HTTP 403: ${method} is not in the login's rpcwhitelist`);
+      opts.fail?.(method, params);
+      const [a, b, c] = params as [string, number, unknown];
+      if (method === "getblockchaininfo") return { blocks: tips.length > 0 ? tips.shift() : opts.tip } as T;
+      if (method === "getblockhash") {
+        hashReads.push(Number(a));
+        return hashAt(Number(a)) as T;
+      }
+      if (method === "gettxspendingprevout") {
+        const [{ txid, vout }] = a as unknown as { txid: string; vout: number }[];
+        const by = opts.mempoolSpent?.[`${txid}:${vout}`];
+        return [{ txid, vout, ...(by ? { spendingtxid: by } : {}) }] as T;
+      }
+      if (method === "gettxout" && opts.mempoolSpent?.[`${a}:${b}`]) return (c === false ? { confirmations: 3, value: "0.0001" } : null) as T;
+      if (method === "gettxout") return ((opts.unspent ?? []).includes(`${a}:${b}`) ? { confirmations: opts.tip - opts.at[a] + 1, value: 0.0001 } : null) as T;
+      if (method === "getrawtransaction") {
+        if (c === undefined) {
+          if ((opts.mempool ?? []).includes(a)) return { hex: "00", txid: a } as T;
+          if (opts.txindex) {
+            const h = opts.at[a];
+            if (h !== undefined) return { hex: "00", txid: a, blockhash: blockHash(h), confirmations: opts.tip - h + 1 } as T;
+            throw new Error("No such mempool or blockchain transaction. Use gettransaction for wallet transactions.");
+          }
+          throw new Error("No such mempool transaction. Use -txindex or provide a block hash to enable blockchain transaction queries.");
+        }
+        const h = opts.at[a];
+        if (h !== undefined && blockHash(h) === c) return { blockhash: c, in_active_chain: hashAt(h) === c, confirmations: hashAt(h) === c ? opts.tip - h + 1 : 0 } as T;
+        throw new Error("No such transaction found in the provided block. Use gettransaction for wallet transactions.");
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  };
+  return { rpc, calls, hashReads };
+}
+
+const T = (n: number) => n.toString(16).padStart(2, "0").repeat(32);
+const sendBase = { requestId: "r", requestDigest: "00".repeat(32), plannedSeq: 1, items: [], unsignedTxid: "", psbtSha256: "", fee: "1", feeRateMilli: "1000", signingStarted: true, verifiedA: [], verifiedB: [], events: 1 };
+/** parent (release, change spent by child) -> child (cpfp, the send located) -> grandchild (cpfp of the child). */
+function cpfpChain(parentState = "final", parentHeight = 101, grandHeight?: number) {
+  const parent = { ...sendBase, sendId: "p", sendKind: "release", funding: `${T(0xd1)}:0`, change: `${T(0xa1)}:0`, txid: T(0xa1), state: parentState, height: parentHeight, blockHash: blockHash(parentHeight) } as never as Send;
+  const child = { ...sendBase, sendId: "c", sendKind: "cpfp", funding: `${T(0xa1)}:0`, change: `${T(0xb1)}:0`, txid: T(0xb1), state: "broadcast" } as never as Send;
+  const grand = grandHeight === undefined ? null : ({ ...sendBase, sendId: "g", sendKind: "cpfp", funding: `${T(0xb1)}:0`, change: `${T(0xe1)}:0`, txid: T(0xe1), state: "confirmed", height: grandHeight, blockHash: blockHash(grandHeight) } as never as Send);
+  const unrelated = { ...sendBase, sendId: "u", sendKind: "release", funding: `${T(0xf1)}:0`, change: `${T(0xf2)}:0`, txid: T(0xf2), state: "final", height: 99, blockHash: blockHash(99) } as never as Send;
+  return { parent, child, grand, unrelated };
+}
+
+test("reconcile: a cpfp whose parent confirmed in the same block and whose only output is spent is found there, never parent-missing", async () => {
+  const { parent, child } = cpfpChain();
+  const linked = linkedBlocks([parent, child], child);
+  assert.deepEqual(linked, { parents: [{ hash: blockHash(101), height: 101 }], children: [] });
+  const { rpc, calls } = chainRpc({ tip: 106, at: { [child.txid!]: 101, [parent.txid!]: 101 } });
+  assert.deepEqual(await locate(rpc, child, 106, linked), { kind: "block", height: 101, blockHash: blockHash(101) });
+  assert.ok(!calls.includes("getblockheader") && !calls.includes("getmempoolentry") && !calls.includes("getblockcount"), calls.join(","));
+});
+
+test("reconcile: the linked-block lookup also finds a send mined in a later block than its parent, or an earlier one than its child", async () => {
+  const { parent, child, grand } = cpfpChain("final", 101, 105);
+  const { rpc } = chainRpc({ tip: 110, at: { [child.txid!]: 103, [parent.txid!]: 101, [grand!.txid!]: 105 } });
+  // Parent at 101 and child at 105: the walk covers 101..105.
+  assert.deepEqual(await locate(rpc, child, 110, linkedBlocks([parent, child, grand!], child)), { kind: "block", height: 103, blockHash: blockHash(103) });
+  // Only the parent known: the walk goes from its block up.
+  assert.deepEqual(await locate(rpc, child, 110, linkedBlocks([parent, child], child)), { kind: "block", height: 103, blockHash: blockHash(103) });
+  // Only the child known: the walk goes up to its block.
+  const childOnly = linkedBlocks([child, grand!], child);
+  assert.deepEqual(childOnly, { parents: [], children: [{ hash: blockHash(105), height: 105 }] });
+  assert.deepEqual(await locate(rpc, child, 110, childOnly), { kind: "block", height: 103, blockHash: blockHash(103) });
+});
+
+test("reconcile: only confirmed sends that are this send's parent or child are linked", () => {
+  const { parent, child, grand, unrelated } = cpfpChain("final", 101, 105);
+  // An unrelated confirmed send is neither a parent nor a child.
+  assert.deepEqual(linkedBlocks([unrelated, child], child), { parents: [], children: [] });
+  // A parent or child that is not recorded confirmed (here: seen, with a stale block field) does not count.
+  const seenParent = { ...parent, state: "seen" } as Send;
+  const seenGrand = { ...grand!, state: "seen" } as Send;
+  assert.deepEqual(linkedBlocks([seenParent, seenGrand, child], child), { parents: [], children: [] });
+  // A child of another send is not this send's child.
+  const otherChild = { ...grand!, funding: `${T(0xc9)}:0` } as Send;
+  assert.deepEqual(linkedBlocks([otherChild, child], child), { parents: [], children: [] });
+});
+
+test("reconcile: a cpfp whose parent vanished is parent-missing, even when unrelated sends are confirmed", async () => {
+  const { child, unrelated } = cpfpChain();
+  const { rpc } = chainRpc({ tip: 106, at: {} });
+  assert.deepEqual(await locate(rpc, child, 106, linkedBlocks([unrelated, child], child)), { kind: "parent-missing", input: child.funding });
+});
+
+test("reconcile: a linked block that left the best chain is never used, and the parent then does not count as confirmed", async () => {
+  const { parent, child } = cpfpChain();
+  // Height 101 now holds another block: the recorded parent block is stale, and the child sits only in that stale block.
+  const { rpc } = chainRpc({ tip: 106, at: { [child.txid!]: 101, [parent.txid!]: 101 }, stale: { 101: T(0x55) } });
+  assert.deepEqual(await locate(rpc, child, 106, linkedBlocks([parent, child], child)), { kind: "parent-missing", input: child.funding });
+});
+
+test("reconcile: only 'not in this block' answers are swallowed; a transport error in the block lookup is reported", async () => {
+  const { parent, child } = cpfpChain();
+  const { rpc } = chainRpc({ tip: 106, at: { [child.txid!]: 101 }, fail: (m, p) => { if (m === "getrawtransaction" && p.length === 3) throw new Error("connect ECONNRESET"); } });
+  await assert.rejects(locate(rpc, child, 106, linkedBlocks([parent, child], child)), /ECONNRESET/);
+});
+
+test("reconcile: without -txindex and without a linked block, a send with every output spent is unknown", async () => {
+  const { parent, child } = cpfpChain();
+  const { rpc } = chainRpc({ tip: 106, at: { [parent.txid!]: 101 } });
+  const where = await locate(rpc, child, 106, linkedBlocks([parent, child], child));
+  assert.equal(where.kind, "unknown", "parent confirmed: not parent-missing; the send is in no block the node can show");
+});
+
+test("the engine calls only ENGINE_NODE_METHODS (a login whitelisted to exactly those is enough)", () => {
+  const dir = new URL("../", import.meta.url).pathname;
+  const files = ["node/cli-transfer.ts", "node/reads-node.ts", "node/attest.ts", "node/journal.ts", "node/ledger-store.ts", "node/lock.ts", "pending-change.ts", "preflight.ts", "plan.ts", "reads.ts", "explorer.ts", "indexer-http.ts"];
+  const used = new Set<string>();
+  for (const f of files) {
+    // A file that moved or was renamed fails the test: the list must name every file that talks to the node.
+    const src = readFileSync(join(dir, f), "utf8");
+    for (const m of src.matchAll(/\.call(?:<[^>(]*(?:\([^)]*\)[^>(]*)*>)?\(\s*"([a-z]+)"/g)) used.add(m[1]);
+  }
+  assert.ok(used.has("getrawtransaction") && used.has("getblockchaininfo"), [...used].join(","));
+  for (const m of used) assert.ok((ENGINE_NODE_METHODS as readonly string[]).includes(m), `${m} is called but not in ENGINE_NODE_METHODS`);
+  for (const m of ["getblockcount", "getmempoolentry", "getblockheader"]) assert.ok(!used.has(m), m);
+});
+
+test("a held cpfp of a released send is closed at reconcile, and the ledger refuses that close otherwise", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "held-"));
+  try {
+    const store = LedgerStore.open(dir, { network: "regtest" });
+    const item = { inscription: `${T(0x31)}i0`, outpoint: `${T(0x31)}:0`, recipient: "x" };
+    const plan = (requestId: string, kind: string, funding: string, utx: string, items: unknown[] = []) => {
+      const send = sendIdOf(requestId, utx);
+      store.append(send, "planned", { requestId, requestDigest: "d".repeat(64), sendKind: kind, items, funding, change: `${utx}:${items.length}`, unsignedTxid: utx, psbtSha256: "f".repeat(64), fee: "100", feeRateMilli: "1000" });
+      return send;
+    };
+    const gift = plan("gift", "gift", `${T(0x41)}:0`, T(0x42), [item]);
+    const child = plan("child", "cpfp", `${T(0x42)}:1`, T(0x43));
+    const other = plan("other", "cpfp", `${T(0x77)}:0`, T(0x78));
+    // The child was signed and held (never broadcast).
+    store.append(child, "signing", { pass: "funding" });
+    store.append(child, "signed", { txid: T(0x43), rawtx: "00", rawtxSha256: createHash("sha256").update(Buffer.from([0])).digest("hex") });
+    assert.throws(() => store.append(child, "released", { proof: { parentReleased: gift } }), /is planned, not released/);
+    assert.throws(() => store.append(child, "released", { proof: { parentReleased: other } }), /not the parent whose change this cpfp spends/);
+    // While the gift is not released, reconcile leaves the held child alone.
+    const before: string[] = [];
+    assert.equal(await reconcile(store, chainRpc({ tip: 110, at: {} }).rpc, (l) => before.push(l)), 0, before.join("\n"));
+    assert.equal(store.send(child)?.state, "parent-missing", "not closed: the parent is only missing, not released");
+    // The gift's funding coin is spent six deep by the release that replaced it: the gift is released.
+    store.append(gift, "released", { proof: { input: `${T(0x41)}:0`, spentBy: T(0x44), height: 101, confirmations: 6 } });
+    assert.throws(() => store.append(gift, "released", { proof: { parentReleased: child } }), /cannot be released/);
+    const { rpc, calls } = chainRpc({ tip: 110, at: {} });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.ok(lines.some((l) => l.startsWith(`released ${child}: its parent ${gift} is released`)), lines.join("\n"));
+    assert.equal(store.send(child)?.state, "released");
+    assert.equal(store.send(other)?.state, "planned", "an unrelated cpfp is untouched");
+    // Only a cpfp is closed through its parent: a release that spends the same change is refused that proof.
+    const rel = plan("rel", "release", `${T(0x42)}:1`, T(0x45));
+    assert.throws(() => store.append(rel, "released", { proof: { parentReleased: gift } }), /only a cpfp is released through its parent/);
+    assert.ok(calls.every((m) => (ENGINE_NODE_METHODS as readonly string[]).includes(m)));
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: a block answer whose confirmations do not match the best chain at that height is not used", async () => {
+  const { parent, child } = cpfpChain();
+  const { rpc } = chainRpc({ tip: 106, at: { [child.txid!]: 101, [parent.txid!]: 101 } });
+  // The node says the send is in the block but with one confirmation too many: the height it implies holds another block.
+  const lying: Rpc = { call: async <T>(m: string, p: unknown[] = []): Promise<T> => {
+    const r = await rpc.call<T>(m, p);
+    const a = r as unknown as { confirmations?: number } | null;
+    return (m === "getrawtransaction" && p.length === 3 && a && typeof a.confirmations === "number" ? { ...a, confirmations: a.confirmations + 1 } : r) as T;
+  } };
+  assert.notEqual((await locate(lying, child, 106, linkedBlocks([parent, child], child))).kind, "block");
+});
+
+test("RPC amounts are read as exact bits, as decimal strings or numbers", () => {
+  assert.equal(amountBits("209.96734556"), 20_996_734_556n);
+  assert.equal(amountBits("0.0001"), 10_000n);
+  assert.equal(amountBits(0.0001), 10_000n);
+  assert.throws(() => amountBits("1.123456789"), /bad amount/);
+  assert.throws(() => amountBits(null), /bad amount/);
+});
+
+/** A ledger in a temp dir with sends moved to broadcast: plan, sign, broadcast. */
+function broadcastLedger(dir: string) {
+  const store = LedgerStore.open(dir, { network: "regtest" });
+  const send = (requestId: string, kind: string, funding: string, txid: string, items: unknown[] = [], extra: Record<string, unknown> = {}) => {
+    const id = sendIdOf(requestId, txid);
+    store.append(id, "planned", { requestId, requestDigest: "d".repeat(64), sendKind: kind, items, funding, change: `${txid}:${items.length}`, unsignedTxid: txid, psbtSha256: "f".repeat(64), fee: "100", feeRateMilli: "1000", ...extra });
+    if (items.length > 0) {
+      store.append(id, "signing", { pass: "holder" });
+      store.append(id, "holder-signed", { psbtSha256: "e".repeat(64) });
+    }
+    store.append(id, "signing", { pass: "funding" });
+    store.append(id, "signed", { txid, rawtx: "00", rawtxSha256: createHash("sha256").update(Buffer.from([0])).digest("hex") });
+    store.append(id, "broadcast", { txid });
+    return id;
+  };
+  return { store, send };
+}
+
+test("reconcile: a release, its cpfp and a cpfp of that, mined in one block without -txindex, are all final after one run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chain-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    // Ledger order is the worst case: the release is looked at first, and only the last cpfp has an unspent output.
+    const rel = send("rel", "release", `${T(0x61)}:0`, T(0x62));
+    const c1 = send("c1", "cpfp", `${T(0x62)}:0`, T(0x63));
+    const c2 = send("c2", "cpfp", `${T(0x63)}:0`, T(0x64));
+    const { rpc, calls, hashReads } = chainRpc({ tip: 110, at: { [T(0x62)]: 101, [T(0x63)]: 101, [T(0x64)]: 101 }, unspent: [`${T(0x64)}:0`] });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
+    for (const id of [rel, c1, c2]) assert.equal(store.send(id)?.state, "final", `${id}: ${lines.join("\n")}`);
+    assert.ok(hashReads.length > 0);
+    const events = readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith(".jsonl"))!), "utf8");
+    assert.ok(!/parent-missing/.test(events), "no parent-missing line is ever written");
+    assert.ok(!lines.some((l) => /cannot say/.test(l)), lines.join("\n"));
+    assert.ok(calls.every((m) => (ENGINE_NODE_METHODS as readonly string[]).includes(m)));
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile without -txindex: a gift replaced in the mempool by its release is conflicted, the release seen", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "replaced-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const item = { inscription: `${T(0x71)}i0`, outpoint: `${T(0x71)}:0`, recipient: "x" };
+    const gift = send("gift", "gift", `${T(0x72)}:0`, T(0x73), [item]);
+    const rel = send("rel", "release", `${T(0x72)}:0`, T(0x74), [], { releases: gift });
+    // The release took the gift's funding coin in the mempool; the gift's item is no longer spent by anything.
+    const { rpc } = chainRpc({ tip: 110, at: {}, mempool: [T(0x74)], unspent: [item.outpoint], mempoolSpent: { [`${T(0x72)}:0`]: T(0x74) } });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.equal(store.send(gift)?.state, "conflicted", lines.join("\n"));
+    assert.equal(store.send(rel)?.state, "seen");
+    // The node not naming the spender changes nothing: spent in the mempool only means the send cannot be in a block.
+    const bare: Rpc = { call: async <R>(m: string, p: unknown[] = []): Promise<R> => {
+      if (m === "gettxspendingprevout") return [] as R;
+      return rpc.call<R>(m, p);
+    } };
+    const g = store.send(gift)!;
+    assert.deepEqual(await locate(bare, { ...g, state: "broadcast" }, 110), { kind: "conflict", input: `${T(0x72)}:0` });
+    assert.deepEqual(await locate(rpc, { ...g, state: "broadcast" }, 110), { kind: "conflict", input: `${T(0x72)}:0`, spentBy: T(0x74) });
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: a height mismatch reads the tip once more before it calls the block off the best chain", async () => {
+  const { parent, child } = cpfpChain();
+  // The node is at 107; the first tip read said 106 (a block arrived in between).
+  const stale = chainRpc({ tip: 107, at: { [child.txid!]: 101, [parent.txid!]: 101 }, unspent: [`${child.txid}:0`], tips: [107] });
+  assert.deepEqual(await locate(stale.rpc, child, 106), { kind: "block", height: 101, blockHash: blockHash(101) });
+  const viaBlock = chainRpc({ tip: 107, at: { [child.txid!]: 101 }, tips: [107] });
+  assert.equal(await inBlock(viaBlock.rpc, child.txid!, blockHash(101), 106), 101);
+  const indexed = chainRpc({ tip: 107, at: { [child.txid!]: 101 }, txindex: true, tips: [107] });
+  assert.deepEqual(await locate(indexed.rpc, child, 106), { kind: "block", height: 101, blockHash: blockHash(101) });
+  // The tip did not move: no second read of the transaction, the mismatch stands.
+  const still = chainRpc({ tip: 106, at: { [child.txid!]: 101 } });
+  const lying: Rpc = { call: async <R>(m: string, p: unknown[] = []): Promise<R> => {
+    const r = await still.rpc.call<R>(m, p);
+    return (m === "getrawtransaction" && p.length === 3 ? { ...(r as object), confirmations: 7 } : r) as R;
+  } };
+  assert.equal(await inBlock(lying, child.txid!, blockHash(101), 106), null);
+  assert.equal(still.calls.filter((m) => m === "getrawtransaction").length, 1);
+});
+
+test("reconcile with -txindex: a block the node names that is not on the best chain at its height is refused", async () => {
+  const { child } = cpfpChain();
+  const { rpc } = chainRpc({ tip: 106, at: { [child.txid!]: 101 }, txindex: true, stale: { 101: T(0x55) } });
+  await assert.rejects(locate(rpc, child, 106), /is in block .* which is not at height 101 of the best chain/);
+  const ok = chainRpc({ tip: 106, at: { [child.txid!]: 101 }, txindex: true });
+  assert.deepEqual(await locate(ok.rpc, child, 106), { kind: "block", height: 101, blockHash: blockHash(101) });
+});
+
+test("reconcile: a block's 'not here' answer is read once per run (the linked walk is not repeated per pass)", async () => {
+  const { parent, child } = cpfpChain("final", 101);
+  const { rpc, calls } = chainRpc({ tip: 110, at: { [parent.txid!]: 101 } });
+  const notHere = new Set<string>();
+  await locate(rpc, child, 110, linkedBlocks([parent, child], child), notHere);
+  const first = calls.filter((m) => m === "getrawtransaction").length;
+  await locate(rpc, child, 110, linkedBlocks([parent, child], child), notHere);
+  assert.equal(calls.filter((m) => m === "getrawtransaction").length - first, 1, "only the mempool read repeats");
+});
+
+test("the explorer's output fact names the mempool spender from the same outspend answer, never a confirmed one", async () => {
+  const base = { version: 2, inputs: [{ txid: T(0x81), vout: 0, script: new Uint8Array(), sequence: 0xfffffffd, witness: [] }], outputs: [{ value: 10_000n, script: new Uint8Array([0x51]) }], locktime: 0 };
+  const txid = txidOfRaw(base);
+  let outspend: unknown = { spent: true, txid: T(0x82), vin: 0, status: { confirmed: false } };
+  let outspendReads = 0;
+  const fetcher = (async (input: string | URL) => {
+    const api = new URL(String(input)).pathname.replace(/^\/api/, "");
+    const r = (body: unknown, json = true) => new Response(json ? JSON.stringify(body) : String(body), { status: 200 });
+    if (api === `/tx/${txid}/hex`) return r(bytesToHex(serializeTx(base)), false);
+    if (api === `/tx/${txid}/status`) return r({ confirmed: true, block_height: 100 });
+    if (api === `/tx/${txid}/outspend/0`) {
+      outspendReads += 1;
+      return r(outspend);
+    }
+    if (api === "/blocks/tip/height") return r(105, false);
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+  const fact = await explorerChain("http://localhost:9", "regtest", fetcher).output(`${txid}:0`);
+  assert.equal(fact.mempoolSpent, true);
+  assert.equal(fact.mempoolSpender, T(0x82));
+  assert.equal(outspendReads, 1);
+  outspend = { spent: true, txid: T(0x82), vin: 0, status: { confirmed: true } };
+  const mined = await explorerChain("http://localhost:9", "regtest", fetcher).output(`${txid}:0`);
+  assert.equal(mined.spent, true);
+  assert.equal(mined.mempoolSpender, undefined, "a confirmed spender is not a mempool spender");
+});
+
+test("reconcile: a chain of six cpfps mined in one block, listed in the worst order, is final after one run (the pass cap is the number of sends)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chain6-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const ids = [send("s0", "release", `${T(0x90)}:0`, T(0x91))];
+    for (let k = 1; k <= 5; k += 1) ids.push(send(`s${k}`, "cpfp", `${T(0x91 + k - 1)}:0`, T(0x91 + k)));
+    const at = Object.fromEntries([0, 1, 2, 3, 4, 5].map((k) => [T(0x91 + k), 101]));
+    const { rpc, hashReads } = chainRpc({ tip: 110, at, unspent: [`${T(0x96)}:0`] });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
+    for (const id of ids) assert.equal(store.send(id)?.state, "final", `${id}: ${lines.join("\n")}`);
+    assert.ok(!/parent-missing/.test(readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith(".jsonl"))!), "utf8")));
+    assert.ok(hashReads.length > 0);
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: a block's miss for one send never hides another send in the same block (the cache key has the txid)", async () => {
+  const notHere = new Set<string>();
+  const { rpc } = chainRpc({ tip: 110, at: { [T(0xa2)]: 101 } });
+  assert.equal(await inBlock(rpc, T(0xa1), blockHash(101), 110, notHere), null);
+  assert.equal(notHere.size, 1);
+  assert.equal(await inBlock(rpc, T(0xa2), blockHash(101), 110, notHere), 101, "the other send in that block is still found");
+  assert.equal(await inBlock(rpc, T(0xa1), blockHash(101), 110, notHere), null);
+});
+
+test("reconcile with -txindex: when the second answer is not in a block, the send is located again from it", async () => {
+  const { child } = cpfpChain();
+  const mempool: string[] = [];
+  const { rpc } = chainRpc({ tip: 106, at: { [child.txid!]: 101 }, txindex: true, stale: { 101: T(0x55) }, mempool });
+  // The node's first answer names a block that is off the best chain; by the time the tip is read again the send is in the mempool.
+  const moving: Rpc = { call: async <R>(m: string, p: unknown[] = []): Promise<R> => {
+    if (m === "getblockchaininfo") mempool.push(child.txid!);
+    return rpc.call<R>(m, p);
+  } };
+  assert.deepEqual(await locate(moving, child, 106), { kind: "mempool" });
+});
+
+
+/** Two sends recorded `confirmed` in block 101, and a ledger to hold them. */
+function confirmedPair(dir: string) {
+  const { store, send } = broadcastLedger(dir);
+  const a = send("a", "release", `${T(0xc1)}:0`, T(0xc2));
+  const b = send("b", "release", `${T(0xc3)}:0`, T(0xc4));
+  for (const [id, txid] of [[a, T(0xc2)], [b, T(0xc4)]]) store.append(id, "confirmed", { txid, height: 101, blockHash: blockHash(101) });
+  return { store, a, b };
+}
+
+test("reconcile: a block replaced between two checks in one run is never recorded final; the second send is reorged", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "reorg-"));
+  try {
+    const { store, a, b } = confirmedPair(dir);
+    const opts = { tip: 107, at: {}, stale: {} as Record<number, string> };
+    const { rpc } = chainRpc(opts);
+    let reads = 0;
+    // The reorg lands right after the first send's check read block 101.
+    const moving: Rpc = { call: async <R>(m: string, p: unknown[] = []): Promise<R> => {
+      const r = await rpc.call<R>(m, p);
+      if (m === "getblockhash" && Number(p[0]) === 101 && (reads += 1) === 1) opts.stale[101] = T(0x55);
+      return r;
+    } };
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, moving, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.equal(store.send(a)?.state, "final", "checked before the reorg, six deep");
+    assert.equal(store.send(b)?.state, "reorged", lines.join("\n"));
+    assert.ok(lines.some((l) => l.startsWith(`reorged ${b}:`)), lines.join("\n"));
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: the depth for final is read live, not from the tip taken at the start of the run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "depth-"));
+  try {
+    const { store, a, b } = confirmedPair(dir);
+    // The run starts at tip 107; by the time the sends are checked the chain is three blocks shorter (a reorg to a shorter best chain).
+    const { rpc } = chainRpc({ tip: 107, at: {}, tips: [107, 103, 103] });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.equal(store.send(a)?.state, "confirmed", "only 3 deep now: not final");
+    assert.equal(store.send(b)?.state, "confirmed");
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: a block found during the run that is replaced before it is written is not recorded confirmed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "found-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const id = send("lone", "release", `${T(0xd1)}:0`, T(0xd2));
+    const opts = { tip: 110, at: { [T(0xd2)]: 101 }, unspent: [`${T(0xd2)}:0`], stale: {} as Record<number, string> };
+    const { rpc } = chainRpc(opts);
+    // Found through its unspent output (reads block 101), then block 101 is replaced before the write.
+    const moving: Rpc = { call: async <R>(m: string, p: unknown[] = []): Promise<R> => {
+      const r = await rpc.call<R>(m, p);
+      if (m === "getrawtransaction" && p.length === 3) opts.stale[101] = T(0x55);
+      return r;
+    } };
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, moving, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.equal(store.send(id)?.state, "broadcast", "not recorded on a replaced block");
+    assert.ok(lines.some((l) => /was replaced during this run/.test(l)), lines.join("\n"));
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: block hashes read in one pass are not trusted in the next", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "passes-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const rel = send("rel", "release", `${T(0xe1)}:0`, T(0xe2));
+    const c1 = send("c1", "cpfp", `${T(0xe2)}:0`, T(0xe3));
+    const c2 = send("c2", "cpfp", `${T(0xe3)}:0`, T(0xe4));
+    const opts = { tip: 104, at: { [T(0xe2)]: 101, [T(0xe3)]: 101, [T(0xe4)]: 101 }, unspent: [`${T(0xe4)}:0`], stale: {} as Record<number, string> };
+    const { rpc } = chainRpc(opts);
+    let settled = 0;
+    // Pass 1 records c2 in block 101. Then block 101 is replaced, but the node still answers for c1 as if it were in the old block.
+    const moving: Rpc = { call: async <R>(m: string, p: unknown[] = []): Promise<R> => {
+      // The one live check of c2 right after it is written sees the old block; every read after it sees the new one.
+      if (store.send(c2)?.state === "confirmed" && m === "getblockhash" && Number(p[0]) === 101 && (settled += 1) > 1) opts.stale[101] = T(0x55);
+      const r = await rpc.call<R>(m, p);
+      if (m === "getrawtransaction" && p.length === 3 && p[0] === T(0xe3) && opts.stale[101]) return { blockhash: p[2], in_active_chain: true, confirmations: 4 } as R;
+      return r;
+    } };
+    const lines: string[] = [];
+    await reconcile(store, moving, (l) => lines.push(l));
+    assert.equal(store.send(c2)?.state, "confirmed");
+    assert.notEqual(store.send(c1)?.state, "confirmed", lines.join("\n"));
+    assert.ok(!lines.some((l) => /was replaced during this run/.test(l)), "the cached hash was dropped, so the old block is not even tried: " + lines.join("\n"));
+    void rel;
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: each height's block hash is read once per pass, however many sends walk it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "walk-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const p1 = send("p1", "release", `${T(0xf1)}:0`, T(0xf2));
+    const p2 = send("p2", "release", `${T(0xf3)}:0`, T(0xf4));
+    for (const [id, txid] of [[p1, T(0xf2)], [p2, T(0xf4)]]) store.append(id, "confirmed", { txid, height: 101, blockHash: blockHash(101) });
+    send("c1", "cpfp", `${T(0xf2)}:0`, T(0xf5));
+    send("c2", "cpfp", `${T(0xf4)}:0`, T(0xf6));
+    // Both children are nowhere: each walks 101..110.
+    const { rpc, hashReads } = chainRpc({ tip: 110, at: { [T(0xf2)]: 101, [T(0xf4)]: 101 } });
+    await reconcile(store, rpc, () => {});
+    for (let h = 102; h <= 110; h += 1) assert.equal(hashReads.filter((x) => x === h).length, 1, `height ${h}: ${hashReads.join(",")}`);
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: a confirmed send whose block is above a shorter best chain is reorged, not an error", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "short-"));
+  try {
+    const { store, a } = confirmedPair(dir);
+    // The best chain is now at 100: asking for the hash at 101 is "out of range", as on a real node.
+    const { rpc } = chainRpc({ tip: 100, at: {}, fail: (m, p) => { if (m === "getblockhash" && Number(p[0]) > 100) throw Object.assign(new Error("getblockhash failed: Block height out of range"), { code: -8 }); } });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.ok(lines.some((l) => l.startsWith(`reorged ${a}:`)), lines.join("\n"));
+    assert.notEqual(store.send(a)?.state, "confirmed");
+    assert.notEqual(store.send(a)?.state, "final");
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reconcile: the note for a send the node cannot place without -txindex names how to record a spend", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "unknown-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const id = send("lone", "release", `${T(0xb1)}:0`, T(0xb2));
+    // Its input is gone from the chain and the mempool, it is nowhere, and the node has no -txindex.
+    const { rpc } = chainRpc({ tip: 110, at: {} });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 0, lines.join("\n"));
+    assert.equal(store.send(id)?.state, "broadcast", "left as it is");
+    const note = lines.find((l) => l.startsWith(`send ${id}:`)) ?? "";
+    assert.match(note, new RegExp(`Left as broadcast\\. If another transaction spent that input, record it with \`release --send ${id} --spent-by TXID --block HASH\``), note);
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** An error as the node's client makes it. */
+const rpcErr = (message: string, code: unknown = null) => Object.assign(new Error(message), { code });
+
+test("reconcile: only the node's exact out-of-range answer counts as a replaced block; any other getblockhash error is reported", async () => {
+  // The match is exact: no prefix, suffix, other case or whitespace, and only the number -8 (never the string "-8").
+  const others: [string, unknown][] = [
+    ["getblockhash failed: HTTP 500 out of range", null],
+    ["getblockhash failed: Block height out of range", null],
+    ["getblockhash failed: Block height out of range", -1],
+    ["getblockhash failed: proxy says Block height out of range", -8],
+    ["getblockhash failed: connect ECONNRESET", null],
+    ["getblockhash failed: Block height out of range.", -8],
+    ["getblockhash failed: Block height out of range at height 5", -8],
+    ["getblockhash failed: block height out of range", -8],
+    ["getblockhash failed: Block height out of range ", -8],
+    ["getblockhash failed: Block height out of range", "-8"],
+    ["getblockhash failed: Invalid parameter", -8],
+  ];
+  for (const [message, code] of others) {
+    const dir = mkdtempSync(join(tmpdir(), "range-"));
+    try {
+      const { store, a } = confirmedPair(dir);
+      const { rpc } = chainRpc({ tip: 107, at: {}, fail: (m) => { if (m === "getblockhash") throw rpcErr(message, code); } });
+      const lines: string[] = [];
+      assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 1, `${message} (${JSON.stringify(code)}): ${lines.join("\n")}`);
+      assert.ok(lines.some((l) => l.startsWith(`ERROR send ${a}: ${message}`)), lines.join("\n"));
+      assert.equal(store.send(a)?.state, "confirmed", "not reorged on an error");
+      store.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  // A block found during the run: the same error there is reported too, and nothing is recorded.
+  const dir = mkdtempSync(join(tmpdir(), "range2-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    const id = send("lone", "release", `${T(0xd1)}:0`, T(0xd2));
+    let seen = 0;
+    const { rpc } = chainRpc({ tip: 110, at: { [T(0xd2)]: 101 }, unspent: [`${T(0xd2)}:0`], fail: (m, p) => { if (m === "getblockhash" && Number(p[0]) === 101 && (seen += 1) > 1) throw rpcErr("getblockhash failed: HTTP 500 out of range"); } });
+    const lines: string[] = [];
+    assert.equal(await reconcile(store, rpc, (l) => lines.push(l)), 1, lines.join("\n"));
+    assert.equal(store.send(id)?.state, "broadcast");
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the node client keeps the RPC error code, and a real -8 answer from a node-like server is the exact one reconcile accepts", async () => {
+  const answer = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+  const real = globalThis.fetch;
+  try {
+    globalThis.fetch = answer(500, { result: null, error: { code: -8, message: "Block height out of range" }, id: 1 });
+    const e = await httpRpc("http://127.0.0.1:1/", { user: "user", password: "secret-value" }).call("getblockhash", [999999]).then(() => null, (x: Error & { code?: unknown }) => x);
+    assert.equal(e?.message, "getblockhash failed: Block height out of range");
+    assert.equal(e?.code, -8);
+    globalThis.fetch = answer(500, { result: null, error: { code: -1, message: "out of range" }, id: 1 });
+    const o = await httpRpc("http://127.0.0.1:1/", { user: "user", password: "secret-value" }).call("getblockhash", [1]).then(() => null, (x: Error & { code?: unknown }) => x);
+    assert.equal(o?.code, -1);
+    // A code that is not a JSON number is not kept, and not coerced: the string "-8" is no -8.
+    globalThis.fetch = answer(500, { result: null, error: { code: "-8", message: "Block height out of range" }, id: 1 });
+    const t = await httpRpc("http://127.0.0.1:1/", { user: "user", password: "secret-value" }).call("getblockhash", [999999]).then(() => null, (x: Error & { code?: unknown }) => x);
+    assert.equal(t?.message, "getblockhash failed: Block height out of range");
+    assert.equal(t?.code, null);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("reconcile: the check before a new confirmed reads the tip before the block hash, as settle does", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "order-"));
+  try {
+    const { store, send } = broadcastLedger(dir);
+    send("lone", "release", `${T(0xd1)}:0`, T(0xd2));
+    const { rpc, calls } = chainRpc({ tip: 110, at: { [T(0xd2)]: 101 }, unspent: [`${T(0xd2)}:0`] });
+    await reconcile(store, rpc, () => {});
+    // Before the write: tip, hash; then settle reads the tip and the hash again.
+    assert.deepEqual(calls.slice(-4), ["getblockchaininfo", "getblockhash", "getblockchaininfo", "getblockhash"], calls.join(","));
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

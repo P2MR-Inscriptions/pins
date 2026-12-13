@@ -125,6 +125,7 @@ export function explorerChain(base: string, network: Network, fetcher: typeof fe
         exists: true,
         spent: spend.spent && spend.status?.confirmed === true,
         mempoolSpent: spend.spent && spend.status?.confirmed !== true,
+        ...(spend.spent && spend.status?.confirmed !== true && typeof spend.txid === "string" ? { mempoolSpender: spend.txid } : {}),
         value: tx.outputs[vout].value,
         scriptHex: Array.from(tx.outputs[vout].script, (b) => b.toString(16).padStart(2, "0")).join(""),
         confirmations,

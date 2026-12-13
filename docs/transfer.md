@@ -123,15 +123,71 @@ first, as `!!! OVERRIDE: … !!!`.
 `reconcile` handles each send on its own (an RPC error is reported and the others go on; the exit code is then 1). A
 confirmed send is checked again at its recorded height: if the block hash there changed, it records `reorged`; it
 records `final` only with the same block hash and 6 confirmations. It finds a send in the mempool
-(`getmempoolentry`) or in a block through one of its own unspent outputs (`gettxout`, then `getrawtransaction` with the
-block hash), so no `-txindex` is needed. When an input is gone and the send is nowhere, it records `conflicted`, or
-`parent-missing` for a CPFP whose parent left the mempool. Only a confirmed send whose outputs are all spent needs
-`-txindex` to be found; without it, that send stays as it is. `release --spent-by TXID --block HASH` reads the
-conflicting transaction in that block, so it needs no `-txindex` either.
+(a verbose `getrawtransaction` without a block hash) or in a block through one of its own unspent outputs (`gettxout`,
+then `getrawtransaction` with the block hash, whose confirmations give the height, checked with `getblockhash`), so no
+`-txindex` is needed. The engine calls only the node methods in `ENGINE_NODE_METHODS` (`node/reads-node.ts`), so a
+login whose `rpcwhitelist` has those is enough. When an input is gone and the send is nowhere, it records `conflicted`, or
+`parent-missing` for a CPFP whose parent left the mempool and is not a confirmed send of the ledger. An input that is
+spent in the mempool but still unspent in the chain (`gettxout` with and without the mempool) means the send cannot be
+in a block: it is `conflicted` (the spender named from `gettxspendingprevout`), with or without `-txindex`; this is how
+a send replaced by its release is recorded on a node without `-txindex`. A send whose
+outputs are all spent is looked up in the blocks of its linked confirmed sends (its parent and its children), then at
+every height from its parent's block to its child's (from the parent's block to the tip, or up to the child's block,
+when only one is known; at most 1000 heights per send), which needs no `-txindex`. A block's "not in this block" answer
+is remembered for the rest of the run, and so is each height's block hash, which is forgotten at the start of every pass and
+when the tip is read again after a height mismatch. The walk costs at most one `getblockhash` per height per pass and one
+`getrawtransaction` per height and send per run. These cached hashes only find a block: before `reconcile` records
+`confirmed` or `final`, it reads the tip and the block hash at that height from the node again (the tip first), so a
+block replaced during the run is never recorded, a `confirmed` send whose block was replaced is recorded `reorged`, and
+`final` (never re-checked) is only written on a block that was on the best chain at that moment. A best chain shorter
+than that height counts as replaced only when `getblockhash` gives the node's own answer for it (RPC error -8, "Block
+height out of range"); any other error is reported and `reconcile` exits 1. A send can only be found through a linked
+send already recorded confirmed, so `reconcile` repeats its pass while the previous pass recorded a new confirmation (at
+most once per send), and writes `parent-missing` only after the last pass: one run settles a release and a chain of
+CPFPs mined together. When the height a block answer implies holds another block, the tip and the answer are read once
+more (a block may have arrived); only a second mismatch is reported (with `-txindex`) or read as "not in this block". A
+linked block that is no longer on the best chain is never used, and a parent counts as confirmed only while its recorded
+block is still on the best chain. Only the node's "not found in the provided block" and "block not available" answers
+are read as "not in this block"; any other error is reported. Only a confirmed send whose outputs are all spent needs
+`-txindex` to be found; without it, that send stays as it is and `reconcile` says so. If another transaction spent one
+of its inputs, record that with `release --send SEND --spent-by TXID --block HASH` once that spend is 6 blocks deep.
+`release --spent-by TXID --block HASH` reads the conflicting transaction in that block, so it needs no `-txindex`
+either.
 
-A CPFP plan spends the change of a send still in the mempool, which no indexer has seen yet. P14 accepts that one case
-with a warning: the coin is the recorded change of a send this ledger verified (P17: every item bit lands in an item
-output) and that send is `broadcast` or `seen`. Any other funding coin the indexer does not know is refused.
+A CPFP plan spends the change of a send still in the mempool, which no indexer has seen yet. The server checks that
+one output against its ledger and its node (`pending-change.ts`), and P14 (with a warning) and P18 then accept it only
+when all of these hold:
+
+- the ledger has exactly one send in `broadcast` or `seen` whose change is this outpoint, with its txid, its raw
+  transaction and that transaction's sha256 recorded and in agreement, and (for a send with items) its holder pass; on
+  mainnet, the operator's verified-b verdict for that raw transaction must be recorded too (a send that someone else
+  broadcast can reach `seen` with only verified-a, and is not accepted as a parent);
+- the recorded raw transaction is the planned one, read from its bytes: its inputs are the recorded items in order and
+  then the recorded funding coin, output `i` pays the recipient of item `i`, and the outpoint is the last output, right
+  after one output per item (output 0 of a release or a cpfp), and pays the funding address; the coin's value is read
+  from these bytes, and P14 refuses a node that reports another value;
+- one `getrawtransaction` call (verbose, no block hash) shows the send in the node's mempool, not in a block, with
+  bytes that hash to the same txid. The txid commits to every input and output, so only the witness may differ, and a
+  copy with another witness is accepted.
+
+Why this is enough, by induction on the chain of unconfirmed parents. A gift, move or release parent spent a confirmed
+funding coin that P14 checked on indexed data, and P18 put every item bit at offset 0 of its own item output, so its
+change holds only funding bits. A cpfp parent spent a pending change that passed this same check, and has one output,
+so its change holds only the bits of that clean input. A CPFP of a CPFP is therefore supported: each link is checked
+on its own, and since a transaction cannot stay in the mempool without its unconfirmed ancestors, the node check
+covers the chain. Any other funding coin the indexer does not know is refused, including an item output of the same
+send; the refusal names the failed condition in the P14 message.
+
+The check is not atomic with the broadcast: the parent can leave the mempool, be replaced or confirm after it. So
+`broadcast` runs the same check again (P14 is in its re-check list), and a parent that is gone, replaced or confirmed
+refuses the child before anything is sent. If the parent disappears after that, the node rejects the child (missing
+inputs) and nothing is lost; `reconcile` then records `parent-missing`. A node error (unreachable, login refused) is
+reported as such and also refuses.
+
+The operator side does not use this exception. `verify-psbt` checks a CPFP of a pending change only with
+`--facts traced` and `--ledger-copy`: the trace finds the parent in the ledger copy, re-checks its shape, its funding
+input and that the change overlaps only that input, and needs the explorer to serve the parent from its mempool. In
+`--facts indexer` mode the indexer does not know the coin, and `verify-psbt` refuses.
 
 `--funding-allow FILE` (testnet4 and regtest only; refused on mainnet) replaces the policy's funding coins. Its sha256
 is printed and bound into the verdict; pass it to `attest` with `--funding-allow-sha256`. Item labels in the printout
@@ -144,8 +200,33 @@ exactly, or `verify-psbt` refuses.
 
 Running `plan` again with the same request rebuilds the PSBT from fresh facts, checks it against the recorded hash and
 rewrites the file (for a lost file); if the chain changed, void the send and plan a new request. `--releases SEND` is
-only for a release request and must name a send that is signed or later and not settled, with the same funding coin;
-`--accelerates SEND` is only for a cpfp request and must name a send waiting in the mempool whose change it spends.
+only for a release request and must name a send that is signed or later and not settled, with the same funding coin.
+When that send is already in the mempool, its funding coin is spent there, and P13 would refuse it as spent. The
+release may then replace it (with a higher fee), under these conditions only (`checkReplacedSpend` in
+`pending-change.ts`, checked at `plan` and again at `broadcast`): the release names the send with `--releases`, the
+send is `broadcast` or `seen` and its funding coin is this one, its recorded raw transaction and sha256 agree and spend
+this coin as their last input, and the node's `gettxspendingprevout` names that transaction as the coin's spender (or,
+at a repeated broadcast, this release). P13 then shows a warning instead of "spent". Any other mempool spender, a
+confirmed spend, or a node error still refuses. The coin itself is a confirmed coin, so P13's confirmation, script and
+value checks and P14's indexed check still apply, and a release has no item inputs: no P2MR Inscription bit can reach
+its fee. The replaced send leaves the mempool and `reconcile` records it `conflicted`; once the release has 6 confirmations,
+`release --send <replaced> --spent-by <release txid> --block <hash>` records it `released`, and its items can be planned
+again. A child already signed on the replaced send's change is refused at `broadcast` (P14: its parent is not in the
+mempool); once the replaced send is `released`, `reconcile` closes that child as `released` too (proof
+`parentReleased`: the coin it spends can never exist). A stuck stand-alone release (one that released nothing in the
+mempool) can be replaced the same way by a release that names it with `--releases`. A release that itself replaced a
+send cannot be replaced: the send it replaced is still a live `conflicted` send that reserves the same funding coin, so
+`plan` refuses a second release of that coin. Accelerate such a release with a CPFP of its change instead
+(`--accelerates <release>`); its change is the one output of the release, which the CPFP check above accepts. On the
+operator's computer, `verify-psbt` makes the same check
+from its `--ledger-copy` (the send that the copy's planned release for this request names with `--releases`) and the
+spender that the facts' own explorer answer named for the coin (unconfirmed only, no second read); without a
+ledger copy, or without a planned release for the request in it, the coin stays "spent". The ledger copy is read once
+and must end at `--ledger-head` in both facts modes. On regtest there is no official explorer: give `--explorer`.
+
+`--accelerates SEND` is optional and only for a cpfp request; when given, it must name the one send waiting in the
+mempool whose change the request spends, and the ledger records it as the link. Without it the parent is still found
+by its change, under the same checks.
 
 RPC credentials are never taken as arguments: any RPC flag naming a user, password, auth, login, token or cookie value
 (`--rpc-user`, `--rpcpassword`, `--rpc-auth`, ...), an RPC URL with a user or password in it, and single-dash forms
@@ -184,7 +265,7 @@ such as `-rpcpassword=...` are refused without echoing the value. Use `QBIT_RPC_
 | Indexer standards (P1), one tip (P2) | indexer | not observed: reported as "not checked by this source", checked on the server | indexer |
 | Items: place, offset 0, sole occupant (P6, P7) | node + indexer | traced (fail closed) | explorer + indexer |
 | Whole holder list (P3) | indexer | not observed: this send's items and the canaries are traced; the rest is checked on the server | indexer |
-| Funding coin holds no P2MR Inscription (P14) | indexer | traced through its ancestry (fail closed) | indexer |
+| Funding coin holds no P2MR Inscription (P14) | indexer, or the checked pending change for a CPFP | traced through its ancestry (fail closed) | indexer |
 | Other coins at the funding address (P14, a warning) | indexer | not observed, checked on the server | indexer |
 
 The known-answer check (P3) rests on the allow-list snapshot, built once at freeze from the collection's genesis and

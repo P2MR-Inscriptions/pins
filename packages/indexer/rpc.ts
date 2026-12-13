@@ -26,10 +26,13 @@ export type RpcAuth = { user: string; password: string; allowInsecureHttp?: bool
  */
 export class RpcError extends Error {
   readonly retry: boolean;
-  constructor(message: string, retry = true) {
+  /** The node's RPC error code (`error.code` of its answer), when the node gave one. */
+  readonly code: number | null;
+  constructor(message: string, retry = true, code: number | null = null) {
     super(message);
     this.name = "RpcError";
     this.retry = retry;
+    this.code = code;
   }
 }
 
@@ -171,13 +174,13 @@ export async function rpcCall(url: string, auth: RpcAuth, method: string, params
     const why = named.name === "TimeoutError" ? `timed out after ${RPC_TIMEOUT_MS / 1000} s` : named.cause?.code ?? named.cause?.message ?? named.message ?? "no response";
     throw new RpcError(`${method} failed: ${redactSecrets(why, secrets)}`);
   }
-  let body: { result?: unknown; error?: { message?: string } | null } | undefined;
+  let body: { result?: unknown; error?: { message?: string; code?: unknown } | null } | undefined;
   try {
     body = JSON.parse(quoteRpcAmounts(text)) as typeof body;
   } catch {
     body = undefined;
   }
-  if (body && typeof body === "object" && body.error) throw new RpcError(`${method} failed: ${redactSecrets(body.error.message || "RPC error", secrets)}`);
+  if (body && typeof body === "object" && body.error) throw new RpcError(`${method} failed: ${redactSecrets(body.error.message || "RPC error", secrets)}`, true, typeof body.error.code === "number" ? body.error.code : null);
   if (response.status === 401) {
     // A cookie changes when the node restarts, and the next call reads the new one. A wrong password stays wrong.
     throw new RpcError(`${method} failed: HTTP 401 (credentials rejected)`, cookie);

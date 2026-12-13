@@ -260,9 +260,29 @@ async function verifyPsbt(flag: Flags, out: (line: string) => void, fetcher: typ
   }
   // With the operator's ledger copy, rows it shows as sent are no longer expected at the holder address (P3).
   let sentView = null;
+  let copySends: Map<string, Send> | null = null;
   if (typeof flag["ledger-copy"] === "string") {
     const { sends } = replay(readFileSync(flag["ledger-copy"], "utf8").split("\n").filter((l) => l.length > 0));
+    copySends = sends;
     sentView = { ...EMPTY_LEDGER_VIEW, sentItem: viewOf(sends).sentItem };
+  }
+  // A release that replaces a send stuck in the mempool: the same narrow check as the server's, from the operator's
+  // ledger copy and the explorer's spender of the coin. Without a ledger copy the coin stays "spent".
+  if (request.kind === "release" && facts.funding?.exists && !facts.funding.spent && facts.funding.mempoolSpent) {
+    const all = copySends ? [...copySends.values()] : [];
+    const live = all.filter((s) => (s.state === "broadcast" || s.state === "seen") && s.funding === request.funding && s.sendKind !== "release");
+    const explorer = typeof flag.explorer === "string" ? flag.explorer : OFFICIAL_EXPLORERS[pf.network];
+    const replaced = !copySends
+      ? { refused: "verify-psbt needs --ledger-copy to check the send this release replaces" }
+      : !explorer
+        ? { refused: "no explorer to read the coin's spender" }
+        : await checkReplacedSpend(request, live.length === 1 ? live[0] : null, undefined, async (outpoint) => {
+            const { txid, vout } = parseOutpoint(outpoint);
+            const spend = await explorerTxs(explorer, fetcher).outspend(txid, vout);
+            return spend.spent && spend.status?.confirmed !== true && typeof spend.txid === "string" ? spend.txid : null;
+          });
+    if ("parent" in replaced) facts.fundingReplaces = replaced;
+    else facts.fundingReplacesRefused = replaced.refused;
   }
   // Labels shown to the operator come from the pinned policy, never from the request or bundle.
   for (const item of request.items) {

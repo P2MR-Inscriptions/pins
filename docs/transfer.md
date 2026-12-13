@@ -185,7 +185,8 @@ at a repeated broadcast, this release). P13 then shows a warning instead of "spe
 confirmed spend, or a node error still refuses. The coin itself is a confirmed coin, so P13's confirmation, script and
 value checks and P14's indexed check still apply, and a release has no item inputs: no P2MR Inscription bit can reach
 its fee. A child already signed on the replaced send's change is then refused at `broadcast` (P14: its parent is not
-in the mempool).
+in the mempool). On the operator's computer, `verify-psbt` makes the same check from its `--ledger-copy` (the one live send
+with this funding coin) and the explorer's spender of the coin; without a ledger copy the coin stays "spent".
 
 `--accelerates SEND` is optional and only for a cpfp request; when given, it must name the one send waiting in the
 mempool whose change the request spends, and the ledger records it as the link. Without it the parent is still found

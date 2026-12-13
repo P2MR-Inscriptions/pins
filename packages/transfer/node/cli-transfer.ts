@@ -321,11 +321,25 @@ async function verifyPsbt(flag: Flags, out: (line: string) => void, fetcher: typ
   return 0;
 }
 
-/** Mempool reads for a CPFP parent. Any error reads as "not there", so the change stays unknown and is refused. */
-function mempoolReads(rpc: Rpc): MempoolReads {
+/**
+ * The mempool read for a CPFP parent: one verbose `getrawtransaction` without a block hash, so the bytes and the
+ * "not in a block" answer come from the same moment. A node without `-txindex` answers -5 for a transaction that is not
+ * in its mempool; with `-txindex` a mined one comes back with a block hash. Both read as absent. Any other failure
+ * (transport, login, timeout) is reported as an error. Every case but "in the mempool" refuses.
+ */
+export function mempoolReads(rpc: Rpc): MempoolReads {
   return {
-    inMempool: (txid) => rpc.call("getmempoolentry", [txid]).then(() => true, () => false),
-    rawHex: (txid) => rpc.call<string>("getrawtransaction", [txid, false]).then((hex) => (typeof hex === "string" ? hex : null), () => null),
+    mempoolTx: async (txid) => {
+      let answer: { hex?: unknown; blockhash?: unknown; confirmations?: unknown } | null;
+      try {
+        answer = await rpc.call<{ hex?: unknown; blockhash?: unknown; confirmations?: unknown } | null>("getrawtransaction", [txid, true]);
+      } catch (error) {
+        return notInMempool(error) ? { state: "absent", why: "the node does not have it" } : { state: "error", message: (error as Error).message };
+      }
+      if (!answer || typeof answer.hex !== "string") return { state: "error", message: "the node answered without the raw transaction" };
+      if (answer.blockhash !== undefined || (typeof answer.confirmations === "number" && answer.confirmations > 0)) return { state: "absent", why: "it is in a block" };
+      return { state: "mempool", hex: answer.hex };
+    },
   };
 }
 
@@ -375,7 +389,10 @@ export async function run(args: string[], out: (line: string) => void = console.
       if (request.kind === "cpfp" && !facts.fundingIndexed?.known) {
         const pending = await checkPendingChange(request, pendingParent(store.all(), request.funding), coinOfKey(request.fundingKey, request.network).scriptHex, mempoolReads(rpc));
         if ("indexed" in pending) facts.fundingPendingChange = pending;
-        else out(`pending change not trusted: ${pending.refused}`);
+        else {
+          facts.fundingPendingRefused = pending.refused;
+          out(`pending change not trusted: ${pending.refused}`);
+        }
       }
       return facts;
     };
@@ -409,6 +426,7 @@ export async function run(args: string[], out: (line: string) => void = console.
         const accelerates = typeof flag.accelerates === "string" ? flag.accelerates : undefined;
         if (flag.releases !== undefined && (request.kind !== "release" || releases === undefined)) throw new Error("--releases SEND is only for a release request");
         if (flag.accelerates !== undefined && (request.kind !== "cpfp" || accelerates === undefined)) throw new Error("--accelerates SEND is only for a cpfp request");
+        if (accelerates !== undefined && pendingParent(store.all(), request.funding)?.sendId !== accelerates) throw new Error(`--accelerates ${accelerates} must name the one send waiting in the mempool whose change ${request.funding} is`);
         const facts = await freshFacts(request, rpcFor());
         const result = planTransfer(request, facts, pf.policy, store.view(releases));
         if (!show(result.problems, out) || !result.ok) return 1;

@@ -8,6 +8,7 @@
  * its newline), 64 zeros for the first. `kind` is the event name; the kind of the send is `sendKind`.
  */
 import { bytesToHex } from "@qbit-oss/protocol";
+import { pendingParent } from "./pending-change.ts";
 import { canonicalDigest, sha256 } from "./tx.ts";
 import type { Kind, LedgerView, TransferItem } from "./types.ts";
 
@@ -315,7 +316,7 @@ export function viewOf(sends: Map<string, Send>, except?: string): LedgerView {
       return s ? { sendId: s.sendId, state: s.state } : null;
     },
     pendingChange: (outpoint) => {
-      const s = all.find((x) => (x.state === "broadcast" || x.state === "seen") && x.change === outpoint);
+      const s = pendingParent(all, outpoint);
       return s ? { sendId: s.sendId, state: s.state } : null;
     },
   };

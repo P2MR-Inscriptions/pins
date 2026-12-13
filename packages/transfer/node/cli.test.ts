@@ -49,6 +49,8 @@ function world(net: Net) {
   const seed = add(mk([{ txid: filler(0x30), vout: 0 }], [{ value: 900_000n, script: F.scriptHex }]), 80);
   const fund = add(mk([{ txid: seed.txid, vout: 0 }], [250_000n, 250_000n, 250_000n].map((value) => ({ value, script: F.scriptHex }))), 82);
   const mempool = new Set<string>();
+  /** Test switches for the mempool read: an RPC failure, or other bytes served for a txid. */
+  const node = { fail: null as string | null, serve: new Map<string, string>(), sent: 0 };
   const state = { tip: 100 };
   const spentBy = (txid: string, vout: number): { txid: string; vin: number } | null => {
     for (const t of txs.values()) {
@@ -61,7 +63,9 @@ function world(net: Net) {
   const items = reveals.map((r, i) => ({ inscription: `${r.txid}i0`, outpoint: `${r.txid}:0`, label: `Item ${i + 1}` }));
   const indexedRows = (outpoint: string) => {
     const [txid, vout] = outpoint.split(":");
-    if (spentBy(txid, Number(vout))) return [];
+    // The indexer sees blocks only: a spend still in the mempool does not move the item yet.
+    const s = spentBy(txid, Number(vout));
+    if (s && height.has(s.txid)) return [];
     const item = items.find((x) => x.outpoint === outpoint);
     return item ? [{ id: item.inscription, location: { state: "located", offset: 0, txid, vout: Number(vout) } }] : [];
   };
@@ -76,6 +80,8 @@ function world(net: Net) {
       let m = /^\/output\/([0-9a-f]{64}:\d+)$/.exec(p);
       if (m) {
         const offset = Number(url.searchParams.get("offset") ?? 0);
+        // An output of a transaction that is only in the mempool is not indexed yet.
+        if (!height.has(m[1].split(":")[0])) return json({ known: false, inscriptions: [], total: 0 });
         return json({ known: true, inscriptions: offset > 0 ? [] : indexedRows(m[1]), total: indexedRows(m[1]).length });
       }
       m = /^\/inscription\/([0-9a-f]{64}i\d+)$/.exec(p);
@@ -133,6 +139,7 @@ function world(net: Net) {
           return [{ allowed: true, vsize: raw.length, fees: { base: Number(fee) / 1e8 } }] as T;
         }
         case "sendrawtransaction": {
+          node.sent += 1;
           const tx = parseRawTx(hexBytes(a));
           txs.set(tx.txid, tx);
           mempool.add(tx.txid);
@@ -142,6 +149,9 @@ function world(net: Net) {
           if (mempool.has(a)) return {} as T;
           throw new Error("getmempoolentry failed: Transaction not in mempool");
         case "getrawtransaction": {
+          if (node.fail) throw new Error(node.fail);
+          if (b && mempool.has(a) && !height.has(a)) return { hex: node.serve.get(a) ?? bytesToHex(serializeTx(txs.get(a)!)), txid: a } as T;
+          if (!height.has(a) && !mempool.has(a)) throw new Error("getrawtransaction failed: No such mempool transaction. Use -txindex or provide a block hash to enable blockchain transaction queries.");
           if (!height.has(a)) throw new Error("getrawtransaction failed: No such mempool or blockchain transaction");
           return { blockhash: blockHash(height.get(a)!), confirmations: confs(a), vin: txs.get(a)!.inputs.map((x) => ({ txid: x.txid, vout: x.vout })) } as T;
         }
@@ -159,7 +169,7 @@ function world(net: Net) {
     mempool.delete(txid);
     height.set(txid, state.tip);
   };
-  return { H, F, items, fund, fetcher, rpc, state, mine, add, txs };
+  return { H, F, items, fund, fetcher, rpc, state, mine, add, txs, mempool, node };
 }
 
 async function cli(args: string[], deps: { fetcher: typeof fetch; rpc?: Rpc }): Promise<{ code: number; lines: string[] }> {
@@ -302,3 +312,101 @@ for (const net of ["regtest", "mainnet"] as Net[]) {
     }
   });
 }
+
+test("CLI cpfp of a send in the mempool: plan and broadcast re-check the parent on the node (evicted, replaced, other bytes, RPC down)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cli-cpfp-"));
+  try {
+    const net = "regtest";
+    const w = world(net);
+    const recipients = [p2mrAddressFromPubkey(otherPair.publicKey, net), p2mrAddressFromPubkey(new Uint8Array(otherPair.publicKey).reverse(), net)];
+    const policyFile = join(dir, "policy.json");
+    writeFileSync(policyFile, JSON.stringify({
+      network: net, holderKey, fundingKey, recordTxids: ["7".repeat(64)], attestationKey: "00".repeat(32),
+      allow: w.items.map((x) => ({ inscription: x.inscription, outpoint: x.outpoint, contentType: "image/png", value: "10000", label: x.label })),
+      expectedHeld: w.items.map((x) => ({ inscription: x.inscription, outpoint: x.outpoint })),
+      fundingAllow: [0, 1, 2].map((v) => `${w.fund.txid}:${v}`),
+    }));
+    const server = ["--policy", policyFile, "--ledger", join(dir, "ledger"), "--rpc", "http://127.0.0.1:1", "--indexer", "http://indexer.test"];
+    const deps = { fetcher: w.fetcher, rpc: w.rpc };
+    const ok = async (args: string[]) => {
+      const r = await cli(args, deps);
+      assert.equal(r.code, 0, r.lines.join("\n"));
+      return r;
+    };
+    // The parent: a gift of both items, signed and broadcast (regtest has no verdict gates).
+    writeFileSync(join(dir, "gift.json"), JSON.stringify({ requestId: "g-1", network: net, kind: "gift", items: w.items.map((x, i) => ({ ...x, recipient: recipients[i] })), funding: `${w.fund.txid}:0`, feeRateMilli: "1000" }));
+    const plan = await ok(["plan", ...server, "--request", join(dir, "gift.json"), "--out", join(dir, "out")]);
+    const gift = pick(plan.lines, "send");
+    await ok(["signing", ...server, "--send", gift, "--pass", "holder"]);
+    const pass1 = signInputs(readPsbt(readFileSync(pick(plan.lines, "psbt"))), [0, 1], holderPair, coinOfKey(holderKey, net));
+    writeFileSync(join(dir, "g1.psbt"), serializePsbt(pass1));
+    await ok(["holder-signed", ...server, "--send", gift, "--psbt", join(dir, "g1.psbt")]);
+    await ok(["signing", ...server, "--send", gift, "--pass", "funding"]);
+    writeFileSync(join(dir, "g2.psbt"), serializePsbt(finalizeP2mrPsbt(signInputs(pass1, [2], fundingPair, coinOfKey(fundingKey, net)))));
+    await ok(["signed", ...server, "--send", gift, "--psbt", join(dir, "g2.psbt")]);
+    const parentTxid = pick((await ok(["broadcast", ...server, "--send", gift])).lines, "broadcast");
+    const change = `${parentTxid}:2`;
+    // A child on the change, and a grandchild on the child's change: each is planned, signed and broadcast in turn.
+    const cpfpOn = async (id: string, funding: string) => {
+      writeFileSync(join(dir, `${id}.json`), JSON.stringify({ requestId: id, network: net, kind: "cpfp", items: [], funding, feeRateMilli: "5000" }));
+      const p = await cli(["plan", ...server, "--request", join(dir, `${id}.json`), "--out", join(dir, "out")], deps);
+      return p;
+    };
+    const signCpfp = async (p: { lines: string[] }) => {
+      const send = pick(p.lines, "send");
+      await ok(["signing", ...server, "--send", send, "--pass", "funding"]);
+      writeFileSync(join(dir, `${send}.psbt`), serializePsbt(finalizeP2mrPsbt(signInputs(readPsbt(readFileSync(pick(p.lines, "psbt"))), [0], fundingPair, coinOfKey(fundingKey, net)))));
+      await ok(["signed", ...server, "--send", send, "--psbt", join(dir, `${send}.psbt`)]);
+      return send;
+    };
+    const child = await cpfpOn("c-1", change);
+    assert.equal(child.code, 0, child.lines.join("\n"));
+    assert.ok(child.lines.some((l) => /P14 .*unconfirmed change of send/.test(l) || /unconfirmed change of send/.test(l)), child.lines.join("\n"));
+    const childSend = await signCpfp(child);
+    const refusedBroadcast = async (reason: RegExp) => {
+      const before = w.node.sent;
+      const r = await cli(["broadcast", ...server, "--send", childSend], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+      assert.notEqual(r.code, 0, r.lines.join("\n"));
+      assert.ok(r.lines.some((l) => reason.test(l)), `${reason}:\n${r.lines.join("\n")}`);
+      assert.equal(w.node.sent, before, "nothing was sent");
+    };
+    // The node is down or refuses the login: refused, and the reason says so.
+    w.node.fail = "connect ECONNREFUSED 127.0.0.1:1";
+    await refusedBroadcast(/could not be read .*ECONNREFUSED/);
+    w.node.fail = null;
+    // The node serves other bytes for the parent's txid.
+    w.node.serve.set(parentTxid, bytesToHex(serializeTx({ ...w.txs.get(parentTxid)!, locktime: 1 })));
+    await refusedBroadcast(/differs from the transaction this ledger verified/);
+    w.node.serve.clear();
+    // The parent was evicted between plan and broadcast.
+    w.mempool.delete(parentTxid);
+    await refusedBroadcast(/not in the node's mempool/);
+    // The parent was replaced: another spend of its funding coin is in the mempool instead.
+    const replacement = w.add(mk([{ txid: w.fund.txid, vout: 0 }], [{ value: 240_000n, script: w.F.scriptHex }]), null);
+    w.mempool.add(replacement.txid);
+    await refusedBroadcast(/not in the node's mempool/);
+    w.mempool.delete(replacement.txid);
+    w.txs.delete(replacement.txid);
+    // A plan made while the parent is gone is refused with the reason in the problem list.
+    const planGone = await cpfpOn("c-x", change);
+    assert.notEqual(planGone.code, 0);
+    assert.ok(planGone.lines.some((l) => /P14/.test(l) && /Not a trusted pending change: .*not in the node's mempool/.test(l)), planGone.lines.join("\n"));
+    // The parent is back: the child goes out, then a cpfp of that cpfp.
+    w.mempool.add(parentTxid);
+    const childTxid = pick((await ok(["broadcast", ...server, "--send", childSend])).lines, "broadcast");
+    const grand = await cpfpOn("c-2", `${childTxid}:0`);
+    assert.equal(grand.code, 0, grand.lines.join("\n"));
+    const grandSend = await signCpfp(grand);
+    // --accelerates must name the parent whose change is spent.
+    writeFileSync(join(dir, "c-3.json"), JSON.stringify({ requestId: "c-3", network: net, kind: "cpfp", items: [], funding: `${childTxid}:0`, feeRateMilli: "6000" }));
+    await assert.rejects(cli(["plan", ...server, "--request", join(dir, "c-3.json"), "--accelerates", gift, "--out", join(dir, "out")], deps), /must name the one send waiting in the mempool/);
+    // Broadcast re-checks the whole chain link: the child evicted, the grandchild is refused.
+    w.mempool.delete(childTxid);
+    const r = await cli(["broadcast", ...server, "--send", grandSend], deps).catch((e: Error) => ({ code: 1, lines: [e.message] }));
+    assert.notEqual(r.code, 0);
+    w.mempool.add(childTxid);
+    await ok(["broadcast", ...server, "--send", grandSend]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

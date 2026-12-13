@@ -106,8 +106,15 @@ export type TransferFacts = {
   inscriptions: Record<string, InscriptionFact>;
   funding: OutputFact;
   fundingIndexed: IndexedOutput;
-  /** CPFP only: the parent's change, checked against the ledger and the node's mempool (`pending-change.ts`). */
-  fundingPendingChange?: { indexed: IndexedOutput; parent: string };
+  /**
+   * CPFP only: the parent's change, checked against the ledger and the node's mempool by `checkPendingChange`
+   * (`pending-change.ts`), with the coin's value read from the verified raw bytes. Only the CLI's server path sets it,
+   * after that check. The library still trusts it only when the ledger view names the same parent for this outpoint
+   * (P14 and P18 both re-check) and the node's value of the coin equals `value`.
+   */
+  fundingPendingChange?: { indexed: IndexedOutput; parent: string; value: bigint };
+  /** CPFP only: why `checkPendingChange` refused the funding coin; P14 quotes it. */
+  fundingPendingRefused?: string;
   /** P3: rows held at the holder address (whole list), or null when it was not read. */
   holderHeld: { inscription: string; outpoint: string }[] | null;
   /** P3: where each canary is, by P2MR Inscription id. */

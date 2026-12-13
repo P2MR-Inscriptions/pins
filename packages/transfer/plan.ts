@@ -20,15 +20,19 @@ export type PlanResult = { ok: false; problems: Problem[] } | { ok: true; proble
 
 export function inputValues(request: TransferRequest, facts: TransferFacts): InputValues | null {
   const items = isSelfSpend(request) ? [] : request.items.map((item) => facts.items[item.outpoint]?.value);
-  const funding = facts.funding?.value;
+  // A CPFP of a checked pending change takes the value from the parent's verified raw bytes (P14 refused a difference).
+  const pending = request.kind === "cpfp" && facts.fundingPendingChange?.indexed.outpoint === request.funding ? facts.fundingPendingChange : null;
+  const funding = pending ? pending.value : facts.funding?.value;
   if (funding === undefined || items.some((v) => v === undefined)) return null;
   return { items: items as bigint[], funding };
 }
 
 /** P18's index data: the indexer's, or for a CPFP the parent's change once `pending-change.ts` checked it. */
-export function indexedInputs(request: TransferRequest, facts: TransferFacts) {
+export function indexedInputs(request: TransferRequest, facts: TransferFacts, ledger: LedgerView | null) {
   const pending = facts.fundingPendingChange;
-  const funding = (!facts.fundingIndexed || !facts.fundingIndexed.known) && request.kind === "cpfp" && pending && pending.indexed.outpoint === request.funding ? pending.indexed : facts.fundingIndexed;
+  const parent = ledger?.pendingChange?.(request.funding) ?? null;
+  const trusted = (!facts.fundingIndexed || !facts.fundingIndexed.known) && request.kind === "cpfp" && pending && parent && pending.parent === parent.sendId && pending.indexed.outpoint === request.funding;
+  const funding = trusted ? pending.indexed : facts.fundingIndexed;
   return { ...facts.itemsIndexed, [request.funding]: funding };
 }
 
@@ -38,7 +42,7 @@ export function planTransfer(request: TransferRequest, facts: TransferFacts, pol
   const values = inputValues(request, facts);
   if (!values) return { ok: false, problems: [...problems, { code: "facts", message: "Could not check the input values: a value is missing." }] };
   const built = buildTransferPsbt(request, values);
-  const shape = verifyTransferPsbt(built.psbt, { request, values, caps: policy.caps, changeFloor: policy.changeFloor, indexed: indexedInputs(request, facts) });
+  const shape = verifyTransferPsbt(built.psbt, { request, values, caps: policy.caps, changeFloor: policy.changeFloor, indexed: indexedInputs(request, facts, ledger) });
   if (shape.length > 0) return { ok: false, problems: [...problems, ...shape] };
   const n = isSelfSpend(request) ? 0 : request.items.length;
   return { ok: true, problems, built, values, sendId: sendIdOf(request.requestId, built.unsignedTxid), change: `${built.unsignedTxid}:${n}` };

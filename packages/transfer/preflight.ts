@@ -192,10 +192,12 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   // P14
   const parent = request.kind === "cpfp" ? options.ledger?.pendingChange?.(request.funding) ?? null : null;
   const pending = facts.fundingPendingChange;
-  if ((!facts.fundingIndexed || !facts.fundingIndexed.known) && parent && pending && pending.parent === parent.sendId && pending.indexed.outpoint === request.funding) {
+  if ((!facts.fundingIndexed || !facts.fundingIndexed.known) && parent && pending && pending.parent === parent.sendId && pending.indexed.outpoint === request.funding && f?.value !== pending.value) {
+    add("P14", `Funding coin ${request.funding} holds ${f?.value ?? "no"} bits on the node, but ${pending.value} in the verified parent ${parent.sendId}. Refusing.`);
+  } else if ((!facts.fundingIndexed || !facts.fundingIndexed.known) && parent && pending && pending.parent === parent.sendId && pending.indexed.outpoint === request.funding) {
     // The change of a send this ledger verified (P17: every item bit lands in an item output), still in the mempool.
     add("P14", `Funding coin ${request.funding} is the unconfirmed change of send ${parent.sendId} (${parent.state}); the indexer cannot see it yet, and the node serves the verified parent from its mempool, so it holds no P2MR Inscription.`, undefined, true);
-  } else if (!facts.fundingIndexed || !facts.fundingIndexed.known) add("P14", `The indexer does not know funding coin ${request.funding}.`);
+  } else if (!facts.fundingIndexed || !facts.fundingIndexed.known) add("P14", `The indexer does not know funding coin ${request.funding}.${request.kind === "cpfp" && facts.fundingPendingRefused ? ` Not a trusted pending change: ${facts.fundingPendingRefused}.` : ""}`);
   else if (facts.fundingIndexed.rows.length > 0) add("P14", `Funding coin ${request.funding} holds a P2MR Inscription; it would be lost as fee or change. Refusing.`);
   if (unobserved.has("funding-address-total")) notChecked("P14", "the other coins at the funding address");
   else if (facts.fundingAddressTotal === null) add("P14", "Could not check the funding address: it was not read.", undefined, true);

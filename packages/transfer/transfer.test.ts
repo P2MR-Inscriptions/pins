@@ -254,10 +254,12 @@ test("P14: a cpfp may spend the unindexed change of a send waiting in the mempoo
   const p14 = (problems: Problem[]) => problems.filter((p) => p.code === "P14" && /indexer|unconfirmed change/.test(p.message));
   assert.ok(p14(preflight(cpfp, unindexed, policy(), { ledger: null })).some((p) => !p.warning), "no ledger: refused");
   assert.ok(p14(preflight(cpfp, unindexed, policy(), { ledger: view })).some((p) => !p.warning), "ledger only, not checked on the node: refused");
-  const checked = { ...unindexed, fundingPendingChange: { indexed: { outpoint: FUNDING_OUT, known: true, rows: [] }, parent: "parent" } };
+  const checked = { ...unindexed, fundingPendingChange: { indexed: { outpoint: FUNDING_OUT, known: true, rows: [] }, parent: "parent", value: 250_000n } };
   const withParent = p14(preflight(cpfp, checked, policy(), { ledger: view }));
   assert.ok(withParent.length === 1 && withParent[0].warning, JSON.stringify(withParent));
   assert.ok(p14(preflight(request({ items: request().items }), unindexed, policy(), { ledger: view })).some((p) => !p.warning), "a gift: still refused");
+  const otherValue = preflight(cpfp, { ...checked, fundingPendingChange: { ...checked.fundingPendingChange, value: 250_001n } }, policy(), { ledger: view });
+  assert.ok(otherValue.some((p) => p.code === "P14" && !p.warning && /250000 bits on the node, but 250001/.test(p.message)), "node value differs from the verified bytes: refused");
   const other = { ...view, pendingChange: () => null };
   assert.ok(p14(preflight(cpfp, unindexed, policy(), { ledger: other })).some((p) => !p.warning), "not a pending change: refused");
 });

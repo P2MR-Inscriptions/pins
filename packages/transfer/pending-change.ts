@@ -27,7 +27,7 @@ import type { IndexedOutput, TransferRequest } from "./types.ts";
 
 export type PendingChange = { indexed: IndexedOutput; parent: string; value: bigint } | { refused: string };
 
-/** What the node says about a txid. `error` is a transport or login failure, kept apart from "not in the mempool". */
+/** What the node says about a txid. `error` is a transport or login failure, kept apart from an answer that it is not in the mempool. */
 export type MempoolAnswer = { state: "mempool"; hex: string } | { state: "absent"; why: string } | { state: "error"; message: string };
 
 /** The node read this needs: one call, so the answer cannot mix two moments. No `-txindex` is needed. */

@@ -8,8 +8,14 @@
  *   commitment {txid}        what happened to one commitment; also a hint to read the chain now
  * There is no method that signs, and none that takes a transaction.
  *
- * Limits: lines over 16 KiB close the connection; at most MAX_CONNECTIONS connections at
- * once, MAX_IN_FLIGHT requests per connection; an idle connection closes after IDLE_MS and any connection after
+ * A request is a JSON object with an `id` (a string of at most MAX_ID_LENGTH characters, a finite number or null), a
+ * `method` and optional `params`; the answer echoes the id. A line that does not parse gets code `json`; any other
+ * value, or an object without such an id, gets code `params` with id null. Neither closes the connection, and no
+ * request, however malformed, can make the reply path throw.
+ *
+ * Limits: a line over MAX_LINE (16 KiB, counted in bytes of its UTF-8 text without the newline) closes the connection,
+ * whether it arrives whole or in pieces; at most MAX_CONNECTIONS connections at once, MAX_IN_FLIGHT requests per
+ * connection; an idle connection closes after IDLE_MS and any connection after
  * MAX_LIFETIME_MS, however busy. A feed answer carries at most MAX_FEED_ENTRIES entries (about 1.5 MB); the site reads
  * the rest with `from`. Back-pressure: while more than PAUSE_BYTES of answers wait for the client to read them, no
  * new request is read from it; past HARD_BYTES the connection is closed, so a client that never reads cannot grow
@@ -23,8 +29,11 @@ import { connect, createServer, type Server, type Socket } from "node:net";
 import { SaleRefusal, type Engine } from "./engine.ts";
 import type { FeedStore } from "./feed-store.ts";
 
-const MAX_LINE = 16 * 1024;
-/** Read but not yet handled bytes while a connection is paused: at most a few socket reads. */
+/** The longest line, in bytes of its UTF-8 text, without its newline. */
+export const MAX_LINE = 16 * 1024;
+/** The longest string id, in characters (UTF-16 code units, `String.length`). */
+export const MAX_ID_LENGTH = 256;
+/** Read but not yet handled characters while a connection is paused: at most a few socket reads. */
 const MAX_PENDING = 1024 * 1024;
 export const MAX_CONNECTIONS = 16;
 export const MAX_IN_FLIGHT = 4;
@@ -36,6 +45,60 @@ export const HARD_BYTES = 8 * 1024 * 1024;
 const TXID = /^[0-9a-f]{64}$/;
 
 export type Request = { id?: unknown; method?: unknown; params?: Record<string, unknown> };
+/** The id an answer echoes: only a string, a finite number or null. */
+export type RequestId = string | number | null;
+export type Parsed =
+  | { ok: true; id: RequestId; request: Request }
+  | { ok: false; id: null; code: "json" | "params"; error: string };
+
+const NOT_JSON = "Send one JSON object per line.";
+const NOT_OBJECT = "A request is a JSON object, not an array, a string, a number, true, false or null.";
+const BAD_ID = "The id must be a string, a finite number or null.";
+const LONG_ID = `The id must be at most ${MAX_ID_LENGTH} characters.`;
+const INTERNAL = "The signer could not handle this request.";
+
+/**
+ * Parses one line into a request. A property is read only once the value is known to be a non-null, non-array object
+ * (JSON.parse makes only plain objects, with own properties: a "__proto__" key is an ordinary key, not a prototype).
+ * Anything else is refused here, before any handler sees it, so no later step reads a property of null.
+ */
+export function parseRequest(line: string): Parsed {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return { ok: false, id: null, code: "json", error: NOT_JSON };
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return { ok: false, id: null, code: "params", error: NOT_OBJECT };
+  const id = (value as Request).id;
+  if (id !== null && typeof id !== "string" && !(typeof id === "number" && Number.isFinite(id)))
+    return { ok: false, id: null, code: "params", error: BAD_ID };
+  if (typeof id === "string" && id.length > MAX_ID_LENGTH)
+    return { ok: false, id: null, code: "params", error: LONG_ID };
+  return { ok: true, id, request: value as Request };
+}
+
+/** The error answer for a rejected handler. Never throws, whatever was thrown. */
+function failure(error: unknown): { ok: false; code: string; error: string } {
+  try {
+    if (error instanceof SaleRefusal) return { ok: false, code: error.code, error: error.message };
+    process.stderr.write(`request failed: ${error instanceof Error ? error.message : "unknown"}\n`);
+  } catch {
+    // a hostile or broken error value, or a closed stderr: the answer below needs neither.
+  }
+  return { ok: false, code: "internal", error: INTERNAL };
+}
+
+/** One answer line. An answer that cannot be serialized becomes the internal error for the same id. */
+export function answerLine(id: RequestId, body: Record<string, unknown>): string {
+  try {
+    return `${JSON.stringify({ id, ...body })}\n`;
+  } catch (error) {
+    failure(error);
+    return `${JSON.stringify({ id, ok: false, code: "internal", error: INTERNAL })}\n`;
+  }
+}
 export type Extra = { unsoldAddress: string };
 
 export async function handle(
@@ -110,9 +173,10 @@ export function serve(
     const lifetime = setTimeout(() => socket.destroy(), MAX_LIFETIME_MS);
     lifetime.unref();
     socket.once("close", () => clearTimeout(lifetime));
-    const reply = (value: unknown): void => {
+    const reply = (id: RequestId, body: Record<string, unknown>): void => {
       if (socket.destroyed) return;
-      socket.write(`${JSON.stringify(value)}\n`);
+      // A write on a connection the client already closed fails through the "error" listener below, never by throwing.
+      socket.write(answerLine(id, body));
       // a client that does not read its answers is paused, then cut off.
       if (socket.writableLength > limits.hardBytes) socket.destroy();
       else if (socket.writableLength > limits.pauseBytes && !socket.isPaused()) {
@@ -127,9 +191,11 @@ export function serve(
     socket.on("data", (chunk: string) => {
       buffer += chunk;
       pump();
-      // One line over MAX_LINE, or more than MAX_PENDING of whole lines waiting while paused, closes the connection.
-      const open = buffer.length - (buffer.lastIndexOf("\n") + 1);
-      if (open > MAX_LINE || buffer.length > MAX_PENDING) socket.destroy();
+      // An unfinished line over MAX_LINE bytes closes the connection (a complete line is counted in pump()). So does
+      // more than MAX_PENDING characters of lines waiting while paused; that buffer holds at most a few socket reads
+      // of 64 KiB, so this second limit is a backstop and is not reached.
+      const open = buffer.slice(buffer.lastIndexOf("\n") + 1);
+      if (Buffer.byteLength(open) > MAX_LINE || buffer.length > MAX_PENDING) socket.destroy();
     });
     // Lines already read wait while the connection is paused.
     function pump(): void {
@@ -137,16 +203,19 @@ export function serve(
       while (!socket.isPaused() && !socket.destroyed && (newline = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
-        let request: Request;
-        try {
-          request = JSON.parse(line) as Request;
-        } catch {
-          reply({ ok: false, error: "Send one JSON object per line.", code: "json" });
+        // A line that arrived whole is held to the same limit as one that arrives in pieces.
+        if (Buffer.byteLength(line) > MAX_LINE) {
+          socket.destroy();
+          return;
+        }
+        const parsed = parseRequest(line);
+        if (!parsed.ok) {
+          reply(parsed.id, { ok: false, code: parsed.code, error: parsed.error });
           continue;
         }
+        const { id, request } = parsed;
         if (inFlight >= MAX_IN_FLIGHT) {
-          reply({
-            id: request.id ?? null,
+          reply(id, {
             ok: false,
             code: "busy",
             error: "Too many requests on this connection.",
@@ -156,20 +225,8 @@ export function serve(
         inFlight += 1;
         handle(engine, feed, request, wake, extra)
           .then(
-            (result) => reply({ id: request.id ?? null, ok: true, result }),
-            (error: unknown) => {
-              const refusal = error instanceof SaleRefusal;
-              if (!refusal)
-                process.stderr.write(
-                  `request failed: ${error instanceof Error ? error.message : "unknown"}\n`,
-                );
-              reply({
-                id: request.id ?? null,
-                ok: false,
-                code: refusal ? error.code : "internal",
-                error: refusal ? error.message : "The signer could not handle this request.",
-              });
-            },
+            (result) => reply(id, { ok: true, result }),
+            (error: unknown) => reply(id, failure(error)),
           )
           .finally(() => {
             inFlight -= 1;

@@ -30,7 +30,7 @@
     "indexer": "node --experimental-strip-types scripts/run-indexer.ts"
   },
   "devDependencies": {
-    "@types/node": "22.20.7",
+    "@types/node": "22.20.8",
     "typescript": "5.9.3"
   }
 }

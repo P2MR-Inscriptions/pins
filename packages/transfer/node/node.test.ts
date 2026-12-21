@@ -380,6 +380,57 @@ function planned(requestId: string, fundingCoin: string, items: { inscription: s
 
 import { createHash } from "node:crypto";
 
+test("replanView: planning a request again leaves out the send itself and the one send a release replaces, and nothing else", { timeout: 60_000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "replan-view-"));
+  let store: LedgerStore | undefined;
+  try {
+    store = LedgerStore.open(dir, { network: "regtest" });
+    const itemG = { inscription: txidOf(1) + "i0", outpoint: txidOf(1) + ":0", recipient: "x" };
+    const itemH = { inscription: txidOf(2) + "i0", outpoint: txidOf(2) + ":0", recipient: "x" };
+    const coinF = txidOf(10) + ":0";
+    const coinS = txidOf(12) + ":0";
+    // G: a gift in the mempool. R: the release that replaces it (same coin). C: a cpfp of G's change. S: a stand-alone release. H: another gift.
+    const G = planned("g1", coinF, [itemG]);
+    store.append(G.send, "planned", G.fields);
+    store.append(G.send, "signing", { pass: "holder" });
+    store.append(G.send, "holder-signed", { psbtSha256: "c".repeat(64) });
+    store.append(G.send, "signing", { pass: "funding" });
+    store.append(G.send, "signed", { txid: G.unsignedTxid, rawtxSha256: sha("0200"), rawtx: "0200" });
+    store.append(G.send, "broadcast", { txid: G.unsignedTxid });
+    const R = planned("rr", coinF);
+    store.append(R.send, "planned", { ...R.fields, releases: G.send });
+    const C = planned("c1", G.fields.change);
+    store.append(C.send, "planned", { ...C.fields, sendKind: "cpfp", accelerates: G.send });
+    const S = planned("s1", coinS);
+    store.append(S.send, "planned", S.fields);
+    const H = planned("h1", txidOf(11) + ":0", [itemH]);
+    store.append(H.send, "planned", H.fields);
+    const of = (id: string) => store!.replanView(store!.send(id)!);
+    // The full view: the first send on each coin and item.
+    assert.equal(store.view().liveFunding(coinF)?.sendId, G.send);
+    // R: itself and the gift it replaces are left out; the stand-alone release, the cpfp and the other gift stay.
+    assert.equal(of(R.send).liveFunding(coinF), null);
+    assert.equal(of(R.send).liveItem(itemG.outpoint), null);
+    assert.equal(of(R.send).liveFunding(coinS)?.sendId, S.send);
+    assert.equal(of(R.send).liveFunding(G.fields.change)?.sendId, C.send);
+    assert.equal(of(R.send).liveItem(itemH.outpoint)?.sendId, H.send);
+    // G: only itself. The release that replaces it still holds the coin.
+    assert.equal(of(G.send).liveFunding(coinF)?.sendId, R.send);
+    assert.equal(of(G.send).liveItem(itemG.outpoint), null);
+    // C: only itself; its parent, which it accelerates, stays.
+    assert.equal(of(C.send).liveFunding(coinF)?.sendId, G.send);
+    assert.equal(of(C.send).liveFunding(G.fields.change), null);
+    // S (a release that replaces nothing) and H: only themselves.
+    assert.equal(of(S.send).liveFunding(coinF)?.sendId, G.send);
+    assert.equal(of(S.send).liveFunding(coinS), null);
+    assert.equal(of(H.send).liveItem(itemG.outpoint)?.sendId, G.send);
+    assert.equal(of(H.send).liveItem(itemH.outpoint), null);
+  } finally {
+    store?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("reconcile: a send with every output spent is unknown without -txindex, never a conflict", async () => {
   const { locate } = await import("./cli-transfer.ts");
   const send = { sendId: "s", sendKind: "gift", txid: "a".repeat(64), items: [{ inscription: `${"b".repeat(64)}i0`, outpoint: `${"b".repeat(64)}:0`, recipient: "x" }], funding: `${"c".repeat(64)}:0` } as never;

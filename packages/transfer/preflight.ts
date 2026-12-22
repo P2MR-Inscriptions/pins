@@ -54,8 +54,8 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   const self = isSelfSpend(request);
 
   // Kind and request shape.
-  if (sameAccount && !policy.allowSameAccountFunding) {
-    add("P13", "Holder and funding keys are the same account. Use a separate funding account, or opt into single-account mode with allowSameAccountFunding.");
+  if (sameAccount && policy.allowSameAccountFunding !== true) {
+    add("P13", "Holder and funding keys are the same account. Use a separate funding account, or opt into single-account mode with allowSameAccountFunding in library policy.");
   }
   if (policy.mainnet !== (network === "mainnet")) add("network", `This send is on ${network}, but the configuration says ${policy.mainnet ? "mainnet" : "not mainnet"}.`);
   if (self && request.items.length > 0) add("kind", `A ${request.kind} moves no item.`);
@@ -184,6 +184,15 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   const f = facts.funding;
   const isItem = request.items.some((item) => item.outpoint === request.funding);
   if (isItem) add("P13", `Funding coin ${request.funding} is also an item.`);
+  const knownInscriptionSources: string[] = [];
+  if (policy.allow.some((row) => row.outpoint === request.funding)) knownInscriptionSources.push("policy.allow");
+  if (policy.expectedHeld.some((row) => row.outpoint === request.funding)) knownInscriptionSources.push("policy.expectedHeld");
+  if (policy.canaries.some((row) => row.outpoint === request.funding)) knownInscriptionSources.push("policy.canaries");
+  if (facts.holderHeld?.some((row) => row.outpoint === request.funding)) knownInscriptionSources.push("facts.holderHeld");
+  if (Object.values(facts.canaryAt).includes(request.funding)) knownInscriptionSources.push("facts.canaryAt");
+  if (knownInscriptionSources.length > 0) {
+    add("P14", `Funding coin ${request.funding} is a known P2MR Inscription output (${knownInscriptionSources.join(", ")}); it would be lost as fee or change. Refusing.`);
+  }
   const waiting = facts.fundingReplaces ? options.ledger?.replaceable?.(request.funding) ?? null : null;
   const replacing = request.kind === "release" && !!f && f.exists && !f.spent && f.mempoolSpent && !!facts.fundingReplaces && waiting?.sendId === facts.fundingReplaces.parent;
   const replaceNote = facts.fundingReplaces && !replacing && request.kind === "release" ? ` Not a replaceable spend: the ledger does not show send ${facts.fundingReplaces.parent} waiting in the mempool with this coin.` : "";
@@ -207,6 +216,7 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
     // The change of a send this ledger verified (P17: every item bit lands in an item output), still in the mempool.
     add("P14", `Funding coin ${request.funding} is the unconfirmed change of send ${parent.sendId} (${parent.state}); the indexer cannot see it yet, and the node serves the verified parent from its mempool, so it holds no P2MR Inscription.`, undefined, true);
   } else if (!facts.fundingIndexed || !facts.fundingIndexed.known) add("P14", `The indexer does not know funding coin ${request.funding}.${request.kind === "cpfp" && facts.fundingPendingRefused ? ` Not a trusted pending change: ${facts.fundingPendingRefused}.` : ""}`);
+  else if (facts.fundingIndexed.outpoint !== request.funding) add("P14", `Indexer data for funding coin is for ${facts.fundingIndexed.outpoint}, not ${request.funding}. Refusing.`);
   else if (facts.fundingIndexed.rows.length > 0) add("P14", `Funding coin ${request.funding} holds a P2MR Inscription; it would be lost as fee or change. Refusing.`);
   if (unobserved.has("funding-address-total")) notChecked("P14", "the other coins at the funding address");
   else if (facts.fundingAddressTotal === null) add("P14", "Could not check the funding address: it was not read.", undefined, true);

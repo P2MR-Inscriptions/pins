@@ -4,6 +4,14 @@
 
 This file records the reference tools and the repository layout. Specification edits are in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md).
 
+## Unreleased
+
+- Transfer engine (library-only single-account one-pass mode): added `Policy.allowSameAccountFunding` (strict boolean opt-in, default `false`), `isSingleAccountRequest`, `verifySingleAccountPsbt`, `finishSingleAccountTransfer`, `SingleAccountVerifyExpect`, `HolderPassOptions`, and `checkHolderPass(..., { singleAccount: true })` to browser-safe `packages/transfer/index.ts`. The transfer CLI remains two-account only and `loadPolicy` rejects `allowSameAccountFunding`.
+- Transfer engine (default-mode checks):
+  - `preflight` now refuses requests where `holderKey` and `fundingKey` derive the same address with `P13` by default (unless `policy.allowSameAccountFunding === true`), and refuses with `P14` when `request.funding` appears in `policy.allow`, `policy.expectedHeld`, `policy.canaries`, `facts.holderHeld`, or `facts.canaryAt`, or when `facts.fundingIndexed.outpoint` does not match `request.funding`.
+  - `verifyTransferPsbt` now accepts wallet-finalized inputs (`FINAL_SCRIPTWITNESS`) in both two-account and single-account modes, verifying the expected leaf script and control block from the final witness stack.
+  - `changeFloor` values below `2,855` bits are clamped to `DUST_BITS` (`2,855` bits) in `preflight` (`P13`/`P16`) and `verifyTransferPsbt`.
+
 ## 1.4.0 - 2026-12-22
 
 Tools 1.4.0 add the transfer engine and the sale engine, and ship specifications 1.3.0. The specifications, which are numbered on their own, are 1.3.0: PINS-5 1.3.0 and PINS-6 1.2.0 add the OPTIONAL committed purchase of a primary sale (`docs/specs/CHANGELOG.md`). Specifications 1.3.0 are not tools 1.3.0, which shipped specifications 1.2.0. The code changes are the two version numbers that `STANDARDS` reports, which `/status` lists, the test that reads them, and a new library for the committed purchase in `packages/sale`. The specification changes alter no indexing, ownership, inscribing or signing logic, and procedure 1 of a primary sale is unchanged. Every P2MR Inscription, every `stateHash` and every collection read as before. The transfer engine changes below are tool changes: they alter what `plan`, `broadcast`, `reconcile` and `verify-psbt` check, as each bullet says.

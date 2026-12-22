@@ -134,7 +134,14 @@ test("text built to make a pattern backtrack is answered at once", () => {
   // The patterns are linear by their shape: no quantified group holds an unbounded quantifier, and no two unbounded
   // runs of the same characters follow each other with only optional parts between them.
   assert.ok(patterns.size >= 5, `${patterns.size} patterns seen`);
-  for (const key of patterns.keys()) assert.deepEqual(backtrackingShapes(key.slice(1, key.lastIndexOf("/"))), [], key);
+  for (const [key, pattern] of patterns) assert.deepEqual(backtrackingShapes(pattern.source), [], key);
+});
+
+test("the shape check catches a nested quantifier at the very start of a pattern", () => {
+  // The first character of the source is part of the check: an unanchored pattern that opens with the risky group is caught.
+  const risky = /(block\s+)+(\d+)$/i;
+  assert.deepEqual(backtrackingShapes(risky.source), ["nested: (block\\s+)+"]);
+  assert.deepEqual(backtrackingShapes(/^(?:block\s+)(\d+)$/i.source), []);
 });
 
 /** The shapes that let a backtracking matcher try a character in more than one way, found in a pattern's source. */

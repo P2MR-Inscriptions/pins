@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { createCipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -89,9 +89,10 @@ function legacyKeyfile(path: string, passphrase: Buffer, body: Record<string, st
   writeFileSync(path, JSON.stringify({ version: 1, kdf: "scrypt", salt: salt.toString("hex"), n: 16384, r: 8, p: 1, iv: iv.toString("hex"), tag: cipher.getAuthTag().toString("hex"), ciphertext: ciphertext.toString("hex") }));
 }
 
-test("the keyfile reader keeps an existing sale secret and accepts a keyfile with none", async () => {
+test("the keyfile reader keeps an existing sale secret and accepts a keyfile with none", async (t) => {
   await init();
   const dir = mkdtempSync(join(tmpdir(), "pins-sale-key-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const pass = Buffer.from("disposable-passphrase");
   const made = fastKeyfile(pass);
   assert.equal(made.secrets.saleSecret?.length, 32);

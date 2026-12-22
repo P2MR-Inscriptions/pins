@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { collectionConfig } from "../collection.ts";
 const TEST_COLLECTION = collectionConfig({ itemName: "Example Items", orderDigestTag: "example-items/sale-order/1" });
 const TAG = TEST_COLLECTION.orderDigestTag;
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -36,9 +36,10 @@ test("a wrong secret, a malformed block hash or a duplicate item is refused", ()
   assert.throws(() => orderItems(secret, commitment, "22".repeat(32), [...items, items[0]], TAG), /twice/);
 });
 
-test("the signer loads what the tool writes only with the digest the tool printed", () => {
+test("the signer loads what the tool writes only with the digest the tool printed", (t) => {
   const { items: ordered, digest } = orderItems(secret, commitment, "22".repeat(32), items, TAG);
   const dir = mkdtempSync(join(tmpdir(), "order-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "items.json"), JSON.stringify({ items: ordered }));
   assert.deepEqual(loadItems(dir, digest, false, TAG).map((i) => i.number), ordered.map((i) => i.number));
   assert.throws(() => loadItems(dir, orderDigest([...items].sort((a, b) => a.number - b.number), TAG), false, TAG), /does not match/);

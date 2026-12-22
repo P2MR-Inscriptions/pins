@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -14,8 +14,9 @@ test("false, true, and null stay distinct", () => {
   assert.throws(() => decodeCbor(Uint8Array.of(0xf9, 0x00, 0x00)), /simple value/);
 });
 
-test("a declared array of twenty million items does not exhaust a small heap", async () => {
+test("a declared array of twenty million items does not exhaust a small heap", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pins-cbor-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "child.mts");
   writeFileSync(file, `
     import { decodeCbor } from ${JSON.stringify(join(process.cwd(), "../packages/indexer/cbor.ts"))};

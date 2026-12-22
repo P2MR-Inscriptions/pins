@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { p2mrAddressFromPubkey, p2mrLeafHash, p2mrScriptPubKey, P2MR_LEAF_VERSION_V1 } from "@qbit-oss/protocol";
 import { init } from "@qbit-oss/pqc";
 import { canonicalCollectionJson, canonicalMetadataCbor } from "../collection/canonical.mjs";
@@ -37,6 +37,17 @@ import { parseTransaction } from "../indexer/chain.ts";
 import { GENESIS_DEPTH } from "./broadcast.ts";
 import { broadcastPlanDir, buildPlanDir, indexerReplayV2, manifestDifference, readBackV2, readPlanDir, requiredBitsDir, signedReplay, signPlanDir, txidOfRaw, unsignedReplay, weightChecksDir, writePlanDir } from "./plan-dir.ts";
 
+/** Every scratch folder of this file, removed when its tests are done. */
+const scratchDirs: string[] = [];
+const scratch = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
 // Small files of three image types, 2 by 2 pixels, the same bytes as scripts/vectors-collection-v2.ts.
 const PNG = Buffer.from("89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d240000001649444154780163bca3a1f19f01089840844f8f06030024c0032f85313c1d0000000049454e44ae426082", "hex");
 const GIF = Buffer.from("47494638376102000200810000dc282828b4500000000000002c00000000020002000008060001080c1010003b", "hex");
@@ -45,7 +56,7 @@ const text = (value: string) => new TextEncoder().encode(value);
 const PASS = "disposable-passphrase";
 
 function folder(files: Record<string, Uint8Array | string>): string {
-  const dir = mkdtempSync(join(tmpdir(), "pins-v2-"));
+  const dir = scratch("pins-v2-");
   for (const [name, bytes] of Object.entries(files)) {
     mkdirSync(join(dir, name, ".."), { recursive: true });
     writeFileSync(join(dir, name), bytes);
@@ -320,10 +331,11 @@ function cli(args: string[], cwd: string) {
   return spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", join(process.cwd(), "packages/inscriber/cli.ts"), ...args], { cwd, encoding: "utf8", env: { ...process.env, PINS_KEY_PASSPHRASE: PASS } });
 }
 
-test("root, plan and sign from a folder into plan folders; the signed plan reads back and the reference indexer finds every item", async () => {
+test("root, plan and sign from a folder into plan folders; the signed plan reads back and the reference indexer finds every item", async (t) => {
   await init();
   const dir = folder(SAMPLE);
   const work = mkdtempSync(join(tmpdir(), "pins-v2-run-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
   const keys = fastKeyfile(Buffer.from(PASS), undefined, false);
   writeKeyfile(join(work, "issuer.key"), keys.body, { issuerPublic: keys.secrets.issuerPublic, recoveryPublic: keys.secrets.recoveryPublic });
   const issuer = Buffer.from(keys.secrets.issuerPublic, "hex");
@@ -466,12 +478,13 @@ test("more reveals than one fan-out can pay chain their fan-outs, each within th
   assert.match(indexed.detail, /9400 of 9400 items authentic/);
 });
 
-test("sign into a plan folder resumes after a stop, keeps what is signed, and stops on a file that is not this plan's", async () => {
+test("sign into a plan folder resumes after a stop, keeps what is signed, and stops on a file that is not this plan's", async (t) => {
   await init();
   const keys = fastKeyfile(Buffer.from(PASS), undefined, false);
   const issuer = Buffer.from(keys.secrets.issuerPublic, "hex");
   const collection = loadCollectionV2(folder(SAMPLE), profileOf(expectedRoot()), {}, true);
   const work = mkdtempSync(join(tmpdir(), "pins-v2-resume-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
   const input = { ...planInput(issuer), recoveryPublic: Buffer.from(keys.secrets.recoveryPublic, "hex") };
   writePlanDir(join(work, "plan"), buildPlanDir({ ...input, collection }));
   assert.throws(() => writePlanDir(join(work, "plan"), buildPlanDir({ ...input, collection })), /is not empty/);
@@ -583,7 +596,7 @@ async function signedSample(network: "regtest" | "testnet4") {
   const keys = fastKeyfile(Buffer.from(PASS), undefined, false);
   const issuer = Buffer.from(keys.secrets.issuerPublic, "hex");
   const collection = loadCollectionV2(folder(SAMPLE), profileOf(expectedRoot(), { batchSize: 1 }), {}, true);
-  const work = mkdtempSync(join(tmpdir(), "pins-v2-broadcast-"));
+  const work = scratch("pins-v2-broadcast-");
   const base = planInput(issuer);
   const input = {
     ...base,
@@ -717,8 +730,9 @@ test("broadcast of a plan folder returns once every item has GENESIS_DEPTH confi
   for (const txid of items) assert.ok(depthOf(forked, txid) >= GENESIS_DEPTH.testnet4);
 });
 
-test("close takes a pins-collection/2 profile, and the records of a sale refuse it", () => {
+test("close takes a pins-collection/2 profile, and the records of a sale refuse it", (t) => {
   const work = mkdtempSync(join(tmpdir(), "pins-v2-close-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
   writeFileSync(join(work, "profile.json"), JSON.stringify(profileOf("aa".repeat(32))));
   // No key file: the profile is read and checked before the keyfile is opened.
   const unsold = cli(["unsold-address", "--collection", "profile.json", "--unsold-address", "x"], work);
@@ -727,8 +741,9 @@ test("close takes a pins-collection/2 profile, and the records of a sale refuse 
   assert.match(close.stderr, /missing --pub/);
 });
 
-test("the zip path refuses a pins-collection/2 profile instead of writing a genesis of neither schema", () => {
+test("the zip path refuses a pins-collection/2 profile instead of writing a genesis of neither schema", (t) => {
   const work = mkdtempSync(join(tmpdir(), "pins-v2-zip-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
   // A profile that the pins-collection/1 parser accepts, with the schema of section 3.1.
   writeFileSync(join(work, "profile.json"), JSON.stringify({ name: "Mixed", namePrefix: "Mixed #", supply: 4, first: 1, schema: "pins-collection/2", itemType: "image/png", root: "aa".repeat(32), sale: false, batchSize: 4 }));
   for (const command of ["root", "assign", "plan"]) {

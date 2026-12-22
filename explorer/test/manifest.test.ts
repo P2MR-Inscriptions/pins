@@ -2,10 +2,13 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appSource } from "./app-source.ts";
+
+/** The scratch folders of this file's setup, removed when its tests are done. */
+const scratchDirs: string[] = [];
 
 const genesisId = `${"aa".repeat(32)}i0`;
 let indexer: Server;
@@ -34,6 +37,7 @@ before(async () => {
   });
   await new Promise<void>((ok) => indexer.listen(0, "127.0.0.1", () => ok()));
   const dir = mkdtempSync(join(tmpdir(), "pins-manifest-"));
+  scratchDirs.push(dir);
   const manifest = join(dir, "manifest.json");
   writeFileSync(manifest, JSON.stringify({
     name: "Config name", supply: 2, first: 1, genesisId, merkleRoot: "cc".repeat(32), itemType: "image/png", image: { width: 8, height: 12 },
@@ -54,7 +58,11 @@ before(async () => {
   base = `http://127.0.0.1:${(explorer.address() as { port: number }).port}`;
 });
 
-after(() => { explorer.close(); indexer.close(); });
+after(() => {
+  explorer.close();
+  indexer.close();
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 test("a configured manifest is compared and is not treated as chain data", async () => {
   const body = await (await fetch(`${base}/api/collection`)).json() as { checks: { field: string; match: boolean | null }[]; onchain: { name: string } };

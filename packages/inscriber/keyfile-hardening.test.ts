@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { createCipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import crypto, { createCipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
 import { init, keygen } from "@qbit-oss/pqc";
 import { createKeyfile, KEYFILE_LIMITS, KEYFILE_N, openKeyfile, writeKeyfile, zeroSecrets } from "./keyfile.ts";
+
+/** Every scratch folder of this file, removed when its tests are done. */
+const scratchDirs: string[] = [];
+const scratch = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(HERE, "fixtures", "keyfiles");
@@ -16,7 +28,7 @@ const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("he
 type Expected = Record<string, { issuerPublic: string; recoveryPublic: string; hasSale: boolean; saleSecretHex: string | null; issuerSecretSha: string; recoverySecretSha: string }>;
 const expected = JSON.parse(readFileSync(join(FIXTURES, "expected.json"), "utf8")) as Expected;
 const FAST = { n: KEYFILE_LIMITS.minN };
-const tmp = () => mkdtempSync(join(tmpdir(), "pins-keyfile-"));
+const tmp = () => scratch("pins-keyfile-");
 
 test("the recorded keyfiles at the lowest accepted cost (N = 2^14) open, with the same keys", async () => {
   await init();
@@ -90,8 +102,23 @@ function withBody(dir: string, edit: (body: Record<string, unknown>) => void): s
   return path;
 }
 
-test("absurd scrypt parameters are refused with a clear message, before any key stretching", async () => {
+test("absurd scrypt parameters are refused with a clear message, before any key stretching", async (t) => {
   await init();
+  // Count the calls to scrypt (the module's own import of it is updated too). A refused file must not reach it;
+  // the recorded file, which opens, shows that the count is live.
+  let calls = 0;
+  let real = true;
+  const original = crypto.scryptSync;
+  t.mock.method(crypto, "scryptSync", (...args: Parameters<typeof scryptSync>) => {
+    calls += 1;
+    if (!real) throw new Error("scrypt was called");
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  openKeyfile(join(FIXTURES, "recovery-derived.keyfile.json"), FIXTURE_PASSPHRASE);
+  assert.equal(calls, 1, "the open of a good file is counted");
+  real = false;
   const dir = tmp();
   const cases: Array<[string, (b: Record<string, unknown>) => void, RegExp]> = [
     ["n = 2^40", (b) => { b.n = 2 ** 40; }, /more memory or time than this tool accepts/],
@@ -102,9 +129,9 @@ test("absurd scrypt parameters are refused with a clear message, before any key 
     ["memory above the ceiling", (b) => { b.n = 2 ** 20; b.r = 16; }, /more memory or time than this tool accepts/],
   ];
   for (const [name, edit, message] of cases) {
-    const started = Date.now();
+    calls = 0;
     assert.throws(() => openKeyfile(withBody(dir, edit), FIXTURE_PASSPHRASE), message, name);
-    assert.ok(Date.now() - started < 1000, `${name} was refused without running scrypt`);
+    assert.equal(calls, 0, `${name} was refused without running scrypt`);
   }
 });
 

@@ -1,15 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { isMainnetCollectionSchema } from "../inscriber/price.ts";
+
+/** Every scratch folder of this file, removed when its tests are done. */
+const scratchDirs: string[] = [];
+const scratch = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratchDirs.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 /** The indexer program with a login that is missing on purpose: a schema that passes the check stops there, before any RPC call. */
 function indexer(...args: string[]): { status: number | null; out: string } {
-  const dir = mkdtempSync(join(tmpdir(), "pins-schema-"));
+  const dir = scratch("pins-schema-");
   const run = spawnSync(
     process.execPath,
     ["--experimental-strip-types", "--no-warnings", "scripts/indexer-run.ts", "--db", join(dir, "index.sqlite"), "--rpc", "http://127.0.0.1:9/", ...args],

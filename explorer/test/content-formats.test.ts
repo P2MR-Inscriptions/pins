@@ -2,11 +2,14 @@
 
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { PREVIEW_BYTES } from "../public/content-view.js";
+
+/** The scratch folders of this file's setup, removed when its tests are done. */
+const scratchDirs: string[] = [];
 
 const hid = (byte: string) => `${byte.repeat(32)}i0`;
 const textId = hid("11");
@@ -118,6 +121,7 @@ before(async () => {
   });
   await new Promise<void>((ok) => indexer.listen(0, "127.0.0.1", () => ok()));
   const dir = mkdtempSync(join(tmpdir(), "pins-formats-"));
+  scratchDirs.push(dir);
   writeFileSync(join(dir, "missing.json"), "{}");
   process.env.INDEXER_URL = `http://127.0.0.1:${(indexer.address() as { port: number }).port}`;
   process.env.MANIFEST = join(dir, "missing.json");
@@ -138,6 +142,7 @@ before(async () => {
 });
 
 after(async () => {
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   explorer?.close();
   indexer?.close();
 });

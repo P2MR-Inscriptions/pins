@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -135,9 +135,10 @@ function cli(args: string[]): { status: number | null; out: string } {
   return { status: run.status, out: `${run.stdout}${run.stderr}` };
 }
 
-test("the command line writes each signed record plan, and refuses a keyfile of another collection", async () => {
+test("the command line writes each signed record plan, and refuses a keyfile of another collection", async (t) => {
   const f = await setup();
   const dir = mkdtempSync(join(tmpdir(), "pins-close-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const write = (name: string, value: string): string => {
     const path = join(dir, name);
     writeFileSync(path, value);

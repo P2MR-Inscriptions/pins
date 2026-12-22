@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,9 +9,10 @@ import { init } from "@qbit-oss/pqc";
 import { openKeyfile, readPassphrase, writeKeyfile, zeroSecrets } from "./keyfile.ts";
 import { fastKeyfile } from "./keyfile-test-support.ts";
 
-test("a new secret file is mode 0600, is not overwritten, and a failed public file removes only the new secret", async () => {
+test("a new secret file is mode 0600, is not overwritten, and a failed public file removes only the new secret", async (t) => {
   await init();
   const dir = mkdtempSync(join(tmpdir(), "pins-key-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const pass = Buffer.from("disposable-passphrase");
   const made = fastKeyfile(pass);
   const path = join(dir, "issuer.key");
@@ -50,8 +51,9 @@ test("PINS_KEY_PASSPHRASE still supplies the passphrase without a terminal", asy
   }
 });
 
-test("a terminal passphrase is not echoed", async () => {
+test("a terminal passphrase is not echoed", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pins-pass-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ask = join(dir, "ask.mts");
   writeFileSync(ask, `
 import { readPassphrase } from ${JSON.stringify(join(process.cwd(), "packages/inscriber/keyfile.ts"))};

@@ -15,11 +15,18 @@ test("PUSHDATA1, PUSHDATA2, and PUSHDATA4 keep a one-byte push", () => {
   }
 });
 
-test("PUSHDATA4 with the high bit set returns null without allocating the declared length", () => {
-  const started = Date.now();
-  const decoded = decodeScript(Uint8Array.of(0x4e, 0x00, 0x00, 0x00, 0x80));
-  assert.equal(decoded, null);
-  assert.ok(Date.now() - started < 1000);
+test("PUSHDATA4 with the high bit set returns null without allocating the declared length", (t) => {
+  // A declared length beyond the script is refused before any bytes are copied: no slice is taken at all.
+  const slices = t.mock.method(Uint8Array.prototype, "slice");
+  for (const script of [
+    Uint8Array.of(0x4e, 0x00, 0x00, 0x00, 0x80),
+    Uint8Array.of(0x4e, 0xff, 0xff, 0xff, 0xff),
+    Uint8Array.of(0x4e, 0x02, 0x00, 0x00, 0x00, 0xab),
+    Uint8Array.of(0x4d, 0xff, 0xff, 0xab),
+  ]) {
+    assert.equal(decodeScript(script), null, [...script].join(","));
+  }
+  assert.equal(slices.mock.callCount(), 0);
 });
 
 test("a truncated PUSHDATA2 returns null", () => {

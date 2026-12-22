@@ -19,7 +19,7 @@ test("a declared array of twenty million items does not exhaust a small heap", a
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "child.mts");
   writeFileSync(file, `
-    import { decodeCbor } from ${JSON.stringify(join(process.cwd(), "../packages/indexer/cbor.ts"))};
+    import { decodeCbor } from ${JSON.stringify(join(import.meta.dirname, "../../packages/indexer/cbor.ts"))};
     const header = Uint8Array.of(0x9b, 0x00, 0x00, 0x00, 0x00, 0x01, 0x31, 0x2d, 0x00);
     try { decodeCbor(header); console.log("RETURNED"); }
     catch { console.log("THREW"); }

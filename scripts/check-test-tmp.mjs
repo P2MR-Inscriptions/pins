@@ -29,12 +29,12 @@ try {
   for (const suite of suites) {
     const env = { ...process.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch };
     const run = spawnSync(process.execPath, ["--experimental-strip-types", "--test", suite.pattern], { cwd: suite.cwd, env, encoding: "utf8", maxBuffer: 1 << 30 });
-    const tests = /^(?:# |ℹ )tests (\d+)$/m.exec(run.stdout)?.[1] ?? "?";
+    const tests = /^(?:# |ℹ )tests (\d+)$/m.exec(run.stdout ?? "")?.[1] ?? "?";
     const left = readdirSync(scratch);
     console.log(`${suite.name}: tests ${tests}, exit ${run.status}, left in the temp folder: ${left.length}`);
     if (run.status !== 0) {
       failed = true;
-      console.log(`FAIL the tests of the ${suite.name} did not pass; the end of their output:\n${run.stdout.slice(-3000)}${run.stderr.slice(-1000)}`);
+      console.log(`FAIL the tests of the ${suite.name} did not pass; the end of their output:\n${(run.stdout ?? "").slice(-3000)}${(run.stderr ?? "").slice(-1000)}`);
     }
     if (left.length > 0) {
       failed = true;

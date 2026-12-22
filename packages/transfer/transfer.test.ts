@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { verify } from "@qbit-oss/pqc";
 import type { Problem } from "./types.ts";
-import { finalizeP2mrPsbt, serializePsbt } from "@qbit-oss/protocol";
+import { addressToScriptPubKey, createP2mrPsbt, finalizeP2mrPsbt, serializePsbt } from "@qbit-oss/protocol";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-  DEFAULT_MAX_FEE, DEFAULT_MAX_FEE_RATE_MILLI, EMPTY_LEDGER_VIEW, TRANSFER_MAX_ITEMS, blocking, buildTransferPsbt, capFromText, checkHolderPass,
-  feeFor, finishSingleAccountTransfer, finishTransfer, indexedInputs, isSingleAccountRequest, itemCap, maxFeeRateQbtPerKvb, planTransfer, preflight,
-  readPsbt, recordKindOf, resolveCaps, transferWeight, verifySingleAccountPsbt, verifyTransferPsbt, weight, checkSignedTransaction, printout,
+  DEFAULT_MAX_FEE, DEFAULT_MAX_FEE_RATE_MILLI, EMPTY_LEDGER_VIEW, SEQUENCE, TRANSFER_MAX_ITEMS, blocking, buildTransferPsbt, capFromText, checkHolderPass,
+  feeFor, finishSingleAccountTransfer, finishTransfer, indexedInputs, isSingleAccountRequest, itemCap, maxFeeRateQbtPerKvb, parseOutpoint, planTransfer, preflight,
+  readPsbt, recordKindOf, resolveCaps, transferWeight, txidBytes, verifySingleAccountPsbt, verifyTransferPsbt, weight, checkSignedTransaction, printout,
 } from "./index.ts";
 import { FUNDING_OUT, ITEM, facts, fundingPair, holder, holderKey, holderPair, otherPair, policy, recipientA, recipientB, request, signInputs, funding } from "./test/fixture.ts";
 
@@ -444,4 +444,197 @@ test("packages/transfer browser-safe core imports no node:* module", () => {
     const src = readFileSync(join(dir, file), "utf8");
     assert.ok(!/from\s+["']node:/.test(src), `${file} must not import a node:* module`);
   }
+});
+
+test("single-account mode: M-1 known-inscription funding refused across all 5 sources, L-3 strict boolean, I-4 outpoint mismatch", () => {
+  const knownOp = ITEM[2].outpoint;
+  const knownId = ITEM[2].inscription;
+  const baseReq = request({
+    requestId: "m1-probe",
+    holderKey,
+    fundingKey: holderKey,
+    items: [{ inscription: ITEM[0].inscription, outpoint: ITEM[0].outpoint, recipient: recipientA, label: "Item 1" }],
+    funding: knownOp,
+  });
+  // Empty/stale indexer row for knownOp, and clean baseline with no mention of knownOp in any of the 5 sources.
+  const cleanBaseFacts = () => facts({
+    funding: { outpoint: knownOp, exists: true, spent: false, mempoolSpent: false, value: 250_000n, scriptHex: holder.scriptHex, confirmations: 3, coinbaseImmature: false },
+    fundingIndexed: { outpoint: knownOp, known: true, rows: [] },
+    holderHeld: [{ inscription: ITEM[0].inscription, outpoint: ITEM[0].outpoint }],
+    canaryAt: {},
+    fundingAddressTotal: 1,
+  });
+  const cleanBasePol = () => policy({
+    allow: [{ inscription: ITEM[0].inscription, outpoint: ITEM[0].outpoint, contentType: "image/png", value: ITEM[0].value }],
+    expectedHeld: [{ inscription: ITEM[0].inscription, outpoint: ITEM[0].outpoint }],
+    canaries: [],
+    allowSameAccountFunding: true,
+  });
+  // Sanity: when knownOp is absent from all 5 sources, preflight passes.
+  assert.deepEqual(codes(preflight(baseReq, cleanBaseFacts(), cleanBasePol(), { ledger: EMPTY_LEDGER_VIEW })), []);
+
+  // Source 1: policy.allow
+  const pAllow = cleanBasePol();
+  pAllow.allow.push({ inscription: knownId, outpoint: knownOp, contentType: "image/png", value: 250_000n });
+  assert.ok(codes(preflight(baseReq, cleanBaseFacts(), pAllow, { ledger: EMPTY_LEDGER_VIEW })).includes("P14"), "policy.allow must trigger blocking P14");
+
+  // Source 2: policy.expectedHeld
+  const pExpected = cleanBasePol();
+  pExpected.expectedHeld.push({ inscription: knownId, outpoint: knownOp });
+  assert.ok(codes(preflight(baseReq, cleanBaseFacts(), pExpected, { ledger: EMPTY_LEDGER_VIEW })).includes("P14"), "policy.expectedHeld must trigger blocking P14");
+
+  // Source 3: policy.canaries
+  const pCanaries = cleanBasePol();
+  pCanaries.canaries.push({ inscription: knownId, outpoint: knownOp });
+  assert.ok(codes(preflight(baseReq, cleanBaseFacts(), pCanaries, { ledger: EMPTY_LEDGER_VIEW })).includes("P14"), "policy.canaries must trigger blocking P14");
+
+  // Source 4: facts.holderHeld
+  const fHeld = cleanBaseFacts();
+  fHeld.holderHeld = [...(fHeld.holderHeld ?? []), { inscription: knownId, outpoint: knownOp }];
+  assert.ok(codes(preflight(baseReq, fHeld, cleanBasePol(), { ledger: EMPTY_LEDGER_VIEW })).includes("P14"), "facts.holderHeld must trigger blocking P14");
+
+  // Source 5: facts.canaryAt
+  const fCanaryAt = cleanBaseFacts();
+  fCanaryAt.canaryAt = { [knownId]: knownOp };
+  assert.ok(codes(preflight(baseReq, fCanaryAt, cleanBasePol(), { ledger: EMPTY_LEDGER_VIEW })).includes("P14"), "facts.canaryAt must trigger blocking P14");
+
+  // I-4: fundingIndexed.outpoint mismatch must trigger blocking P14.
+  const fMismatch = cleanBaseFacts();
+  fMismatch.fundingIndexed = { outpoint: FUNDING_OUT, known: true, rows: [] };
+  assert.ok(codes(preflight(baseReq, fMismatch, cleanBasePol(), { ledger: EMPTY_LEDGER_VIEW })).includes("P14"), "mismatched fundingIndexed.outpoint must trigger blocking P14");
+
+  // L-3: truthy non-boolean values for allowSameAccountFunding must be rejected with P13.
+  for (const badVal of ["false", "true", "0", 1, {}]) {
+    const pBad = cleanBasePol();
+    (pBad as unknown as { allowSameAccountFunding: unknown }).allowSameAccountFunding = badVal;
+    assert.ok(codes(preflight(baseReq, cleanBaseFacts(), pBad, { ledger: EMPTY_LEDGER_VIEW })).includes("P13"), `non-boolean ${String(badVal)} must be refused`);
+  }
+});
+
+test("single-account & verifyTransferPsbt mutant killers: MA-2, MA-3, mi-1, mi-2, mi-3, n-1", () => {
+  // MA-2: finishSingleAccountTransfer must propagate verifySingleAccountPsbt refusals (P19, fee-cap, fifo-other).
+  const twoAcct = request();
+  const twoPlan = planTransfer(twoAcct, facts(), policy(), EMPTY_LEDGER_VIEW);
+  assert.ok(twoPlan.ok);
+  if (!twoPlan.ok) return;
+  const twoSigned = serializePsbt(signInputs(signInputs(readPsbt(twoPlan.built.psbt), [0, 1], holderPair, holder), [2], fundingPair, funding));
+  const finTwo = finishSingleAccountTransfer(twoSigned, {
+    request: twoAcct, values: twoPlan.values, caps: policy().caps, changeFloor: 2_855n, indexed: "not-checked-here", unsignedTxid: twoPlan.built.unsignedTxid,
+  }, twoPlan.built.fee, 1000n, verify);
+  assert.equal(finTwo.ok, false);
+  if (!finTwo.ok) assert.ok(finTwo.problems.some((p) => p.code === "P19"));
+
+  const r = request({ requestId: "mut-kill", holderKey, fundingKey: holderKey });
+  const f = facts({ funding: { ...facts().funding, scriptHex: holder.scriptHex }, fundingAddressTotal: 3 });
+  const p = policy({ allowSameAccountFunding: true });
+  const plan = planTransfer(r, f, p, EMPTY_LEDGER_VIEW);
+  assert.ok(plan.ok);
+  if (!plan.ok) return;
+  const baseExpect = {
+    request: r, values: plan.values, caps: p.caps, changeFloor: p.changeFloor, indexed: indexedInputs(r, f, EMPTY_LEDGER_VIEW), unsignedTxid: plan.built.unsignedTxid,
+  };
+  const signed = signInputs(readPsbt(plan.built.psbt), [0, 1, 2], holderPair, holder);
+  const signedBytes = serializePsbt(signed);
+
+  // MA-2 (b): caps.maxFee below fee -> fee-cap
+  const finCap = finishSingleAccountTransfer(signedBytes, { ...baseExpect, caps: resolveCaps({ maxFee: 1_000n }) }, plan.built.fee, 1000n, verify);
+  assert.equal(finCap.ok, false);
+  if (!finCap.ok) assert.ok(finCap.problems.some((x) => x.code === "fee-cap"));
+
+  // MA-2 (c): indexed P2MR Inscription on funding output -> fifo-other
+  const finFifo = finishSingleAccountTransfer(signedBytes, {
+    ...baseExpect,
+    indexed: { ...baseExpect.indexed, [FUNDING_OUT]: { outpoint: FUNDING_OUT, known: true, rows: [{ id: "8".repeat(64) + "i0", offset: "0", state: "located" }] } },
+  }, plan.built.fee, 1000n, verify);
+  assert.equal(finFifo.ok, false);
+  if (!finFifo.ok) assert.ok(finFifo.problems.some((x) => x.code === "fifo-other"));
+
+  // MA-3: checkHolderPass({ singleAccount: true }) with unsigned funding input -> signature problem at index n (2).
+  const onlyItems = serializePsbt(signInputs(readPsbt(plan.built.psbt), [0, 1], holderPair, holder));
+  const hpProblems = checkHolderPass(onlyItems, r, plan.built.unsignedTxid, verify, { singleAccount: true });
+  assert.ok(hpProblems.some((x) => x.code === "signature" && x.index === 2));
+
+  // mi-1: standalone verifyTransferPsbt on finalized PSBT with wrong leaf script, wrong control block, and unparsable witness.
+  const finPsbt = finalizeP2mrPsbt(signed);
+  const verifyExpect = { request: r, values: plan.values, caps: p.caps, changeFloor: p.changeFloor, indexed: "not-checked-here" as const };
+  assert.deepEqual(verifyTransferPsbt(finPsbt, verifyExpect), []);
+  const mutateFinalWitness = (mutate: (w: Uint8Array) => Uint8Array) => {
+    const copy = readPsbt(serializePsbt(finPsbt));
+    const kv = copy.inputs[0].find((e) => e.key.length === 1 && e.key[0] === 0x08)!;
+    kv.value = mutate(Uint8Array.from(kv.value));
+    return copy;
+  };
+  // Wrong leaf script (flip a byte inside stack[1], which sits right before the 2-byte control block entry at the end).
+  const badLeaf = mutateFinalWitness((w) => { w[w.length - 5] ^= 0xff; return w; });
+  assert.ok(verifyTransferPsbt(badLeaf, verifyExpect).some((x) => x.code === "leaf" && x.index === 0));
+  // Wrong control block (flip the last byte, which is stack[2][0]).
+  const badCtrl = mutateFinalWitness((w) => { w[w.length - 1] ^= 0xff; return w; });
+  assert.ok(verifyTransferPsbt(badCtrl, verifyExpect).some((x) => x.code === "leaf" && x.index === 0));
+  // Unparsable FINAL_SCRIPTWITNESS (truncated witness).
+  const badRaw = mutateFinalWitness(() => new Uint8Array([0x03, 0x20, 0x01]));
+  assert.ok(verifyTransferPsbt(badRaw, verifyExpect).some((x) => x.code === "leaf" && x.index === 0));
+
+  // mi-2: standalone verifyTransferPsbt with repeated outpoint (funding === item[0]) -> psbt-mismatch.
+  const dupReq = request({ requestId: "dup-op", holderKey, fundingKey: holderKey, items: [r.items[0]], funding: r.items[0].outpoint });
+  const dupFee = feeFor(transferWeight(1), 1000n);
+  const { txid: itTxid0, vout: itVout0 } = parseOutpoint(r.items[0].outpoint);
+  const { txid: fnTxid0, vout: fnVout0 } = parseOutpoint(FUNDING_OUT);
+  const mkInput = (txid: string, vout: number, value: bigint) => ({
+    prevout: { txid: txidBytes(txid), vout },
+    sequence: SEQUENCE,
+    witnessUtxo: { value, scriptPubKey: holder.script },
+    leafScript: holder.leafScript,
+    controlBlock: holder.controlBlock,
+    merkleRoot: holder.leafHash,
+  });
+  const dupPsbt = createP2mrPsbt({
+    version: 2,
+    locktime: 0,
+    inputs: [mkInput(itTxid0, itVout0, ITEM[0].value), mkInput(fnTxid0, fnVout0, 250_000n)],
+    outputs: [
+      { value: ITEM[0].value, scriptPubKey: addressToScriptPubKey(r.items[0].recipient, "regtest") },
+      { value: 250_000n - dupFee, scriptPubKey: holder.script },
+    ],
+  });
+  // Overwrite input 1's 36-byte prevout in PSBT_GLOBAL_UNSIGNED_TX with input 0's prevout so both inputs spend the same coin.
+  const unsignedKv = dupPsbt.global.find((e) => e.key.length === 1 && e.key[0] === 0x00)!;
+  const rawUnsigned = Uint8Array.from(unsignedKv.value);
+  rawUnsigned.set(rawUnsigned.subarray(5, 41), 46);
+  unsignedKv.value = rawUnsigned;
+  assert.ok(verifyTransferPsbt(dupPsbt, { request: dupReq, values: { items: [ITEM[0].value], funding: 250_000n }, caps: p.caps, changeFloor: 2_855n, indexed: "not-checked-here" }).some((x) => x.code === "psbt-mismatch" && /repeats outpoint/.test(x.message)));
+
+  // mi-3 (a): standalone verifyTransferPsbt dust clamp at changeFloor: 0n with change === 2_854n -> change-dust.
+  const lowChangeFund = dupFee + 2_854n;
+  const r1 = request({ requestId: "dust-verify", holderKey, fundingKey: holderKey, items: [r.items[0]] });
+  const { txid: itTxid, vout: itVout } = parseOutpoint(r.items[0].outpoint);
+  const { txid: fnTxid, vout: fnVout } = parseOutpoint(FUNDING_OUT);
+  const dustPsbt = createP2mrPsbt({
+    version: 2,
+    locktime: 0,
+    inputs: [mkInput(itTxid, itVout, ITEM[0].value), mkInput(fnTxid, fnVout, lowChangeFund)],
+    outputs: [
+      { value: ITEM[0].value, scriptPubKey: addressToScriptPubKey(r.items[0].recipient, "regtest") },
+      { value: 2_854n, scriptPubKey: holder.script },
+    ],
+  });
+  assert.ok(verifyTransferPsbt(dustPsbt, { request: r1, values: { items: [ITEM[0].value], funding: lowChangeFund }, caps: p.caps, changeFloor: 0n, indexed: "not-checked-here" }).some((x) => x.code === "change-dust"));
+
+  // mi-3 (b): preflight P16 item-cap dust clamp at changeFloor: 0n (funding fits 2 items at floor 0, only 1 at clamped 2855).
+  const fee2 = feeFor(transferWeight(2), 1000n);
+  const fCap = facts({ funding: { ...facts().funding, scriptHex: holder.scriptHex, value: fee2 + 2_854n }, fundingAddressTotal: 3 });
+  assert.ok(codes(preflight(r, fCap, policy({ allowSameAccountFunding: true, changeFloor: 0n }), { ledger: EMPTY_LEDGER_VIEW })).includes("P16"));
+
+  // n-1: standalone verifyTransferPsbt item 1:1 value check (total fee unchanged, item 0 loses 1 bit to item 1).
+  const { txid: it1Txid, vout: it1Vout } = parseOutpoint(r.items[1].outpoint);
+  const skewPsbt = createP2mrPsbt({
+    version: 2,
+    locktime: 0,
+    inputs: [mkInput(itTxid, itVout, ITEM[0].value), mkInput(it1Txid, it1Vout, ITEM[1].value), mkInput(fnTxid, fnVout, 250_000n)],
+    outputs: [
+      { value: ITEM[0].value - 1n, scriptPubKey: addressToScriptPubKey(r.items[0].recipient, "regtest") },
+      { value: ITEM[1].value + 1n, scriptPubKey: addressToScriptPubKey(r.items[1].recipient, "regtest") },
+      { value: 250_000n - fee2, scriptPubKey: holder.script },
+    ],
+  });
+  assert.ok(verifyTransferPsbt(skewPsbt, verifyExpect).some((x) => x.code === "psbt-mismatch" && x.index === 0));
 });

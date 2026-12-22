@@ -257,6 +257,8 @@ test("verify-psbt --bundle: request and PSBT from the bundle, policy only from t
   try {
     const policyFile = regtestPolicyFile(dir);
     const pf = loadPolicy(policyFile);
+    assert.throws(() => loadPolicy(regtestPolicyFile(dir, { allowSameAccountFunding: true })), /library-only/);
+    assert.throws(() => loadPolicy(regtestPolicyFile(dir, { allowSameAccountFunding: false })), /library-only/);
     const request = { requestId: "r1", network: "regtest", kind: "gift", items: [{ outpoint: `${"11".repeat(32)}:0`, inscription: `${"22".repeat(32)}i0`, recipient: "qbrt1x" }], funding: `${"33".repeat(32)}:1`, feeRateMilli: "1000" };
     const write = (name: string, value: unknown) => {
       writeFileSync(join(dir, name), JSON.stringify(value));

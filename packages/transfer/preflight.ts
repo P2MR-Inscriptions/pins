@@ -50,9 +50,13 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   const network = request.network;
   const holder = coinOfKey(request.holderKey, network);
   const funding = coinOfKey(request.fundingKey, network);
+  const sameAccount = holder.address === funding.address;
   const self = isSelfSpend(request);
 
   // Kind and request shape.
+  if (sameAccount && !policy.allowSameAccountFunding) {
+    add("P13", "Holder and funding keys are the same account. Use a separate funding account, or opt into single-account mode with allowSameAccountFunding.");
+  }
   if (policy.mainnet !== (network === "mainnet")) add("network", `This send is on ${network}, but the configuration says ${policy.mainnet ? "mainnet" : "not mainnet"}.`);
   if (self && request.items.length > 0) add("kind", `A ${request.kind} moves no item.`);
   if (!self && request.items.length === 0) add("kind", "A send needs at least one item.");
@@ -164,8 +168,8 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
     const bad = recipientProblem(item.recipient, network);
     if (bad) add("P10", bad, i);
     if (item.recipient === holder.address) add("P11", `Recipient ${item.recipient} is the holder address.`, i);
-    if (item.recipient === funding.address) add("P11", `Recipient ${item.recipient} is the funding address.`, i);
-    if (policy.forbidRecipients.includes(item.recipient) && request.kind !== "move") add("P11", `Recipient ${item.recipient} may not receive gifts.`, i);
+    else if (item.recipient === funding.address) add("P11", `Recipient ${item.recipient} is the funding address.`, i);
+    if (policy.forbidRecipients.includes(item.recipient) && request.kind !== "move") add("P11", `Recipient ${item.recipient} may not receive transfers.`, i);
     if (request.kind === "move" && item.recipient !== policy.coldAddress) add("P11", `In a move, the recipient must be ${policy.coldAddress}.`, i);
     if (request.kind !== "move" && policy.coldAddress && item.recipient === policy.coldAddress) add("P11", `Recipient ${item.recipient} is the cold address.`, i);
     recipients.set(item.recipient, (recipients.get(item.recipient) ?? 0) + 1);
@@ -190,7 +194,8 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
     if (request.kind === "cpfp" && f.confirmations > 0) add("P13", `Funding coin ${request.funding} is already confirmed; no CPFP is needed.`);
     if (f.coinbaseImmature) add("P13", `Funding coin ${request.funding} is an immature coinbase.`);
     if (f.scriptHex !== funding.scriptHex) add("P13", `Funding coin ${request.funding} is not held by the funding address.`);
-    const need = fee + policy.changeFloor;
+    const floor = policy.changeFloor < DUST_BITS ? DUST_BITS : policy.changeFloor;
+    const need = fee + floor;
     if (f.value === undefined || f.value < need) add("P13", `The funding coin holds ${f.value ?? 0n} bits; the fee and change need ${need}.`);
   }
   // P14
@@ -219,7 +224,8 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
   }
   if (policy.caps.maxFee !== "disabled" && fee > policy.caps.maxFee) add("P16", `Fee ${fee} is above the cap ${policy.caps.maxFee}.`);
   if (!self && f?.value !== undefined && request.feeRateMilli > 0n) {
-    const cap = itemCap(policy.caps, f.value, request.feeRateMilli, policy.changeFloor);
+    const floor = policy.changeFloor < DUST_BITS ? DUST_BITS : policy.changeFloor;
+    const cap = itemCap(policy.caps, f.value, request.feeRateMilli, floor);
     if (request.items.length > cap) add("P16", `At most ${cap} items fit at this rate and fee cap (${request.items.length} requested). Plan a smaller send.`);
   }
   return problems;

@@ -67,6 +67,11 @@ export type Policy = {
   recordTxids?: string[];
   /** P3: the collection view that must not change, when the caller pins one. */
   collection?: { root: string; supply: number; authentic: number } | null;
+  /**
+   * Explicit opt-in for single-account transfers where `holderKey` and `fundingKey` derive the same address (one-pass
+   * signing). Default (`false` or omitted): holder and funding must be distinct accounts (two-pass signing).
+   */
+  allowSameAccountFunding?: boolean;
 };
 
 /** Facts a source may be unable to observe. */

@@ -2,7 +2,8 @@
 
 `packages/transfer` moves P2MR Inscriptions that sit at offset 0 of their own outputs to P2MR recipients, one output per
 item, with the fee paid by one separate funding coin that holds no P2MR Inscription. It holds no key: every signature
-comes from the holder's and the funder's own wallets, in two passes.
+comes from the holder's and the funder's own wallets, in two passes by default, or in one pass when single-account
+funding is explicitly enabled in policy (`allowSameAccountFunding: true`).
 
 The core (everything outside `node/`) imports no Node module and runs in a browser. `node/` holds the ledger store, the
 directory lock, the node reads and the CLI.
@@ -39,6 +40,24 @@ follows the configured rate cap. On mainnet neither cap can be `"disabled"` (the
 `broadcast` also compares the fee and rate the node computes in `testmempoolaccept` with the caps. The most items one transfer may move is derived from the caps and the funding coin
 (`itemCap`): 63 at 1 bit/WU and 11 at 5 bits/WU with a 250,000-bit coin, never more than 104. A request over the cap is
 refused, never split.
+
+## Single-account mode (one-pass signing)
+
+By default, `preflight` requires `holderKey` and `fundingKey` to derive distinct addresses (two-account, two-pass
+signing). Setting `policy.allowSameAccountFunding = true` opts into single-account transfers where `holderKey` and
+`fundingKey` derive the same address so one wallet `signPsbt` pass signs all `n + 1` inputs.
+
+Every UTXO-level bit-segregation invariant remains strictly enforced in single-account mode:
+- Inputs `0..n-1` are isolated P2MR Inscription UTXOs at offset 0 (verified by the live indexer).
+- Input `n` is a distinct ordinary-QBT UTXO (`request.funding` strictly disjoint from every item outpoint, verified
+  to hold no P2MR Inscription by the live indexer).
+- Outputs `0..n-1` carry exact `input[i].value` to recipient `i` (P17/P18), and output `n` returns exact
+  `fundingValue - fee >= 2,855` bits change to the funding address (never below dust).
+- Self-transfers (sending to the holder's own address) remain rejected by P11.
+- `verifySingleAccountPsbt` and `finishSingleAccountTransfer` (and `checkHolderPass` with `{ singleAccount: true }`)
+  verify all `n + 1` PQC signatures under the single key while keeping every transaction-mutation, witness-UTXO,
+  leaf-script, fee-cap, dust-floor, outpoint-disjointness, and FIFO check intact. They fail closed if `holderKey` and
+  `fundingKey` differ.
 
 ## Preflight
 

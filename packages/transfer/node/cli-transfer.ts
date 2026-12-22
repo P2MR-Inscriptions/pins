@@ -93,6 +93,9 @@ export type PolicyFile = {
 
 export function loadPolicy(path: string): PolicyFile {
   const p = json(path);
+  if ("allowSameAccountFunding" in p && p.allowSameAccountFunding !== undefined) {
+    throw new Error("allowSameAccountFunding is library-only and is not supported by the transfer CLI");
+  }
   const network = p.network as Network;
   if (!NETWORKS.includes(network)) throw new Error("the policy names no known network");
   const mainnet = network === "mainnet";

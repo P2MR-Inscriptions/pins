@@ -19,10 +19,12 @@ import {
 } from "@qbit-oss/protocol";
 import { coinOfKey } from "./keys.ts";
 import { DUST_BITS, feeFor, transferWeight, weight } from "./shape.ts";
+import { witnessStack } from "./signatures.ts";
 import { outpointOf, parseOutpoint, sha256Hex, txidBytes, txidOf } from "./tx.ts";
 import type { FeeCaps, IndexedOutput, Problem, TransferRequest } from "./types.ts";
 
 export const SEQUENCE = 0xfffffffd;
+const FINAL_SCRIPTWITNESS = 0x08;
 const PSBT_LIMITS = { maxBytes: 2_000_000, maxObjects: 20_000 };
 
 export type BuiltTransfer = {
@@ -37,6 +39,11 @@ export type BuiltTransfer = {
 
 export function isSelfSpend(request: TransferRequest): boolean {
   return request.kind === "release" || request.kind === "cpfp";
+}
+
+/** True when `holderKey` and `fundingKey` derive the same address on `request.network`. */
+export function isSingleAccountRequest(request: TransferRequest): boolean {
+  return coinOfKey(request.holderKey, request.network).address === coinOfKey(request.fundingKey, request.network).address;
 }
 
 /** The weight of the signed transaction of `request`. */
@@ -68,6 +75,7 @@ export function buildTransferPsbt(request: TransferRequest, values: InputValues)
   };
   const items = isSelfSpend(request) ? [] : request.items;
   if (!isSelfSpend(request) && items.length !== values.items.length) throw new Error("one value per item is needed");
+  if (items.some((item) => item.outpoint === request.funding)) throw new Error("funding outpoint must be distinct from every item outpoint");
   const change = values.funding - fee;
   if (change < DUST_BITS) throw new Error(`the change would be ${change} bits, below ${DUST_BITS}`);
   const psbt = createP2mrPsbt({
@@ -133,8 +141,12 @@ export function verifyTransferPsbt(value: Psbt | Uint8Array, expect: VerifyExpec
   if (tx.version !== 2 || tx.locktime !== 0) mismatch("it is not version 2 with locktime 0");
   const expectedInputs = [...items.map((item) => item.outpoint), request.funding];
   const values2 = [...values.items, values.funding];
+  const seenOutpoints = new Set<string>();
   tx.inputs.forEach((input, i) => {
-    if (outpointOf(tx, i) !== expectedInputs[i]) mismatch(`input ${i} spends ${outpointOf(tx, i)}, not ${expectedInputs[i]}`, i);
+    const op = outpointOf(tx, i);
+    if (seenOutpoints.has(op)) mismatch(`input ${i} repeats outpoint ${op}`, i);
+    seenOutpoints.add(op);
+    if (op !== expectedInputs[i]) mismatch(`input ${i} spends ${op}, not ${expectedInputs[i]}`, i);
     if (input.sequence !== SEQUENCE) mismatch(`input ${i} has sequence ${input.sequence}`, i);
     const fields = summary.inputs[i];
     const coin = i < n ? holder : funding;
@@ -145,8 +157,21 @@ export function verifyTransferPsbt(value: Psbt | Uint8Array, expect: VerifyExpec
       if (bytesToHex(utxo.scriptPubKey) !== coin.scriptHex) mismatch(`input ${i} is not held by the ${i < n ? "holder" : "funding"} address`, i);
     }
     if (fields.sighashType !== undefined) mismatch(`input ${i} names a sighash type`, i);
-    const leaves = fields.leafScripts;
-    const leafOk = leaves.length === 1 && bytesToHex(leaves[0].script) === bytesToHex(coin.leafScript) && leaves[0].script.length === 34 && leaves[0].controlBlock.length === 1 && !leaves[0].hasDataBranches;
+    let leafOk = false;
+    if (fields.finalized) {
+      const entry = psbt.inputs[i].find((kv) => kv.key.length === 1 && kv.key[0] === FINAL_SCRIPTWITNESS);
+      if (entry) {
+        try {
+          const stack = witnessStack(entry.value);
+          leafOk = stack.length === 3 && bytesToHex(stack[1]) === bytesToHex(coin.leafScript) && bytesToHex(stack[2]) === bytesToHex(coin.controlBlock);
+        } catch {
+          leafOk = false;
+        }
+      }
+    } else {
+      const leaves = fields.leafScripts;
+      leafOk = leaves.length === 1 && bytesToHex(leaves[0].script) === bytesToHex(coin.leafScript) && leaves[0].script.length === 34 && leaves[0].controlBlock.length === 1 && !leaves[0].hasDataBranches;
+    }
     if (!leafOk) add("leaf", `Input ${i} has an unexpected leaf.`, i);
   });
   items.forEach((item, i) => {
@@ -168,7 +193,8 @@ export function verifyTransferPsbt(value: Psbt | Uint8Array, expect: VerifyExpec
   const planned = feeFor(requestWeight(request), request.feeRateMilli);
   if (fee !== planned) add("fee-mismatch", `The PSBT fee ${fee} is not the planned fee ${planned}.`);
   if (expect.caps.maxFee !== "disabled" && fee > expect.caps.maxFee) add("fee-cap", `Fee ${fee} is above the cap ${expect.caps.maxFee}.`);
-  if (change.value < expect.changeFloor) add("change-dust", `The change of ${change.value} bits is below ${expect.changeFloor}.`);
+  const floor = expect.changeFloor < DUST_BITS ? DUST_BITS : expect.changeFloor;
+  if (change.value < floor) add("change-dust", `The change of ${change.value} bits is below ${floor}.`);
   if (expect.indexed !== "not-checked-here") problems.push(...fifoProblems(tx.inputs.map((_, i) => outpointOf(tx, i)), values2, tx.outputs.map((o) => o.value), items.map((item) => item.inscription), expect.indexed));
   return problems;
 }

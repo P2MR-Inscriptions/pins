@@ -8,7 +8,7 @@ import { SIGHASH_DEFAULT, decodeP2mrWitnessSignature, decodePsbt, extractP2mrTra
 import { coinOfKey } from "./keys.ts";
 import { sendIdOf } from "./ledger.ts";
 import { blocking, preflight } from "./preflight.ts";
-import { buildTransferPsbt, isSelfSpend, readPsbt, verifyTransferPsbt, type BuiltTransfer, type InputValues } from "./psbt.ts";
+import { buildTransferPsbt, isSelfSpend, isSingleAccountRequest, readPsbt, verifyTransferPsbt, type BuiltTransfer, type InputValues, type VerifyExpect } from "./psbt.ts";
 import { feeFor } from "./shape.ts";
 import { signatureProblems, type SignerPlan, type Verify } from "./signatures.ts";
 import { parseRawTx } from "./rawtx.ts";
@@ -55,8 +55,32 @@ export function signerPlan(request: TransferRequest): SignerPlan {
   return [...Array.from({ length: n }, () => holder), funding];
 }
 
-/** P19, after the holder pass: same transaction, signatures on exactly the item inputs, each valid. */
-export function checkHolderPass(bytes: Uint8Array, request: TransferRequest, unsignedTxid: string, verify: Verify): Problem[] {
+export type HolderPassOptions = {
+  /**
+   * Explicit opt-in for one-pass single-account transfers where `holderKey` and `fundingKey` derive the same address.
+   * Default (`false` or omitted): two-pass P19 requires the funding input to remain unsigned after pass 1.
+   * When `true`: fails closed if the keys differ, and requires every input `0..n` (items and funding) to carry a valid
+   * signature under that single key.
+   */
+  singleAccount?: boolean;
+};
+
+/**
+ * P19, after the holder pass. In two-account mode (default), requires the same unsigned transaction, valid signatures
+ * on item inputs `0..n-1`, and an unsigned funding input `n`. With `{ singleAccount: true }`, requires the same
+ * account for holder and funding and valid signatures on all `n+1` inputs.
+ */
+export function checkHolderPass(
+  bytes: Uint8Array,
+  request: TransferRequest,
+  unsignedTxid: string,
+  verify: Verify,
+  options?: HolderPassOptions,
+): Problem[] {
+  const singleAccount = options?.singleAccount === true;
+  if (singleAccount && !isSingleAccountRequest(request)) {
+    return [{ code: "P19", message: "Single-account verification requires holderKey and fundingKey to be the same account." }];
+  }
   let psbt: Psbt;
   try {
     psbt = readPsbt(bytes);
@@ -65,10 +89,59 @@ export function checkHolderPass(bytes: Uint8Array, request: TransferRequest, uns
   }
   if (txidOf(psbtUnsignedTransaction(psbt)) !== unsignedTxid) return [{ code: "P19", message: "The wallet changed the transaction." }];
   const n = isSelfSpend(request) ? 0 : request.items.length;
+  if (singleAccount) {
+    return signatureProblems(psbt, signerPlan(request), verify, () => true);
+  }
   const problems = signatureProblems(psbt, signerPlan(request), verify, (i) => i < n);
   const summary = decodePsbt(psbt);
   if (summary.inputs[n].scriptSigs.length > 0 || summary.inputs[n].finalized) problems.push({ code: "P19", message: `Input ${n}: the funding input was signed in the holder pass.` });
   return problems;
+}
+
+export type SingleAccountVerifyExpect = VerifyExpect & {
+  unsignedTxid: string;
+};
+
+/**
+ * One-pass verification for explicit single-account transfers: confirms `holderKey` and `fundingKey` derive the same
+ * account, checks the PSBT for any transaction, witness UTXO, leaf-script, fee, fee-cap, dust-floor, outpoint
+ * disjointness, or FIFO P2MR Inscription routing mutation (`verifyTransferPsbt`), and verifies every PQC signature across
+ * inputs `0..n` (items and funding) under the single key.
+ */
+export function verifySingleAccountPsbt(bytes: Uint8Array, expect: SingleAccountVerifyExpect, verify: Verify): Problem[] {
+  const { request, unsignedTxid } = expect;
+  if (!isSingleAccountRequest(request)) {
+    return [{ code: "P19", message: "Single-account verification requires holderKey and fundingKey to be the same account." }];
+  }
+  let psbt: Psbt;
+  try {
+    psbt = readPsbt(bytes);
+  } catch (error) {
+    return [{ code: "psbt-unreadable", message: `The wallet returned an unreadable PSBT (${(error as Error).message}).` }];
+  }
+  if (txidOf(psbtUnsignedTransaction(psbt)) !== unsignedTxid) {
+    return [{ code: "P19", message: "The wallet changed the transaction." }];
+  }
+  const shape = verifyTransferPsbt(psbt, expect);
+  if (shape.length > 0) return shape;
+  return signatureProblems(psbt, signerPlan(request), verify, () => true);
+}
+
+/**
+ * One-pass verification and finalization for explicit single-account transfers: runs `verifySingleAccountPsbt`, then
+ * finalizes (when not already finalized), extracts the raw transaction, re-verifies every final witness stack, and
+ * checks the signed byte length against `minFeeRateMilli`.
+ */
+export function finishSingleAccountTransfer(
+  bytes: Uint8Array,
+  expect: SingleAccountVerifyExpect,
+  fee: bigint,
+  minFeeRateMilli: bigint,
+  verify: Verify,
+): Finished {
+  const problems = verifySingleAccountPsbt(bytes, expect, verify);
+  if (problems.length > 0) return { ok: false, problems };
+  return finishTransfer(bytes, expect.request, expect.unsignedTxid, fee, minFeeRateMilli, verify);
 }
 
 export type Finished = { ok: false; problems: Problem[] } | { ok: true; rawtx: Uint8Array; rawtxHex: string; txid: string; rawtxSha256: string; psbt: Uint8Array };
@@ -152,6 +225,7 @@ export function printout(bytes: Uint8Array, request: TransferRequest, fee: bigin
   const overrides: string[] = [];
   if (request.acceptDuplicateRecipients) overrides.push("DUPLICATE RECIPIENTS ALLOWED");
   if (request.kind === "move") overrides.push("MOVE OF A COLLECTION RECORD TO THE COLD ADDRESS");
+  if (isSingleAccountRequest(request)) overrides.push("SINGLE-ACCOUNT MODE (ONE-PASS SIGNING)");
   for (const o of overrides) lines.push(`!!! OVERRIDE: ${o} !!!`);
   lines.push(`kind ${request.kind} on ${request.network}`);
   if (info.policyDigest) lines.push(`policy digest  ${info.policyDigest}`);

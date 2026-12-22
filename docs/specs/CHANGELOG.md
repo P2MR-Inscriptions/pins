@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 # Specification changelog
 
-## 1.3.0 (draft)
+## 1.3.0 - 2026-12-22
 
-This is version 1.3.0 of the specifications, not of the tools. The tools have their own numbers in the root `CHANGELOG.md`: tools 1.3.0 shipped specifications 1.2.0, and these specifications ship with tools 1.3.2 at release.
+This is version 1.3.0 of the specifications, not of the tools. The tools have their own numbers in the root `CHANGELOG.md`: tools 1.3.0 shipped specifications 1.2.0, and these specifications ship with tools 1.4.0.
 
 PINS-5 is 1.3.0 and PINS-6 is 1.2.0. PINS-1 and PINS-4 stay 1.1.0, and PINS-2 and PINS-3 stay 1.0.0. One OPTIONAL procedure is added for the primary sale of a collection. Nothing is changed for procedure 1, for inscribing, for indexing or for ownership.
 
@@ -19,7 +19,7 @@ PINS-5 is 1.3.0 and PINS-6 is 1.2.0. PINS-1 and PINS-4 stay 1.1.0, and PINS-2 an
 
 The indexer reads nothing new: the replay to block 171,486 gives the same `stateHash` `2d8255401cc9bace5eeba394b83eb38865ec6713b8d2a8578009b77b76424112`, 10,002 P2MR Inscriptions and 10,000 authentic items.
 
-## Unreleased (references only)
+## After 1.2.1 (references only, shipped with 1.3.0)
 
 No version changes: PINS-1 to PINS-6 keep their numbers. No MUST or SHOULD changes, and every test vector is unchanged.
 
@@ -34,7 +34,7 @@ Wording only. PINS-5 is 1.2.1 and PINS-6 is 1.1.1. PINS-1 and PINS-4 stay 1.1.0,
 
 The indexer never checked when a price was published or how its amount was chosen, so it reads every record as before: the replay to block 171,486 gives the same `stateHash` `2d8255401cc9bace5eeba394b83eb38865ec6713b8d2a8578009b77b76424112`, 10,002 P2MR Inscriptions and 10,000 authentic items.
 
-## Unreleased (spelling only)
+## After 1.2.0 (spelling only, shipped with 1.2.1)
 
 No version changes: PINS-1 to PINS-6 keep their numbers. Words are written in US English ("reorganization", "normalized", "signaled", "neighbor", "colors", "canceled"). No MUST or SHOULD changes, no field number or rule changes, and every test vector has the same data; only five description strings use the new spelling.
 

@@ -285,7 +285,7 @@ Measured on the mainnet replay to block 171486 (10,002 P2MR Inscriptions, 10,000
 The indexer process runs three threads on one SQLite file (`packages/indexer/service.ts`):
 
 - the **sync thread** is the only one that writes: it follows the node and commits blocks;
-- the **collection thread** answers `/collection`, `/pieces` and `/pieces/{n}`, one request at a time. The collection view reads and checks every item, about 0.6 seconds for 10,000 of them, after a block that created or moved a P2MR Inscription. After any other block it takes a few milliseconds;
+- the **collection thread** answers `/collection`, `/pieces` and `/pieces/{n}`, one request at a time. The collection view reads and checks every item, about 0.7 seconds for 10,000 of them, after a block that created or moved a P2MR Inscription. After any other block it takes a few milliseconds;
 - the **main thread** listens and answers every other route.
 
 So a block, a long catch-up after a pause, or the collection view does not hold up `/status`, `/output/{outpoint}`, `/inscriptions`, `/inscription/{id}` or `/content/{id}`. A request for the collection view waits for the view of its own tip. Give it a longer time limit than the others. If more than 1,000 requests wait for the collection thread, a further one gets `503`: ask again later.

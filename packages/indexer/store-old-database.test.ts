@@ -78,7 +78,7 @@ function refused(path: string, message: string | RegExp): void {
   }
 }
 
-test("a database that 1.3.0, 1.3.1, 1.4.0 or an unmarked 1.5.0 build wrote is refused and left as it was", () => {
+test("a database that 1.3.0, 1.3.1, 1.4.0 or an unmarked 1.5.0 build wrote is refused and not changed", () => {
   withFile((path) => {
     sql(path, OLD);
     assert.equal(meta(path).leaf_issuer_rule, LEAF_ISSUER_RULE);
@@ -124,6 +124,30 @@ test("an old database that was not closed cleanly is refused for the blocks in i
     assert.ok(readFileSync(`${path}-wal`).length > 0);
     refused(path, STATE_HASH_RULE_ERROR);
   });
+});
+
+test("a refused start may add the shared-memory file of a WAL that was left there, and changes no byte of the database or the WAL", () => {
+  for (const readOnly of [false, true]) {
+    withFile((path) => {
+      const live = `${path}.live`;
+      const db = new DatabaseSync(live);
+      try {
+        db.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+        db.exec(OLD);
+        for (const end of ["", "-wal"]) copyFileSync(live + end, path + end);
+      } finally {
+        db.close();
+        rmSync(live);
+      }
+      const before = files(path);
+      assert.deepEqual(Object.keys(before), ["index.sqlite", "index.sqlite-wal"]);
+      for (let start = 0; start < 2; start += 1) {
+        assert.throws(() => new Store(path, { readOnly }), { message: STATE_HASH_RULE_ERROR });
+        assert.deepEqual(files(path), before);
+      }
+      assert.deepEqual(readdirSync(dirname(path)).filter((name) => !(name in before) && name !== "index.sqlite-shm"), []);
+    });
+  }
 });
 
 test("an old database outside WAL mode is refused and is not switched to WAL", () => {

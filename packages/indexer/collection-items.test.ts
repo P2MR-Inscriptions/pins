@@ -14,7 +14,7 @@ import { encodeGenesisField } from "../inscriber/preflight.ts";
 import { itemsLeaf } from "../inscriber/reveal.ts";
 import { leafFromDigests, leafListRoot } from "../protocol/merkle.mjs";
 import { createAnswerer, type Answerer } from "./api.ts";
-import type { CollectionProfile } from "./collection.ts";
+import { traitsFromMetadata, type CollectionProfile } from "./collection.ts";
 import type { ChainBlock, ChainTx, InscriptionQuery } from "./pins.ts";
 import { Store } from "./store.ts";
 
@@ -27,11 +27,14 @@ const owner = (tag: number): Uint8Array => Uint8Array.from([0x52, 0x20, ...new U
 const text = (value: string): Buffer => Buffer.concat([value.length < 24 ? Buffer.of(0x60 | value.length) : Buffer.of(0x78, value.length), Buffer.from(value)]);
 const bytes = (value: Uint8Array): Buffer => Buffer.concat([Buffer.of(0x58, value.length), value]);
 
-/** CBOR { meta: { name, attributes: [{ trait_type: "Kind", value: "K<number>" }] } }. */
-const metadata = (number: number, name = `#${number}`): Buffer => Buffer.concat([
-  Buffer.of(0xa1), text("meta"), Buffer.of(0xa2), text("name"), text(name), text("attributes"), Buffer.of(0x81),
-  Buffer.of(0xa2), text("trait_type"), text("Kind"), text("value"), text(`K${number}`),
+const trait = (type: string, value: Buffer): Buffer => Buffer.concat([Buffer.of(0xa2), text("trait_type"), text(type), text("value"), value]);
+/** CBOR { meta: { name, attributes } }. */
+const metadataWith = (name: string, attributes: Buffer): Buffer => Buffer.concat([
+  Buffer.of(0xa1), text("meta"), Buffer.of(0xa2), text("name"), text(name), text("attributes"), attributes,
 ]);
+/** Its attributes are [{ trait_type: "Kind", value: "K<number>" }]. */
+const metadata = (number: number, name = `#${number}`): Buffer =>
+  metadataWith(name, Buffer.concat([Buffer.of(0x81), trait("Kind", text(`K${number}`))]));
 const LEAF_LIST = Buffer.concat([1, 2].map((number) => leafFromDigests(number, sha(Uint8Array.of(number)), sha(metadata(number)))));
 const ROOT = leafListRoot(LEAF_LIST) as string;
 
@@ -89,6 +92,8 @@ type Setup = {
   writer: Store;
   /** Asks every route, compares with a store that keeps nothing, and gives how often the collection was read for it. */
   reads: (label: string) => Promise<number>;
+  /** How many rows were read by their id for those answers. A leaf list is looked up by its id when the collection is read. */
+  rowsById: () => number;
   collection: () => Promise<Record<string, unknown>>;
   piece: (number: number) => Promise<Record<string, unknown>>;
 };
@@ -107,12 +112,19 @@ async function withStores(run: (setup: Setup) => Promise<void>, options: { undoD
         if (query.leafIssuer !== undefined && query.txid === undefined) count += 1;
         return select(query);
       };
+      let byId = 0;
+      const getRow = asked.indexer.get.bind(asked.indexer);
+      asked.indexer.get = (id: string) => {
+        byId += 1;
+        return getRow(id);
+      };
       const answerer = createAnswerer(asked, "regtest");
       const get = async (url: string) => JSON.parse(Buffer.from((await answerer.answer({ method: "GET", url })).body).toString()) as Record<string, unknown>;
       await run({
         writer,
         reads: async (label) => {
           count = 0;
+          byId = 0;
           const answers = await askAll(answerer);
           const reads = count;
           const fresh = new Store(path, { ...options, readOnly: true });
@@ -123,6 +135,7 @@ async function withStores(run: (setup: Setup) => Promise<void>, options: { undoD
           }
           return reads;
         },
+        rowsById: () => byId,
         collection: () => get("/collection"),
         piece: (number) => get(`/pieces/${number}`),
       });
@@ -253,6 +266,71 @@ test("an item with another spelling of its number is not of the collection, even
     assert.equal(await reads("both items"), 1);
     assert.deepEqual([(await ask(1)).authentic, (await ask(2)).authentic], [true, false]);
   });
+});
+
+test("the attributes of the pieces come with the kept items: no row is read for them", async () => {
+  // Item 1 has two good rows among bad ones, and item 2 a text where the list belongs.
+  const mixed = metadataWith("#1", Buffer.concat([
+    Buffer.of(0x85), trait("Kind", text("K1")), trait("Level", Buffer.of(7)), text("Kind"), Buffer.of(0x80), trait("Color", text("Red")),
+  ]));
+  const wrong = metadataWith("#2", text("Kind"));
+  const list = Buffer.concat([mixed, wrong].map((value, index) => leafFromDigests(index + 1, sha(Uint8Array.of(index + 1)), sha(value))));
+  const first = await genesis(false, list);
+  const item = (number: number, field5: Buffer): ChainTx => reveal(`listed ${number}`, [{ body: Uint8Array.of(number), contentType: TYPE, metadata: field5 }]);
+  const rows = [{ trait_type: "Kind", value: "K1" }, { trait_type: "Color", value: "Red" }];
+  await withStores(async ({ writer, reads, rowsById, piece: ask }) => {
+    writer.commit(block(1, "a", first));
+    await reads("no item");
+    assert.deepEqual([(await ask(1)).inscriptionId, (await ask(1)).attributes], [null, []]);
+    writer.commit(block(2, "a", item(1, mixed), item(2, wrong)));
+    for (let height = 3; height <= 5; height += 1) {
+      assert.equal(await reads(`before block ${height}`), height === 3 ? 1 : 0);
+      await reads(`again before block ${height}`);
+      assert.equal(rowsById(), 0);
+      assert.deepEqual([(await ask(1)).authentic, (await ask(1)).attributes], [true, rows]);
+      assert.deepEqual([(await ask(2)).authentic, (await ask(2)).attributes], [true, []]);
+      writer.commit(block(height));
+    }
+    // The attributes are of the row that is in the store.
+    const id = String((await ask(1)).inscriptionId);
+    assert.deepEqual(traitsFromMetadata(writer.indexer.get(id)?.metadata ?? undefined), rows);
+  });
+});
+
+test("the attributes follow a reorg that takes an item away and puts another one with its number", async () => {
+  const first = await genesis(false);
+  const again = reveal("piece 1 again", [{ body: Uint8Array.of(1), contentType: TYPE, metadata: metadata(1) }]);
+  await withStores(async ({ writer, reads, rowsById, piece: ask }) => {
+    const kinds = async () => [(await ask(1)).attributes, (await ask(2)).attributes];
+    writer.commit(block(1, "a", first));
+    writer.commit(block(2, "a", piece(1), piece(2)));
+    await reads("branch a");
+    const before = (await ask(1)).inscriptionId;
+    assert.deepEqual(await kinds(), [[{ trait_type: "Kind", value: "K1" }], [{ trait_type: "Kind", value: "K2" }]]);
+    writer.disconnect();
+    await reads("no item");
+    assert.deepEqual(await kinds(), [[], []]);
+    writer.commit(block(2, "b", again));
+    await reads("branch b");
+    await reads("branch b again");
+    assert.equal(rowsById(), 0);
+    assert.notEqual((await ask(1)).inscriptionId, before);
+    assert.deepEqual(await kinds(), [[{ trait_type: "Kind", value: "K1" }], []]);
+  });
+});
+
+test("a piece of the reserve has its attributes too", async () => {
+  const first = await genesis(true);
+  await withStores(async ({ writer, reads, rowsById, piece: ask }) => {
+    writer.commit(block(1, "a", first, piece(1), piece(2)));
+    writer.commit(block(2, "a", saleReveal));
+    for (let height = 3; height <= 12; height += 1) writer.commit(block(height));
+    await reads("the order is ready");
+    await reads("the order is ready, again");
+    assert.equal(rowsById(), 0);
+    assert.deepEqual([(await ask(1)).status, (await ask(1)).attributes], ["reserve", [{ trait_type: "Kind", value: "K1" }]]);
+    assert.deepEqual([(await ask(2)).status, (await ask(2)).attributes], ["sale", [{ trait_type: "Kind", value: "K2" }]]);
+  }, { profile: PROFILE });
 });
 
 test("a store says that its P2MR Inscriptions are the same only for a block of its chain, with the same state hash", () => {

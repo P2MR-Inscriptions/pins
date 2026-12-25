@@ -424,7 +424,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function isTrait(value: unknown): value is { trait_type: string; value: string } {
+type Trait = { trait_type: string; value: string };
+
+function isTrait(value: unknown): value is Trait {
   return isRecord(value) && typeof value.trait_type === "string" && typeof value.value === "string";
 }
 
@@ -433,7 +435,7 @@ function isTrait(value: unknown): value is { trait_type: string; value: string }
  * PINS-5 §9 rule 4 needs a text `meta.name`, and PINS-4 §3 gives attributes as text pairs.
  * A P2MR Inscription without them is not an item of the collection and affects no other one.
  */
-function metaOf(item: Inscription): { name?: string; attributes?: { trait_type: string; value: string }[] } | null {
+function metaOf(item: Inscription): { name?: string; attributes?: Trait[]; traits: Trait[] } | null {
   if (!item.metadata) return null;
   let decoded: unknown;
   try {
@@ -446,6 +448,7 @@ function metaOf(item: Inscription): { name?: string; attributes?: { trait_type: 
   return {
     name: typeof meta.name === "string" ? meta.name : undefined,
     attributes: Array.isArray(meta.attributes) && meta.attributes.every(isTrait) ? meta.attributes : undefined,
+    traits: traitsOf(decoded),
   };
 }
 
@@ -463,8 +466,10 @@ export type CollectedItems = {
   secret: Buffer | null;
   price: ReturnType<typeof firstValidPrice>;
   pieces: CollectedPiece[];
+  /** The attributes that `/pieces` shows, by P2MR Inscription. They come from field 5, which never changes. */
+  attributes: ReadonlyMap<string, readonly Trait[]>;
   /** Read only for a reserve that can be selected. */
-  traits: { id: number; attributes: { trait_type: string; value: string }[] }[];
+  traits: { id: number; attributes: Trait[] }[];
 };
 
 function reserveModeOf(genesis: Genesis, profile?: CollectionProfile | null): "none" | "declared" | "configured" {
@@ -482,7 +487,7 @@ export function collectItems(indexer: Indexer, profile?: CollectionProfile | nul
   const closing = closingOf(records, genesis);
   // The leaf list is the one body this reads. An item is checked by the digest of its body, not by the body.
   const leafListBytes = leafList ? indexer.bodyOf(leafList.id) : undefined;
-  const claimed = new Map<number, Inscription>();
+  const claimed = new Map<number, { item: Inscription; meta: NonNullable<ReturnType<typeof metaOf>> }>();
   // The list is in chain order, so what comes before the closing one is what was made before it.
   const candidates = (closing ? issued.slice(0, issued.indexOf(closing)) : issued)
     .filter((item) => item !== genesis.inscription && item !== leafList);
@@ -492,13 +497,15 @@ export function collectItems(indexer: Indexer, profile?: CollectionProfile | nul
     const number = Number(meta.name.slice(genesis.namePrefix.length));
     if (!Number.isInteger(number) || claimed.has(number)) continue;
     if (!(genesis.version === 2 ? authenticV2 : authentic)(genesis, leafListBytes, item, meta.name, number)) continue;
-    claimed.set(number, item);
+    claimed.set(number, { item, meta });
   }
   const readTraits = seed !== null && reserveModeOf(genesis, profile) !== "none";
   const pieces: CollectedPiece[] = [];
+  const attributes = new Map<string, readonly Trait[]>();
   const traits: CollectedItems["traits"] = [];
   for (let number = genesis.first; number < genesis.first + genesis.supply; number += 1) {
-    const match = claimed.get(number);
+    const found = claimed.get(number);
+    const match = found?.item;
     pieces.push({
       number,
       inscriptionId: match?.id ?? null,
@@ -508,8 +515,8 @@ export function collectItems(indexer: Indexer, profile?: CollectionProfile | nul
       locationHeight: match?.locationHeight ?? 0,
       ...(genesis.version === 2 && match ? { contentType: match.contentType } : {}),
     });
-    const attributes = readTraits && match ? metaOf(match)?.attributes : undefined;
-    if (attributes) traits.push({ id: number, attributes });
+    if (found) attributes.set(found.item.id, found.meta.traits);
+    if (readTraits && found?.meta.attributes) traits.push({ id: number, attributes: found.meta.attributes });
   }
   return {
     genesis,
@@ -519,6 +526,7 @@ export function collectItems(indexer: Indexer, profile?: CollectionProfile | nul
     // A price opens a sale. A genesis that declares none has nothing to open, so none is read.
     price: genesis.saleCommitment ? firstValidPrice(issued, genesis.inscription.id, genesis.issuer, indexer.priceSchema) : null,
     pieces,
+    attributes,
     traits,
   };
 }
@@ -690,12 +698,16 @@ export function piecePage(pieces: PieceView[], offset: number, limit: number, au
   return { total: source.length, offset, limit, pieces: source.slice(offset, offset + limit) };
 }
 
-export function traitsFromMetadata(metadata: Uint8Array | undefined): { trait_type: string; value: string }[] {
+/** The attributes in a decoded field 5. A row that is not a pair of texts is left out, and any other shape has none. */
+function traitsOf(decoded: unknown): Trait[] {
+  const rows = isRecord(decoded) && isRecord(decoded.meta) ? decoded.meta.attributes : undefined;
+  return Array.isArray(rows) ? rows.filter(isTrait) : [];
+}
+
+export function traitsFromMetadata(metadata: Uint8Array | undefined): Trait[] {
   if (!metadata) return [];
   try {
-    const decoded = decodeCbor(metadata) as { meta?: { attributes?: { trait_type: string; value: string }[] } };
-    const rows = decoded.meta?.attributes ?? [];
-    return rows.filter((row) => typeof row?.trait_type === "string" && typeof row?.value === "string");
+    return traitsOf(decodeCbor(metadata));
   } catch {
     return [];
   }

@@ -13,7 +13,7 @@
  */
 import { createServer, type ServerResponse } from "node:http";
 import type { FollowNetwork } from "./chains.ts";
-import { CLOSE_SCHEMA, LEAFLIST_SCHEMA, SALE_REVEAL_SCHEMA, collectItems, piecePage, pieceByNumber, publicLocation, traitsFromMetadata, viewOfItems, type CollectedItems } from "./collection.ts";
+import { CLOSE_SCHEMA, LEAFLIST_SCHEMA, SALE_REVEAL_SCHEMA, collectItems, piecePage, pieceByNumber, publicLocation, viewOfItems, type CollectedItems, type PieceView } from "./collection.ts";
 import { rpcChainName } from "./chains.ts";
 import { contentTypeBytes } from "./pins.ts";
 import { DEFAULT_PIECES_LIMIT, PAGE_ERROR, pageRequest, slicePage } from "./paging.ts";
@@ -253,7 +253,11 @@ async function answerFrom(store: Store, kept: Kept, request: ApiRequest, network
   // The tip these results are for. A client that reads a list in several pages compares it between pages.
   const headers: Record<string, string> = tip ? { ...HEADERS, "x-indexed-tip": `${tip.height}:${tip.hash}` } : HEADERS;
   const reply = (status: number, body: unknown) => jsonAnswer(status, body, headers);
-  const view = () => kept.views.get("view", () => viewOfItems(kept.items(), { tipHeight, blockHash: (height) => store.hashAt(height) }, store.profile));
+  const view = () => kept.views.get("view", async () => {
+    const items = kept.items();
+    const collection = await viewOfItems(items, { tipHeight, blockHash: (height) => store.hashAt(height) }, store.profile);
+    return { collection, attributes: items?.attributes, authentic: collection.pieces?.filter((piece) => piece.authentic).length ?? 0 };
+  });
   if (request.method !== "GET") return reply(405, { error: "read only" });
   if (url.pathname === "/status") {
     return reply(200, {
@@ -276,8 +280,8 @@ async function answerFrom(store: Store, kept: Kept, request: ApiRequest, network
     });
   }
   if (url.pathname === "/collection") {
-    const { pieces, ...rest } = await view();
-    return reply(200, { ...rest, authentic: pieces?.filter((piece) => piece.authentic).length ?? 0, supply: rest.supply ?? 0 });
+    const { collection: { pieces: _pieces, ...rest }, authentic } = await view();
+    return reply(200, { ...rest, authentic, supply: rest.supply ?? 0 });
   }
   if (url.pathname === "/inscriptions") {
     const page = pageRequest(url.searchParams, null);
@@ -340,11 +344,9 @@ async function answerFrom(store: Store, kept: Kept, request: ApiRequest, network
     return reply(200, { outpoint: canonical, known, spent, ...pageMeta(shown), inscriptions: shown.shown });
   }
   if (url.pathname === "/pieces" || url.pathname.startsWith("/pieces/")) {
-    const collection = await view();
-    const withTraits = (piece: NonNullable<ReturnType<typeof pieceByNumber>>) => {
-      const item = piece.inscriptionId ? store.indexer.get(piece.inscriptionId) : undefined;
-      return { ...piece, attributes: traitsFromMetadata(item?.metadata ?? undefined) };
-    };
+    const { collection, attributes } = await view();
+    // No row is read here: the attributes are of the same items as the view.
+    const withTraits = (piece: PieceView) => ({ ...piece, attributes: (piece.inscriptionId ? attributes?.get(piece.inscriptionId) : undefined) ?? [] });
     if (url.pathname === "/pieces") {
       const asked = pageRequest(url.searchParams, DEFAULT_PIECES_LIMIT);
       const authenticOnly = url.searchParams.get("authentic") === "1";

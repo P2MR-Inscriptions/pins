@@ -11,11 +11,14 @@
  *
  * The `meta` table also records what the chain data was built with: network,
  * envelope marker, collection schema, activation height, the pinned genesis and the rule its leaf issuers were
- * computed with (`leaf_issuer_rule`, from 1.3.0).
+ * computed with (`leaf_issuer_rule`, from 1.3.0), and the rule its state hashes were stored with (`state_hash_rule`,
+ * from 1.5.0).
  * A database that is opened with other values is refused, because its rows
  * would be read under rules they were not built under.
  */
+import { existsSync, statSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { isP2mr } from "./address.ts";
 import type { CollectionProfile } from "./collection.ts";
 import { forgetStateLine, inscriptionLine, primeStateLines, resetStateLines, stateHash } from "./hash.ts";
@@ -29,6 +32,15 @@ export const DEFAULT_UNDO_DEPTH = 1_000;
  */
 export const LEAF_ISSUER_RULE = "pins-1.1.0-binds-key";
 export const LEAF_ISSUER_RULE_ERROR = "this database was written by indexer 1.2.0 or earlier, which gave a P2MR Inscription the key at the start of its reveal leaf even when the leaf does not bind that key (PINS-1 §4.5). Its stored leaf issuers cannot be trusted. Index again into a new database file (--db <new file>); keep the old file until the new one has caught up.";
+
+/**
+ * The rule the stored state hashes were written with, from tools 1.5.0. Before it, a reorg into a batch that was not
+ * written yet could make the indexer store wrong state hashes, and no row shows it. So a database without this mark
+ * that already holds blocks is refused, and the mark is never added to one.
+ */
+export const STATE_HASH_RULE = "pins-1.5.0";
+export const STATE_HASH_RULE_ERROR = "this database is not marked as written by indexer 1.5.0 or later. Indexer 1.4.0 or earlier could store a wrong stateHash after a reorg during a catch-up, so its stored state hashes cannot be trusted. Index again into a new database file (--db <new file>), from the activation height. Keep the old file; it is not changed.";
+export const INCOMPLETE_DATABASE_ERROR = "this file is not a complete indexer database: it lacks tables that every indexer database has. Index again into a new database file (--db <new file>). Keep this file; it is not changed.";
 
 /** Blocks written in one SQLite transaction during catch-up. */
 export const DEFAULT_COMMIT_BATCH = 64;
@@ -185,6 +197,58 @@ function thawUndo(value: StoredUndo): UndoEntry {
   };
 }
 
+/**
+ * What a database file is, read without writing: "new" holds no table, "unmarked" holds no block and lacks a mark,
+ * "marked" can be used. Throws for a file that must not be used.
+ */
+function checkDatabase(db: DatabaseSync): "new" | "unmarked" | "marked" {
+  const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name));
+  if (tables.size === 0) return "new";
+  if (!tables.has("meta")) throw new Error(INCOMPLETE_DATABASE_ERROR);
+  const meta = (key: string) => (db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined)?.value;
+  const schema = meta("schema");
+  if (schema !== "1") throw new Error(`unknown indexer schema ${schema}`);
+  if (!["blocks", "undo", "outputs", "inscriptions"].every((name) => tables.has(name))) throw new Error(INCOMPLETE_DATABASE_ERROR);
+  const holds = (table: "blocks" | "inscriptions") => db.prepare(`SELECT 1 AS x FROM ${table} LIMIT 1`).get() !== undefined;
+  // The leaf issuer is stored when a reveal is indexed and is never computed again. A database written before 1.3.0
+  // may hold an issuer for a leaf that does not bind that key (PINS-1 §4.5).
+  const leafRule = meta("leaf_issuer_rule");
+  if (leafRule !== LEAF_ISSUER_RULE && holds("inscriptions")) throw new Error(LEAF_ISSUER_RULE_ERROR);
+  // A stored state hash is served as it is and is never computed again.
+  const hashRule = meta("state_hash_rule");
+  if (hashRule === undefined && (holds("blocks") || holds("inscriptions"))) throw new Error(STATE_HASH_RULE_ERROR);
+  if (hashRule !== undefined && hashRule !== STATE_HASH_RULE) throw new Error(`unknown state hash rule ${hashRule}`);
+  return leafRule === LEAF_ISSUER_RULE && hashRule === STATE_HASH_RULE ? "marked" : "unmarked";
+}
+
+/**
+ * Check a file before it is opened for writing, so a file that is refused keeps every byte. A plain read-only
+ * connection leaves `-wal` and `-shm` files beside a WAL database. Without a WAL to read, `immutable` avoids them.
+ */
+function checkFile(path: string): void {
+  if (!existsSync(path)) return;
+  const pending = ["-wal", "-journal"].some((end) => (statSync(path + end, { throwIfNoEntry: false })?.size ?? 0) > 0);
+  const db = pending ? new DatabaseSync(path, { readOnly: true }) : openQuiet(path);
+  try {
+    checkDatabase(db);
+  } finally {
+    db.close();
+  }
+}
+
+/** Open a database that has no pending WAL, for reading only, and leave no file beside it. */
+function openQuiet(path: string): DatabaseSync {
+  try {
+    return new DatabaseSync(`${pathToFileURL(path).href}?immutable=1`, { readOnly: true });
+  } catch {
+    // Node before 22.15 takes no file URI. A connection that may write removes its side files when it closes, and
+    // with no WAL there is nothing for it to move into the database. `query_only` refuses every change.
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA query_only = ON");
+    return db;
+  }
+}
+
 export class Store {
   readonly indexer: Indexer;
   readonly undoDepth: number;
@@ -206,23 +270,13 @@ export class Store {
     this.primeHashLines = options.primeHashLines !== false;
     this.undoDepth = options.undoDepth ?? DEFAULT_UNDO_DEPTH;
     if (!Number.isInteger(this.undoDepth) || this.undoDepth < 1) throw new Error("undo depth must be a positive integer");
+    checkFile(path);
     this.db = new DatabaseSync(path);
     try {
+      // Again on this connection: another process may have written since, and before the first write of this one.
+      checkDatabase(this.db);
       this.db.exec("PRAGMA journal_mode = WAL");
-      const ready = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get() as { name: string } | undefined;
-      if (!ready) {
-        this.db.exec(SCHEMA);
-        this.setMeta("schema", "1");
-        this.setMeta("leaf_issuer_rule", LEAF_ISSUER_RULE);
-      } else if (this.meta("schema") !== "1") {
-        throw new Error(`unknown indexer schema ${this.meta("schema")}`);
-      } else if (this.meta("leaf_issuer_rule") !== LEAF_ISSUER_RULE) {
-        // The leaf issuer is stored when a reveal is indexed and is never computed again. A database written
-        // before 1.3.0 may hold an issuer for a leaf that does not bind that key (PINS-1 §4.5).
-        const any = this.db.prepare("SELECT 1 AS x FROM inscriptions LIMIT 1").get() as { x: number } | undefined;
-        if (any) throw new Error(LEAF_ISSUER_RULE_ERROR);
-        this.setMeta("leaf_issuer_rule", LEAF_ISSUER_RULE);
-      }
+      if (checkDatabase(this.db) !== "marked") this.markDatabase();
       // A database without the output-type column gets it. Those rows stay NULL: unknown.
       const columns = this.db.prepare("PRAGMA table_info(outputs)").all() as { name: string }[];
       if (!columns.some((column) => column.name === "p2mr")) this.db.exec("ALTER TABLE outputs ADD COLUMN p2mr INTEGER");
@@ -239,8 +293,7 @@ export class Store {
         (txid, vout) => this.heldAt(txid, vout),
       );
       this.indexer.setBodyLoader((id) => this.readBody(id));
-      this.loadIndex();
-      this.indexer.installUndo(this.readUndo());
+      this.loadWritten();
     } catch (error) {
       this.statements.clear();
       this.db.close();
@@ -385,24 +438,47 @@ export class Store {
   flushCommitBatch(): void {
     if (this.closed || !this.batchOpen) return;
     this.db.exec("COMMIT");
-    for (const item of this.staged) {
+    // From here the blocks are written: an error below must not be answered with a ROLLBACK.
+    const written = this.staged;
+    this.batchOpen = false;
+    this.staged = [];
+    for (const item of written) {
       for (const id of item.created) this.indexer.releaseBody(id);
     }
     this.indexer.trimUndo(this.undoDepth);
     this.evictWorkingSet();
-    this.batchOpen = false;
-    this.staged = [];
   }
 
-  /** Drop an open batch from memory and from the uncommitted transaction. */
+  /** Drop an open batch from memory and from the uncommitted transaction. The store is at its last written block again. */
   abortCommitBatch(): void {
     if (this.closed || !this.batchOpen) return;
-    this.db.exec("ROLLBACK");
-    for (const item of [...this.staged].reverse()) {
-      if (this.indexer.lastUndo()?.hash === item.hash) this.indexer.disconnectTip(item.hash);
+    this.restoreWritten();
+  }
+
+  /**
+   * Go back to what the database holds: drop the open transaction, if there is one, and load the memory state again
+   * the way a new store does. Undoing the blocks one by one is not enough: the block that failed may be on top of
+   * them, and the state hash lines of the P2MR Inscriptions they created would stay.
+   */
+  private restoreWritten(): void {
+    if (this.batchOpen) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch (error) {
+        // On some errors (a full disk, an I/O error) SQLite has already rolled the transaction back by itself.
+        if (!(error instanceof Error && error.message.includes("no transaction is active"))) throw error;
+      }
     }
     this.batchOpen = false;
     this.staged = [];
+    this.loadWritten();
+  }
+
+  /** Load the memory state from the database: the next number, the undo entries and the state hash lines. */
+  private loadWritten(): void {
+    this.hashLinesReady = false;
+    this.loadIndex();
+    this.indexer.installUndo(this.readUndo());
   }
 
   /** Remember an output that was created before the activation height. Its spend is recorded when the block that spends it is committed. */
@@ -437,11 +513,12 @@ export class Store {
     const tip = this.tip();
     if (tip && block.height !== tip.height + 1) throw new Error(`refusing block ${block.height}; tip is ${tip.height}`);
     this.indexer.applyBlock(block);
-    const undo = this.indexer.lastUndo();
-    if (!undo) throw new Error("applyBlock did not record undo");
-    this.ensureHashLines();
-    const digest = stateHash(this.indexer, block);
+    let digest: string;
     try {
+      const undo = this.indexer.lastUndo();
+      if (!undo) throw new Error("applyBlock did not record undo");
+      this.ensureHashLines();
+      digest = stateHash(this.indexer, block);
       if (!this.batchOpen) {
         this.db.exec("BEGIN");
         this.batchOpen = true;
@@ -473,8 +550,7 @@ export class Store {
       this.staged.push({ height: block.height, hash: block.hash, stateHash: digest, created: undo.created });
       if (this.staged.length >= this.batchLimit) this.flushCommitBatch();
     } catch (error) {
-      this.abortCommitBatch();
-      if (this.indexer.lastUndo()?.hash === block.hash) this.indexer.disconnectTip(block.hash);
+      this.restoreWritten();
       throw error;
     }
     return digest;
@@ -525,6 +601,23 @@ export class Store {
     if (hit) return hit.stateHash;
     const row = this.sql("SELECT state_hash FROM blocks WHERE height = ?").get(height) as { state_hash: string } | undefined;
     return row?.state_hash ?? null;
+  }
+
+  /** Create the tables of a new file, or add the marks to a database without blocks, in one transaction. */
+  private markDatabase(): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (checkDatabase(this.db) === "new") {
+        this.db.exec(SCHEMA);
+        this.setMeta("schema", "1");
+      }
+      this.setMeta("leaf_issuer_rule", LEAF_ISSUER_RULE);
+      this.setMeta("state_hash_rule", STATE_HASH_RULE);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /** Forget chain data so follow() can rebuild from the activation height. */

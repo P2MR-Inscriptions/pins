@@ -128,9 +128,15 @@ function inscriptionJson(item: ReturnType<Store["indexer"]["get"]>) {
   };
 }
 
+/** The tip that a kept answer belongs to. The state hash is part of it, so it names the state and not only the block. */
+function tipKey(store: Store): string {
+  const tip = store.tip();
+  return tip ? `${tip.height}:${tip.hash}:${tip.stateHash}` : "none";
+}
+
 export function startApi(store: Store, port = 0, network: FollowNetwork = "regtest", options: { allowedHosts?: readonly string[] } = {}): Promise<{ url: string; close: () => Promise<void>; cacheStats: () => { hits: number; misses: number } }> {
   const allowedHosts = options.allowedHosts ?? [];
-  const cache = new TipCache();
+  const cache = new TipCache(() => tipKey(store));
   const server = createServer((request, response) => {
     if (!hostAllowed(request.headers.host, allowedHosts)) {
       send(response, 403, { error: "host not allowed" });
@@ -159,8 +165,7 @@ async function handle(store: Store, cache: TipCache, request: { method?: string;
     // The tip these results are for. A client that reads a list in several pages compares it between pages.
     const headers: Record<string, string> = tip ? { ...HEADERS, "x-indexed-tip": `${tip.height}:${tip.hash}` } : HEADERS;
     const reply = (status: number, body: unknown) => send(response, status, body, headers);
-    const key = tip ? `${tip.height}:${tip.hash}:${tip.stateHash}` : "none";
-    const view = () => cache.get(key, "view", () => collectionView(store.indexer, { tipHeight, blockHash: (height) => store.hashAt(height) }, store.profile));
+    const view = () => cache.get("view", () => collectionView(store.indexer, { tipHeight, blockHash: (height) => store.hashAt(height) }, store.profile));
     if (request.method !== "GET") {
       reply(405, { error: "read only" });
       return;
@@ -216,7 +221,7 @@ async function handle(store: Store, cache: TipCache, request: { method?: string;
       const order = url.searchParams.get("sort") === "latest" ? "latest" as const : "number" as const;
       const filter = { owner, txid, locTxid, createdHeight, number };
       const cacheKey = `inscriptions:${owner ?? ""}:${txid ?? ""}:${locTxid ?? ""}:${createdHeight ?? ""}:${number ?? ""}:${order}:${page.offset}:${page.limit}`;
-      const listed = await cache.get(key, cacheKey, () => {
+      const listed = await cache.get(cacheKey, () => {
         const total = store.countInscriptions(filter);
         const shown = jsonRows(store.selectInscriptions({ ...filter, order, offset: page.offset, limit: page.limit }));
         return { total, shown };
@@ -272,14 +277,14 @@ async function handle(store: Store, cache: TipCache, request: { method?: string;
         reply(400, { error: OUTPOINT_ERROR });
         return;
       }
-      const key = `${parsed.txid}:${parsed.vout}`;
+      const canonical = `${parsed.txid}:${parsed.vout}`;
       const state = store.outputState(parsed.txid, parsed.vout);
-      const held = await cache.get(key, `output:${parsed.txid}:${parsed.vout}`, () => jsonRows(store.selectInscriptions({ locTxid: parsed.txid, locVout: parsed.vout, order: "number" })));
+      const held = await cache.get(`output:${canonical}`, () => jsonRows(store.selectInscriptions({ locTxid: parsed.txid, locVout: parsed.vout, order: "number" })));
       const shown = slicePage(held, page);
       // An output that holds a P2MR Inscription is known whatever the table says (it was created in an indexed block).
       const known = state !== undefined || held.length > 0;
       const spent = state ? state.spent : held.length > 0 ? false : null;
-      reply(200, { outpoint: key, known, spent, ...pageMeta(shown), inscriptions: shown.shown });
+      reply(200, { outpoint: canonical, known, spent, ...pageMeta(shown), inscriptions: shown.shown });
       return;
     }
     if (url.pathname === "/pieces" || url.pathname.startsWith("/pieces/")) {
@@ -289,9 +294,9 @@ async function handle(store: Store, cache: TipCache, request: { method?: string;
         return { ...piece, attributes: traitsFromMetadata(item?.metadata ?? undefined) };
       };
       if (url.pathname === "/pieces") {
-        const request = pageRequest(url.searchParams, DEFAULT_PIECES_LIMIT);
+        const asked = pageRequest(url.searchParams, DEFAULT_PIECES_LIMIT);
         const authenticOnly = url.searchParams.get("authentic") === "1";
-        const page = request && request.limit !== null ? piecePage(collection.pieces ?? [], request.offset, request.limit, authenticOnly) : null;
+        const page = asked && asked.limit !== null ? piecePage(collection.pieces ?? [], asked.offset, asked.limit, authenticOnly) : null;
         if (!page) {
           reply(400, { error: PAGE_ERROR });
           return;

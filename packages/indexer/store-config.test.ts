@@ -121,13 +121,13 @@ test("a pinned genesis can be added, but not changed or dropped", () => {
   }
 });
 
-test("a database from before the configuration was recorded is adopted", () => {
+test("a database without the configuration rows gets those of the run that opens it", () => {
   const { path, done } = scratch();
   const old = new Store(path, { network: "testnet4" });
   for (let height = 0; height < 5; height += 1) old.commit(block(height));
   old.close();
   const raw = new DatabaseSync(path);
-  raw.exec("DELETE FROM meta WHERE key != 'schema'");
+  raw.exec("DELETE FROM meta WHERE key NOT IN ('schema', 'leaf_issuer_rule', 'state_hash_rule')");
   raw.close();
   try {
     const adopted = new Store(path, { network: "testnet4" });

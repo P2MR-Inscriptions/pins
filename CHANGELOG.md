@@ -4,6 +4,10 @@
 
 This file records the reference tools and the repository layout. Specification edits are in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md).
 
+## Unreleased
+
+- Fixed: when the write of a disconnected block failed during a reorg, the indexer's memory was one block behind its database until a restart (the indexer stops on such an error). `Store.disconnect` now loads the memory state again from the database, as a failed `commit` does, so the block stays the tip in both.
+
 ## 1.5.0 - 2026-12-25
 
 Tools 1.5.0 fix two defects of the indexer and add a library-only single-account mode to the transfer engine. The specifications stay 1.3.0. Indexing rules, the definition of `stateHash`, the database tables and the API answer formats do not change. **1.5.0 refuses an old database file: start with a new database file.** Upgrading requires a rebuild from the activation height; the rebuild corrects any `stateHash` rows stored in the past. A reorg during a catch-up could make 1.4.0 or earlier store wrong ones (the second entry below). Keep the old file as evidence. The steps are in [docs/guides/DEPLOY.md](docs/guides/DEPLOY.md#indexer).

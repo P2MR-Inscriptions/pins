@@ -162,6 +162,53 @@ for (const fault of FAULTS) {
   });
 }
 
+for (const fault of [
+  { name: "a statement fails", error: /injected failure/, inject: "CREATE TRIGGER fault BEFORE DELETE ON inscriptions BEGIN SELECT RAISE(ABORT, 'injected failure'); END" },
+  { name: "SQLite ends the transaction itself", error: /injected failure/, inject: "CREATE TRIGGER fault BEFORE DELETE ON inscriptions BEGIN SELECT RAISE(ROLLBACK, 'injected failure'); END" },
+  {
+    name: "the last statement fails",
+    error: /injected failure/,
+    inject: "CREATE TRIGGER fault BEFORE UPDATE ON inscriptions BEGIN SELECT RAISE(ABORT, 'injected failure'); END",
+  },
+  {
+    name: "the COMMIT fails",
+    error: /FOREIGN KEY constraint failed/,
+    inject: `CREATE TABLE fault_parent (id INTEGER PRIMARY KEY);
+      CREATE TABLE fault_child (id INTEGER REFERENCES fault_parent (id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER fault AFTER DELETE ON blocks BEGIN INSERT INTO fault_child VALUES (1); END`,
+  },
+]) {
+  test(`a disconnect that fails leaves the block as the tip, in memory and on disk: ${fault.name}`, () => {
+    withFile((path, control) => {
+      const store = new Store(path);
+      try {
+        // The tip creates a P2MR Inscription and moves another one, so its disconnect deletes a row and updates one.
+        const tip = block(3, "a", reveal("second", 2), send("moved", "first", 5));
+        for (const item of [...written, tip]) store.commit(item);
+        const before = snapshot(store);
+        sql(path, fault.inject);
+        assert.throws(() => store.disconnect(), fault.error);
+        assert.deepEqual(snapshot(store), before);
+        assert.deepEqual(snapshot(store), reopened(path));
+
+        // The same store can go on from the block, or disconnect it once the fault is gone.
+        sql(path, "DROP TRIGGER fault");
+        const next = block(4, "a", reveal("third", 3));
+        store.commit(next);
+        assert.deepEqual(snapshot(store), reopened(path));
+        store.disconnect();
+        store.disconnect();
+        assert.equal(store.tip()?.height, 2);
+        const hashes = replacing.map((item) => store.commit(item));
+        assert.deepEqual(hashes, control([...written, ...replacing]).slice(written.length));
+        assert.deepEqual(snapshot(store), reopened(path));
+      } finally {
+        store.close();
+      }
+    });
+  });
+}
+
 test("an error after the COMMIT keeps the blocks that were written", () => {
   withFile((path, control) => {
     const store = new Store(path);

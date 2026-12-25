@@ -576,9 +576,10 @@ export class Store {
         `Resync with store.resync(), then follow() from the activation height.`,
       );
     }
-    this.indexer.disconnectTip(tip.hash);
-    this.db.exec("BEGIN");
     try {
+      this.indexer.disconnectTip(tip.hash);
+      this.db.exec("BEGIN");
+      this.batchOpen = true;
       this.sql("DELETE FROM blocks WHERE height = ?").run(tip.height);
       this.sql("DELETE FROM undo WHERE height = ?").run(tip.height);
       this.sql("DELETE FROM outputs WHERE height = ?").run(tip.height);
@@ -590,8 +591,10 @@ export class Store {
       }
       this.writeInscriptions([], undo.prior.map((row) => row.id));
       this.db.exec("COMMIT");
+      this.batchOpen = false;
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      // The block is still in the database, so it has to be in memory again.
+      this.restoreWritten();
       throw error;
     }
   }

@@ -26,7 +26,7 @@ const COLLECTION_WORKER = new URL("./collection-worker.ts", import.meta.url);
 /** Requests that may wait for the collection thread by default. One more is answered with a 503. */
 const MAX_COLLECTION_REQUESTS = 1_000;
 /**
- * How long `stop` waits for requests and for the open batch before it ends the threads. Ending the sync thread in the
+ * How long `stop` waits by default for requests and for the open batch before it ends the threads. Ending the sync thread in the
  * middle of a batch loses only that batch, as a killed process would: the next start goes on from the last commit.
  */
 const STOP_TIMEOUT_MS = 10_000;
@@ -37,6 +37,8 @@ export type IndexerServiceOptions = SyncConfig & {
   allowedHosts?: readonly string[];
   /** Requests that may wait for the collection thread. Default 1,000. */
   maxCollectionRequests?: number;
+  /** How long `stop` waits before it ends the threads, in milliseconds. Default 10,000. */
+  stopTimeoutMs?: number;
   /** Lines for the operator. Default: the output streams of the process. */
   log?: (to: "stdout" | "stderr", line: string) => void;
   /** The files the two threads run. Only tests replace them. */
@@ -192,12 +194,13 @@ export class IndexerService {
 
   private async stopThreads(): Promise<void> {
     this.requestStop();
+    const limit = this.options.stopTimeoutMs ?? STOP_TIMEOUT_MS;
     const late = setTimeout(() => {
-      this.log("stderr", `the indexer did not stop within ${STOP_TIMEOUT_MS / 1000}s; ending it. The next start goes on from the last committed block.`);
+      this.log("stderr", `the indexer did not stop within ${limit / 1000}s; ending it. The next start goes on from the last committed block.`);
       this.api?.abort();
       void this.collection?.terminate();
       void this.sync?.terminate();
-    }, STOP_TIMEOUT_MS);
+    }, limit);
     try {
       await this.starting?.catch(() => undefined);
       await this.api?.close().catch(() => undefined);

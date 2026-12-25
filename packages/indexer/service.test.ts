@@ -345,6 +345,15 @@ test("a thread that stops by itself, or throws, ends the service", HANG, async (
   }
 });
 
+/** The threads a service starts, in order, each with its exit code once it has ended. */
+function watchThreads(t: TestContext) {
+  const threads: { worker: Worker; ended: Promise<number> }[] = [];
+  const add = (worker: Worker) => { threads.push({ worker, ended: new Promise((resolve) => { worker.once("exit", resolve); }) }); };
+  process.on("worker", add);
+  t.after(() => { process.off("worker", add); });
+  return threads;
+}
+
 test("a request that waits for the collection view is dropped, not left open, when the service fails", HANG, async (t) => {
   const hold = gate(t);
   const { service, node, url } = await start(t, 3, { collection: `
@@ -446,6 +455,33 @@ await import(${JSON.stringify(new URL("./sync-worker.ts", import.meta.url).href)
   const store = new Store(path);
   assert.equal(store.tip()?.height, 3);
   store.close();
+});
+
+test("a stop that a thread does not obey ends both threads at the limit, and the written blocks stay", HANG, async (t) => {
+  for (const stuck of ["sync", "collection"] as const) {
+    const threads = watchThreads(t);
+    const hold = gate(t);
+    const { service, node, url, path, lines } = await start(t, 3, {
+      sync: "const commit = Store.prototype.commit;\nStore.prototype.commit = function (item) { if (item.height === 5) pass(); return commit.call(this, item); };",
+      collection: "const select = Store.prototype.selectInscriptions;\nStore.prototype.selectInscriptions = function (query) { pass(); return select.call(this, query); };",
+    }, { stopTimeoutMs: 50 });
+    service.follow();
+    node.height = 4;
+    await until(async () => await heightOf(url) === 4);
+    hold.arm();
+    const waiting = stuck === "collection" ? assert.rejects(ask(url, "/collection")) : null;
+    if (stuck === "sync") node.height = 5;
+    await hold.reached();
+    // The gate is not opened: only the limit can end this stop.
+    await service.stop();
+    await waiting;
+    assert.deepEqual(lines.filter((line) => line.startsWith("the indexer did not stop")), ["the indexer did not stop within 0.05s; ending it. The next start goes on from the last committed block."]);
+    await Promise.all(threads.map((thread) => thread.ended));
+    assert.deepEqual(threads.map((thread) => thread.worker.threadId), [-1, -1]);
+    const store = new Store(path);
+    assert.equal(store.tip()?.height, 4);
+    store.close();
+  }
 });
 
 const COMMAND = new URL("../../scripts/indexer-run.ts", import.meta.url);

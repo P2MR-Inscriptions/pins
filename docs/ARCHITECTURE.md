@@ -52,7 +52,7 @@ This is the code that decides every result on the chain. The `stateHash` depends
 3. **`pins.ts`.** The rules engine. It has no network code, so two instances are the two readings that the vectors compare. It finds the envelopes of the revealed leaves (PINS-1), numbers them (PINS-2), binds each to its bit and moves the bit when the output is spent (PINS-3).
 4. **`cbor.ts`, `address.ts`.** The strict reader of field 5 (PINS-4) and the owner text of an output script.
 5. **`collection.ts`.** Derived views over the numbered P2MR Inscriptions: the genesis, the leaf list, authenticity against the Merkle root (PINS-5), the reserve, the sale order and the price. They are not part of the digest.
-6. **`store.ts`.** SQLite through `node:sqlite`. Tables: `meta` (network, marker, schema, activation, genesis), `blocks` (height, hash, previous hash and the `stateHash` of each block), `undo` (the last 1,000 blocks), `outputs` and `inscriptions`. A deeper reorg than the undo log throws.
+6. **`store.ts`.** SQLite through `node:sqlite`. Tables: `meta` (network, marker, schema, activation, genesis, and the rules its leaf issuers and state hashes were stored with), `blocks` (height, hash, previous hash and the `stateHash` of each block), `undo` (the last 1,000 blocks), `outputs` and `inscriptions`. A deeper reorg than the undo log throws.
 7. **`hash.ts`.** The state hash of PINS-2 §4.4: one line for the tip block and one line per P2MR Inscription.
 8. **`api.ts`, `tip-cache.ts`, `paging.ts`.** The read-only HTTP API on `127.0.0.1`, the cache that lasts until the tip changes, and the `offset` and `limit` rule of the lists ([API](indexer/API.md)).
 

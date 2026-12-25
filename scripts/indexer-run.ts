@@ -48,6 +48,7 @@ Follows a local Qbit node and serves the read-only indexer API on 127.0.0.1. Thi
 
 Required
   --db <file>                 SQLite database. Created when missing. Fixes the network, marker, schema, activation and genesis.
+                              Run one indexer on a file: one that finds blocks of another stops.
   --rpc <url>                 The node's RPC URL, for example http://127.0.0.1:18452/ (no credentials in the URL).
 
 Login (one kind; a flag wins over its variable)

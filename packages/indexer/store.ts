@@ -58,6 +58,7 @@ const BUSY_TIMEOUT_MS = 30_000;
  */
 const READER_BUSY_TIMEOUT_MS = 1_000;
 const SQLITE_BUSY = 5;
+export const OTHER_WRITER_ERROR = "another process has written to this database since this indexer last did. Run one indexer on a database file: stop the others, then start one again.";
 export const READ_ONLY_ERROR = "this store is read-only";
 export const UNPREPARED_DATABASE_ERROR = "a read-only store needs a database that the indexer has already opened for writing";
 export const ROLLBACK_FAILED_ERROR = "a failed write to the index could not be rolled back, so this store is closed for good. Start the indexer again: it goes on from the last written block.";
@@ -310,6 +311,9 @@ function openQuiet(path: string): DatabaseSync {
   }
 }
 
+/** A block and the state hash after it. */
+type Tip = { height: number; hash: string; stateHash: string };
+
 export class Store {
   readonly indexer: Indexer;
   readonly undoDepth: number;
@@ -326,6 +330,8 @@ export class Store {
   /** Why the store is closed for good: the error of the ROLLBACK. */
   private rollbackError: unknown = null;
   private staged: { height: number; hash: string; stateHash: string; created: readonly string[] }[] = [];
+  /** The last written block that the memory state is of. The one in the database differs only when another process wrote. */
+  private written: Tip | null = null;
   private readonly primeHashLines: boolean;
   private hashLinesReady = false;
   /** The snapshot of a read-only store that was asked for last. The next one waits for it: a connection has one transaction. */
@@ -532,9 +538,13 @@ export class Store {
     this.closed = true;
   }
 
-  tip(): { height: number; hash: string; stateHash: string } | null {
+  tip(): Tip | null {
     const last = this.staged.at(-1);
     if (last) return { height: last.height, hash: last.hash, stateHash: last.stateHash };
+    return this.writtenTip();
+  }
+
+  private writtenTip(): Tip | null {
     const row = this.sql("SELECT height, hash, state_hash FROM blocks ORDER BY height DESC LIMIT 1").get() as
       | { height: number; hash: string; state_hash: string }
       | undefined;
@@ -569,6 +579,7 @@ export class Store {
     this.db.exec("COMMIT");
     // From here the blocks are written: an error below must not be answered with a ROLLBACK.
     const written = this.staged;
+    this.written = this.tip();
     this.batchOpen = false;
     this.staged = [];
     for (const item of written) {
@@ -596,11 +607,47 @@ export class Store {
     this.loadWritten();
   }
 
-  /** Load the memory state from the database: the next number, the undo entries and the state hash lines. */
+  /**
+   * Load the memory state from the database: the tip, the next number, the undo entries and the state hash lines. One
+   * read transaction, so that all of it is of one tip even if another process writes meanwhile.
+   */
   private loadWritten(): void {
     this.hashLinesReady = false;
-    this.loadIndex();
-    this.indexer.installUndo(this.readUndo());
+    this.db.exec("BEGIN");
+    try {
+      this.written = this.writtenTip();
+      this.loadIndex();
+      this.indexer.installUndo(this.readUndo());
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.rollBack();
+      throw error;
+    }
+  }
+
+  /**
+   * Open the transaction that changes the chain data. The numbers and the state hash lines come from the memory of this
+   * process, so they are right only on the block that it wrote last. The write lock is taken before the tip is read:
+   * nobody can write between this check and the COMMIT. When another process has written, this throws, and so does every
+   * later call: the memory state is of a chain that the file no longer holds.
+   */
+  private beginWrite(): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    this.batchOpen = true;
+    try {
+      const found = this.writtenTip();
+      const same = found?.height === this.written?.height && found?.hash === this.written?.hash && found?.stateHash === this.written?.stateHash;
+      if (!same) throw new Error(OTHER_WRITER_ERROR);
+    } catch (error) {
+      this.dropWrite();
+      throw error;
+    }
+  }
+
+  /** End a transaction in which nothing has changed yet, neither in the database nor in memory. */
+  private dropWrite(): void {
+    this.rollBack();
+    this.batchOpen = false;
   }
 
   /** Remember an output that was created before the activation height. Its spend is recorded when the block that spends it is committed. */
@@ -634,19 +681,22 @@ export class Store {
   /** Apply one block that the caller already checked is the next height. */
   commit(block: ChainBlock): string {
     this.requireWritable();
+    const first = !this.batchOpen;
+    if (first) this.beginWrite();
     const tip = this.tip();
-    if (tip && block.height !== tip.height + 1) throw new Error(`refusing block ${block.height}; tip is ${tip.height}`);
-    this.indexer.applyBlock(block);
+    try {
+      if (tip && block.height !== tip.height + 1) throw new Error(`refusing block ${block.height}; tip is ${tip.height}`);
+      this.indexer.applyBlock(block);
+    } catch (error) {
+      if (first) this.dropWrite();
+      throw error;
+    }
     let digest: string;
     try {
       const undo = this.indexer.lastUndo();
       if (!undo) throw new Error("applyBlock did not record undo");
       this.ensureHashLines();
       digest = stateHash(this.indexer, block);
-      if (!this.batchOpen) {
-        this.db.exec("BEGIN");
-        this.batchOpen = true;
-      }
       this.sql("INSERT INTO blocks (height, hash, prev_hash, state_hash) VALUES (?, ?, ?, ?)").run(
         block.height,
         block.hash,
@@ -693,10 +743,12 @@ export class Store {
       this.abortCommitBatch();
       return;
     }
-    const tip = this.tip();
-    if (!tip) throw new Error("no tip to disconnect");
+    this.beginWrite();
+    const tip = this.written;
     const undo = this.indexer.lastUndo();
-    if (!undo || undo.hash !== tip.hash) {
+    if (!tip || !undo || undo.hash !== tip.hash) {
+      this.dropWrite();
+      if (!tip) throw new Error("no tip to disconnect");
       throw new Error(
         `reorg at height ${tip.height} (${tip.hash}) exceeds the undo depth of ${this.undoDepth} blocks. ` +
         `Resync with store.resync(), then follow() from the activation height.`,
@@ -704,8 +756,6 @@ export class Store {
     }
     try {
       this.indexer.disconnectTip(tip.hash);
-      this.db.exec("BEGIN");
-      this.batchOpen = true;
       this.sql("DELETE FROM blocks WHERE height = ?").run(tip.height);
       this.sql("DELETE FROM undo WHERE height = ?").run(tip.height);
       this.sql("DELETE FROM outputs WHERE height = ?").run(tip.height);
@@ -716,8 +766,10 @@ export class Store {
         forgetStateLine(this.indexer, id);
       }
       this.writeInscriptions([], undo.prior.map((row) => row.id));
+      const below = this.writtenTip();
       this.db.exec("COMMIT");
       this.batchOpen = false;
+      this.written = below;
     } catch (error) {
       // The block is still in the database, so it has to be in memory again.
       this.restoreWritten();
@@ -767,14 +819,16 @@ export class Store {
   resync(): void {
     this.requireWritable();
     this.abortCommitBatch();
-    this.db.exec("BEGIN");
+    this.beginWrite();
     try {
       this.db.exec("DELETE FROM inscriptions; DELETE FROM outputs; DELETE FROM undo; DELETE FROM blocks; DELETE FROM meta WHERE key = 'activation_height';");
       this.db.exec("COMMIT");
     } catch (error) {
-      this.rollBack();
+      this.dropWrite();
       throw error;
     }
+    this.batchOpen = false;
+    this.written = null;
     this.indexer.adopt([]);
     this.indexer.installUndo([]);
     this.indexer.clearHeldCache();

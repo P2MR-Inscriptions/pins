@@ -126,6 +126,21 @@ test("a read-only store waits for a lock when it opens a marked database", async
   });
 });
 
+test("a commit waits for the write lock of another connection, and is then made on the same tip", async () => {
+  await withFolder(async (dir) => {
+    const path = join(dir, "index.sqlite");
+    marked(path);
+    const store = new Store(path);
+    try {
+      await whileHeld(path, "BEGIN IMMEDIATE", "ROLLBACK", () => { store.commit({ ...block, height: 2, hash: "2".padStart(64, "0"), txs: [] }); });
+      await whileHeld(path, "BEGIN IMMEDIATE", "ROLLBACK", () => { store.disconnect(); });
+      assert.equal(store.tip()?.height, 1);
+    } finally {
+      store.close();
+    }
+  });
+});
+
 test("a check that another start disturbed is made again; the same error on a file nobody wrote to is final", async () => {
   await withFolder(async (dir) => {
     const prepare = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "prepare") as PropertyDescriptor;

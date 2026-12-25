@@ -24,7 +24,7 @@ import { writeCompactSize } from "../inscriber/compact.ts";
 import { startApi } from "./api.ts";
 import { rawBlockHex } from "./chain.ts";
 import { IndexerService, type IndexerServiceOptions } from "./service.ts";
-import { LEAF_ISSUER_RULE_ERROR, STATE_HASH_RULE_ERROR, Store } from "./store.ts";
+import { LEAF_ISSUER_RULE_ERROR, OTHER_WRITER_ERROR, STATE_HASH_RULE_ERROR, Store } from "./store.ts";
 
 const HANG = { timeout: 120_000 };
 const KEY = new Uint8Array(32).fill(9);
@@ -499,6 +499,35 @@ test("a stop that a thread does not obey ends both threads at the limit, and the
     assert.equal(store.tip()?.height, 4);
     store.close();
   }
+});
+
+test("two indexers on one file: the one that comes second is refused and stops, and every stored state hash is right", HANG, async (t) => {
+  const hold = gate(t);
+  // The first one is held when it has fetched block 4, and the second one writes it meanwhile.
+  const held = await start(t, 3, { sync: "const commit = Store.prototype.commit;\nStore.prototype.commit = function (item) { if (item.height >= 4) pass(); return commit.call(this, item); };" });
+  const second = await start(t, 3, {}, { database: { path: held.path, network: "regtest" } });
+  hold.arm();
+  held.service.follow();
+  held.node.height = 4;
+  await hold.reached();
+  second.service.follow();
+  second.node.height = 5;
+  await until(async () => await heightOf(second.url) === 5);
+  hold.open();
+  assert.equal((await held.service.failed).message, OTHER_WRITER_ERROR);
+  await assert.rejects(ask(held.url, "/status"));
+  second.node.height = 7;
+  await until(async () => await heightOf(second.url) === 7);
+  const [right] = await control(7, ["/status"]);
+  assert.deepEqual(await ask(second.url, "/status"), right);
+  const alone = await start(t, 7);
+  const hashes = (path: string) => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    const rows = db.prepare("SELECT height, hash, state_hash FROM blocks ORDER BY height").all();
+    db.close();
+    return rows;
+  };
+  assert.deepEqual(hashes(held.path), hashes(alone.path));
 });
 
 const COMMAND = new URL("../../scripts/indexer-run.ts", import.meta.url);

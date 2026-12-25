@@ -56,6 +56,8 @@ Do not set `MemoryDenyWriteExecute` on a Node service: the runtime needs to writ
 
 The indexer runs its sync and its collection view in threads of the same process ([how](../indexer/API.md#reads-while-a-block-is-indexed)). They need no option, port or permission of their own, and work under a `SystemCallFilter=@system-service` that also removes `@privileged` and `@resources`. When one of them fails, the process exits with `1` and `Restart=on-failure` starts it again. A stop takes at most about ten seconds, so keep `TimeoutStopSec` above that. The database keeps its format: an update needs no new index for this.
 
+Run one indexer on a database file. The lock on the port does not protect the file: two indexers with the same `--db` and different `--port` values both follow the node. An indexer that finds that another one has written a block to its file stops with exit code `1` and says so, before it writes anything. `Restart=on-failure` then starts it again, so stop the other one. To try a new version beside a running one, give it another `--db` file. Releases up to 1.5.0 do not make this check and can then store wrong state hashes.
+
 Plan memory for the three threads. On a replay of mainnet to block 171,486 (10,002 P2MR Inscriptions) and a read of the API, the process peaked at about 505 MB, against about 350 MB for 1.5.0. When you limit the memory of the service (`MemoryHigh`, `MemoryMax`), check before the update that the limit leaves room above that. The need grows with the number of P2MR Inscriptions.
 
 ```systemd

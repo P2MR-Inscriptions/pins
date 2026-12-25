@@ -2,7 +2,7 @@
 
 # Changelog
 
-The package version is 1.1.1, released with tools 1.3.0. The 1.2.0 tools release left it at 1.1.0, and tools 1.3.1 and 1.4.0 leave it at 1.1.1. The development mock indexer (`dev/mock-indexer.ts`) now reports the same standard versions as the reference indexer; the root [CHANGELOG.md](../CHANGELOG.md) records that wording.
+The package version is 1.1.1, released with tools 1.3.0. The 1.2.0 tools release left it at 1.1.0, and tools 1.3.1, 1.4.0 and 1.5.0 leave it at 1.1.1. The development mock indexer (`dev/mock-indexer.ts`) now reports the same standard versions as the reference indexer; the root [CHANGELOG.md](../CHANGELOG.md) records that wording.
 
 ## 1.1.1 - 2026-12-03
 

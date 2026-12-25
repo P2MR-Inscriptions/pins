@@ -76,6 +76,8 @@ WantedBy=multi-user.target
 
 **Upgrading from 1.2.0 or earlier.** Index again into a new database file. The leaf issuer of a P2MR Inscription is computed once, when its reveal is indexed, and stored. Before 1.3.0 it was the key at the start of the reveal leaf, even when the leaf does not bind that key (PINS-1 §4.5), so an older database may keep an issuer that 1.3.0 would not give. The `stateHash` does not include the leaf issuer, so it cannot show the difference. 1.3.0 refuses to open a database written by an older version that holds any P2MR Inscription, and says so. Start the new version with another `--db` path, wait until `/status` reports the node's height, switch the service to it, then delete the old file. On mainnet the first catch-up from the activation height takes hours.
 
+**Upgrading from 1.3.0, 1.3.1 or 1.4.0 to 1.5.0.** Index again into a new database file, from the activation height, with the steps above. Before 1.5.0, a reorg that reached into a batch of blocks not written yet, during a catch-up, could make the indexer store a wrong `stateHash` for the blocks that followed. 1.5.0 does not make this error, but it does not correct the rows of an old database, and it does not refuse to open one. The rebuild corrects them.
+
 ## Explorer
 
 The explorer binds to loopback only. Fill `explorer/.env` from `.env.example`. A mainnet cookie login (the path must be absolute; a leading `~` in `.env` is not expanded):

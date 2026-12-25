@@ -2,7 +2,8 @@
 
 /**
  * The thread that answers `/collection`, `/pieces` and `/pieces/{n}`. The collection view reads and checks every item of
- * the collection, which takes about a second for 10,000 of them, once per tip. Here it holds up no other request.
+ * the collection after a block that changed one, which takes over half a second for 10,000 of them. Here it holds up no
+ * other request.
  * It has its own read-only connection and answers one request at a time, each in one snapshot.
  */
 import { parentPort, workerData } from "node:worker_threads";

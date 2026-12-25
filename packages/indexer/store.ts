@@ -312,7 +312,7 @@ function openQuiet(path: string): DatabaseSync {
 }
 
 /** A block and the state hash after it. */
-type Tip = { height: number; hash: string; stateHash: string };
+export type Tip = { height: number; hash: string; stateHash: string };
 
 export class Store {
   readonly indexer: Indexer;
@@ -556,6 +556,24 @@ export class Store {
     if (hit) return hit.hash;
     const row = this.sql("SELECT hash FROM blocks WHERE height = ?").get(height) as { hash: string } | undefined;
     return row?.hash ?? null;
+  }
+
+  /**
+   * Whether every P2MR Inscription is as it was at `then`: that block is still in the chain, with the same state hash, and
+   * no block after it created or moved one. The undo entry of a block names each row that the block wrote, so an empty
+   * entry is a block that wrote none. False when an entry is no longer kept, so the answer never rests on a guess.
+   */
+  sameInscriptionsSince(then: Tip): boolean {
+    const now = this.tip();
+    if (!now) return false;
+    const block = this.sql("SELECT hash, state_hash FROM blocks WHERE height = ?").get(then.height) as { hash: string; state_hash: string } | undefined;
+    if (block?.hash !== then.hash || block.state_hash !== then.stateHash) return false;
+    const later = this.sql("SELECT payload FROM undo WHERE height > ?").all(then.height) as { payload: string }[];
+    if (later.length !== now.height - then.height) return false;
+    return later.every((row) => {
+      const { created, prior } = JSON.parse(row.payload) as StoredUndo;
+      return created.length === 0 && prior.length === 0;
+    });
   }
 
   /** Start grouping commits into one SQLite transaction of up to `limit` blocks. */

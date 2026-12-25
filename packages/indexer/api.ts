@@ -13,11 +13,11 @@
  */
 import { createServer, type ServerResponse } from "node:http";
 import type { FollowNetwork } from "./chains.ts";
-import { CLOSE_SCHEMA, LEAFLIST_SCHEMA, SALE_REVEAL_SCHEMA, collectionView, piecePage, pieceByNumber, publicLocation, traitsFromMetadata } from "./collection.ts";
+import { CLOSE_SCHEMA, LEAFLIST_SCHEMA, SALE_REVEAL_SCHEMA, collectItems, piecePage, pieceByNumber, publicLocation, traitsFromMetadata, viewOfItems, type CollectedItems } from "./collection.ts";
 import { rpcChainName } from "./chains.ts";
 import { contentTypeBytes } from "./pins.ts";
 import { DEFAULT_PIECES_LIMIT, PAGE_ERROR, pageRequest, slicePage } from "./paging.ts";
-import type { Store } from "./store.ts";
+import type { Store, Tip } from "./store.ts";
 import { TipCache } from "./tip-cache.ts";
 import { STANDARDS } from "../protocol/index.mjs";
 
@@ -148,6 +148,23 @@ function tipKey(store: Store): string {
   return tip ? `${tip.height}:${tip.hash}:${tip.stateHash}` : "none";
 }
 
+/**
+ * The items of the collection, read again only when a P2MR Inscription may have changed since the last read. Reading
+ * them takes the time of thousands of rows, and most blocks change none.
+ */
+function itemsKeeper(store: Store): () => CollectedItems | null {
+  let kept: { tip: Tip; items: CollectedItems | null } | null = null;
+  return () => {
+    const tip = store.tip();
+    const items = kept && store.sameInscriptionsSince(kept.tip) ? kept.items : collectItems(store.indexer, store.profile);
+    kept = tip ? { tip, items } : null;
+    return items;
+  };
+}
+
+/** What an answerer keeps from one request to the next. */
+type Kept = { views: TipCache; lists: TipCache; items: () => CollectedItems | null };
+
 /** Answers requests from one store. A failure is an answer too: a 500 with a JSON error. */
 export type Answerer = {
   answer: (request: ApiRequest) => Promise<ApiAnswer>;
@@ -158,8 +175,9 @@ export function createAnswerer(store: Store, network: FollowNetwork): Answerer {
   // The collection view is apart, so that no number of list requests can push it out.
   const views = new TipCache(() => tipKey(store));
   const lists = new TipCache(() => tipKey(store));
+  const items = itemsKeeper(store);
   return {
-    answer: (request) => store.snapshot(() => answerFrom(store, { views, lists }, request, network)).catch(failure),
+    answer: (request) => store.snapshot(() => answerFrom(store, { views, lists, items }, request, network)).catch(failure),
     cacheStats: () => ({ hits: views.hits + lists.hits, misses: views.misses + lists.misses }),
   };
 }
@@ -228,14 +246,14 @@ export function startApi(store: Store, port = 0, network: FollowNetwork = "regte
   });
 }
 
-async function answerFrom(store: Store, kept: { views: TipCache; lists: TipCache }, request: ApiRequest, network: FollowNetwork): Promise<ApiAnswer> {
+async function answerFrom(store: Store, kept: Kept, request: ApiRequest, network: FollowNetwork): Promise<ApiAnswer> {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   const tip = store.tip();
   const tipHeight = tip?.height ?? -1;
   // The tip these results are for. A client that reads a list in several pages compares it between pages.
   const headers: Record<string, string> = tip ? { ...HEADERS, "x-indexed-tip": `${tip.height}:${tip.hash}` } : HEADERS;
   const reply = (status: number, body: unknown) => jsonAnswer(status, body, headers);
-  const view = () => kept.views.get("view", () => collectionView(store.indexer, { tipHeight, blockHash: (height) => store.hashAt(height) }, store.profile));
+  const view = () => kept.views.get("view", () => viewOfItems(kept.items(), { tipHeight, blockHash: (height) => store.hashAt(height) }, store.profile));
   if (request.method !== "GET") return reply(405, { error: "read only" });
   if (url.pathname === "/status") {
     return reply(200, {

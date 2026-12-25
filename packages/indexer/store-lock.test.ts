@@ -13,7 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import type { ChainBlock } from "./pins.ts";
-import { LEAF_ISSUER_RULE, STATE_HASH_RULE, STATE_HASH_RULE_ERROR, Store } from "./store.ts";
+import { LEAF_ISSUER_RULE, OTHER_WRITER_ERROR, STATE_HASH_RULE, STATE_HASH_RULE_ERROR, Store } from "./store.ts";
 
 const OLD = readFileSync(join(import.meta.dirname, "fixtures", "index-1.4.0.sql"), "utf8");
 const NO_CHAIN = "DELETE FROM blocks; DELETE FROM undo; DELETE FROM outputs; DELETE FROM inscriptions;";
@@ -137,6 +137,59 @@ test("a commit waits for the write lock of another connection, and is then made 
       assert.equal(store.tip()?.height, 1);
     } finally {
       store.close();
+    }
+  });
+});
+
+// The block of another process, as it is in the file after its commit.
+const FOREIGN = `INSERT INTO blocks (height, hash, prev_hash, state_hash) VALUES (2, '${"f".repeat(64)}', '${block.hash}', '${"e".repeat(64)}'); COMMIT;`;
+
+test("a write that waits while another process commits a block is refused: the tip is read under the lock", async () => {
+  await withFolder(async (dir) => {
+    const writes: [string, (store: Store) => void][] = [
+      ["commit", (store) => { store.commit({ ...block, height: 2, hash: "2".padStart(64, "0"), txs: [] }); }],
+      ["disconnect", (store) => { store.disconnect(); }],
+      ["resync", (store) => { store.resync(); }],
+    ];
+    for (const [name, write] of writes) {
+      const path = join(dir, `${name}.sqlite`);
+      marked(path);
+      const store = new Store(path);
+      try {
+        await whileHeld(path, "BEGIN IMMEDIATE", FOREIGN, () => { assert.throws(() => { write(store); }, { message: OTHER_WRITER_ERROR }, name); });
+        assert.deepEqual([store.tip()?.height, store.tip()?.hash], [2, "f".repeat(64)], name);
+      } finally {
+        store.close();
+      }
+    }
+  });
+});
+
+test("the memory of a store is loaded from one tip, also when another process commits a block meanwhile", async () => {
+  await withFolder(async (dir) => {
+    const path = join(dir, "index.sqlite");
+    marked(path);
+    const prepare = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, "prepare") as PropertyDescriptor;
+    const real = prepare.value as DatabaseSync["prepare"];
+    let written = false;
+    DatabaseSync.prototype.prepare = function (this: DatabaseSync, text: string) {
+      // The undo entries are read last. The tip has been read by then.
+      if (!written && text.startsWith("SELECT payload FROM undo ORDER BY height")) {
+        written = true;
+        sql(path, `BEGIN IMMEDIATE; INSERT INTO undo (height, payload) VALUES (2, '{"hash":"${"f".repeat(64)}","created":[],"prior":[]}'); ${FOREIGN}`);
+      }
+      return real.call(this, text);
+    };
+    try {
+      const store = new Store(path);
+      try {
+        assert.equal(written, true);
+        assert.equal(store.indexer.lastUndo()?.hash, block.hash);
+      } finally {
+        store.close();
+      }
+    } finally {
+      Object.defineProperty(DatabaseSync.prototype, "prepare", prepare);
     }
   });
 });

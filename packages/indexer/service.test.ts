@@ -9,21 +9,22 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { setEnvironmentData } from "node:worker_threads";
+import { DatabaseSync } from "node:sqlite";
+import { setEnvironmentData, Worker } from "node:worker_threads";
 import { encodeGenesisField } from "../inscriber/preflight.ts";
 import { itemsLeaf } from "../inscriber/reveal.ts";
 import { writeCompactSize } from "../inscriber/compact.ts";
 import { startApi } from "./api.ts";
 import { rawBlockHex } from "./chain.ts";
 import { IndexerService, type IndexerServiceOptions } from "./service.ts";
-import { Store } from "./store.ts";
+import { LEAF_ISSUER_RULE_ERROR, STATE_HASH_RULE_ERROR, Store } from "./store.ts";
 
 const HANG = { timeout: 120_000 };
 const KEY = new Uint8Array(32).fill(9);
@@ -98,7 +99,7 @@ async function askAll(url: string, paths = OTHERS): Promise<Answer[]> {
   return Promise.all(paths.map((path) => ask(url, path)));
 }
 
-const tipOf = (height: number): string => `${height}:${CHAIN[height].hash}`;
+const tipOf = (height: number, blocks = CHAIN): string => `${height}:${blocks[height].hash}`;
 
 /** What a single-threaded store says at `height`, for the same paths. */
 async function control(height: number, paths: string[]): Promise<Answer[]> {
@@ -122,26 +123,26 @@ async function control(height: number, paths: string[]): Promise<Answer[]> {
 }
 
 const AUTH = { user: "u", password: "p" };
-type Node = { url: string; height: number; chain: string; silentFrom: number; close: () => void };
+type Node = { url: string; blocks: Block[]; height: number; chain: string; silentFrom: number; close: () => void };
 
 /** A node whose best block is `height`. It never answers for a block at `silentFrom` or above. */
 async function startNode(height: number): Promise<Node> {
-  const node: Node = { url: "", height, chain: "regtest", silentFrom: Infinity, close: () => undefined };
+  const node: Node = { url: "", blocks: CHAIN, height, chain: "regtest", silentFrom: Infinity, close: () => undefined };
   const server: Server = createServer((request, response) => {
     void (async () => {
       let text = "";
       for await (const chunk of request) text += String(chunk);
       const { method, params } = JSON.parse(text) as { method: string; params: unknown[] };
-      const best = CHAIN[node.height];
+      const best = node.blocks[node.height];
       let result: unknown;
       if (method === "getblockchaininfo") result = { chain: node.chain, blocks: node.height, bestblockhash: best.hash };
       else if (method === "getblockcount") result = node.height;
       else if (method === "getbestblockhash") result = best.hash;
-      else if (method === "getblockhash") result = CHAIN[params[0] as number].hash;
+      else if (method === "getblockhash") result = node.blocks[params[0] as number].hash;
       else if (method === "getblock") {
-        const at = CHAIN.findIndex((item) => item.hash === params[0]);
+        const at = node.blocks.findIndex((item) => item.hash === params[0]);
         if (at >= node.silentFrom) return;
-        result = rawBlockHex({ previousblockhash: CHAIN[at - 1]?.hash, tx: CHAIN[at].txs.map((tx) => ({ ...tx, vin: [], vout: [] })) });
+        result = rawBlockHex({ previousblockhash: node.blocks[at - 1]?.hash, tx: node.blocks[at].txs.map((tx) => ({ ...tx, vin: [], vout: [] })) });
       } else {
         response.writeHead(500).end();
         return;
@@ -235,6 +236,36 @@ test("the three threads give the answers of a single-threaded API, at every tip"
   }
   assert.equal((await ask(url, "/collection", "POST")).status, 405);
   assert.equal((await fetch(`${url}/pieces/1`)).status, 200);
+});
+
+test("one output that is polled across its reveal, a reorg and its spend is right at every tip, and so is the collection view", HANG, async (t) => {
+  const { service, node, url } = await start(t, 2);
+  service.follow();
+  /** The same requests twice at one tip, so that a kept answer is read too. */
+  const poll = async (height: number, blocks: Block[]) => {
+    // The tip of the node is moved in one step, so the indexer never sees half of it.
+    Object.assign(node, { blocks, height });
+    const tip = tipOf(height, blocks);
+    await until(async () => (await ask(url, "/status")).tip === tip);
+    const seen = [];
+    for (let round = 0; round < 2; round += 1) {
+      const output = await ask(url, `/output/${piece.txid}:0`);
+      const collection = await ask(url, "/collection");
+      assert.deepEqual([output.tip, collection.tip], [tip, tip]);
+      const { known, spent, total, inscriptions } = JSON.parse(output.body) as { known: boolean; spent: boolean | null; total: number; inscriptions: { id: string }[] };
+      seen.push({ known, spent, total, ids: inscriptions.map((item) => item.id), authentic: (JSON.parse(collection.body) as { authentic: number }).authentic });
+    }
+    assert.deepEqual(seen[0], seen[1]);
+    return seen[0];
+  };
+  const unknown = { known: false, spent: null, total: 0, ids: [], authentic: 0 };
+  const held = { known: true, spent: false, total: 1, ids: [PIECE], authentic: 1 };
+  const other = [...CHAIN.slice(0, 3), block(3, [], "b"), block(4, [], "b"), block(5, [piece], "b")];
+  assert.deepEqual(await poll(2, CHAIN), unknown);
+  assert.deepEqual(await poll(3, CHAIN), held);
+  assert.deepEqual(await poll(4, other), unknown, "the reorg dropped the reveal");
+  assert.deepEqual(await poll(5, other), held, "the other branch mined it again");
+  assert.deepEqual(await poll(6, CHAIN), { known: true, spent: true, total: 0, ids: [], authentic: 1 }, "back on the first branch, which spends it");
 });
 
 test("every other route answers, and follows the chain, while the collection view is being built", HANG, async (t) => {
@@ -489,3 +520,42 @@ test("the command refuses a database in memory", HANG, async (t) => {
   assert.deepEqual(await refused.ended, [1, null]);
   assert.match(refused.err(), /--db must be a file/);
 });
+
+/** The rules that a database must have been written by, and what a populated one without the mark is refused with. */
+const MARKS: [string, string][] = [["leaf_issuer_rule", LEAF_ISSUER_RULE_ERROR], ["state_hash_rule", STATE_HASH_RULE_ERROR]];
+
+for (const [mark, reason] of MARKS) {
+  test(`no thread opens a populated database without ${mark}, and none adds the mark or changes the file`, HANG, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "pins-service-mark-"));
+    const node = await startNode(5);
+    t.after(() => {
+      node.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const path = join(dir, "index.sqlite");
+    const database = { path, network: "regtest" as const };
+    const options = { database, rpcUrl: node.url, auth: AUTH, activation: 0, pollMs: 5, port: 0, log: () => undefined };
+    const first = new IndexerService(options);
+    assert.equal((await first.start())?.height, 5);
+    await first.stop();
+    const db = new DatabaseSync(path);
+    db.prepare("DELETE FROM meta WHERE key = ?").run(mark);
+    const rows = () => db.prepare("SELECT key, value FROM meta ORDER BY key").all();
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    const before = rows();
+    const bytes = readFileSync(path);
+    try {
+      // The writing thread is the first to open the database, so nothing listens. The readers refuse it by themselves too.
+      await assert.rejects(new IndexerService(options).start(), { message: reason });
+      assert.throws(() => new Store(path, { network: "regtest", readOnly: true }), { message: reason });
+      const reader = new Worker(new URL("./collection-worker.ts", import.meta.url), { workerData: { database } });
+      const [error] = await once(reader, "error") as [Error];
+      assert.equal(error.message, reason);
+      assert.deepEqual(rows(), before);
+      assert.ok(readFileSync(path).equals(bytes));
+      assert.equal(statSync(`${path}-wal`).size, 0);
+    } finally {
+      db.close();
+    }
+  });
+}

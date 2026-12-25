@@ -68,8 +68,12 @@ function decodePath(text: string): string | null {
 export type ApiRequest = { method?: string; url?: string };
 export type ApiAnswer = { status: number; headers: Record<string, string>; body: string | Uint8Array };
 
+function jsonText(value: unknown): string {
+  return JSON.stringify(value, (_key, part) => typeof part === "bigint" ? part.toString() : part);
+}
+
 export function jsonAnswer(status: number, body: unknown, headers: Record<string, string> = HEADERS): ApiAnswer {
-  return { status, headers, body: JSON.stringify(body, (_key, value) => typeof value === "bigint" ? value.toString() : value) };
+  return { status, headers, body: jsonText(body) };
 }
 
 function send(response: ServerResponse, answer: ApiAnswer): void {
@@ -151,10 +155,12 @@ export type Answerer = {
 };
 
 export function createAnswerer(store: Store, network: FollowNetwork): Answerer {
-  const cache = new TipCache(() => tipKey(store));
+  // The collection view is apart, so that no number of list requests can push it out.
+  const views = new TipCache(() => tipKey(store));
+  const lists = new TipCache(() => tipKey(store));
   return {
-    answer: (request) => store.snapshot(() => answerFrom(store, cache, request, network)).catch(failure),
-    cacheStats: () => ({ hits: cache.hits, misses: cache.misses }),
+    answer: (request) => store.snapshot(() => answerFrom(store, { views, lists }, request, network)).catch(failure),
+    cacheStats: () => ({ hits: views.hits + lists.hits, misses: views.misses + lists.misses }),
   };
 }
 
@@ -222,14 +228,14 @@ export function startApi(store: Store, port = 0, network: FollowNetwork = "regte
   });
 }
 
-async function answerFrom(store: Store, cache: TipCache, request: ApiRequest, network: FollowNetwork): Promise<ApiAnswer> {
+async function answerFrom(store: Store, kept: { views: TipCache; lists: TipCache }, request: ApiRequest, network: FollowNetwork): Promise<ApiAnswer> {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   const tip = store.tip();
   const tipHeight = tip?.height ?? -1;
   // The tip these results are for. A client that reads a list in several pages compares it between pages.
   const headers: Record<string, string> = tip ? { ...HEADERS, "x-indexed-tip": `${tip.height}:${tip.hash}` } : HEADERS;
   const reply = (status: number, body: unknown) => jsonAnswer(status, body, headers);
-  const view = () => cache.get("view", () => collectionView(store.indexer, { tipHeight, blockHash: (height) => store.hashAt(height) }, store.profile));
+  const view = () => kept.views.get("view", () => collectionView(store.indexer, { tipHeight, blockHash: (height) => store.hashAt(height) }, store.profile));
   if (request.method !== "GET") return reply(405, { error: "read only" });
   if (url.pathname === "/status") {
     return reply(200, {
@@ -271,12 +277,13 @@ async function answerFrom(store: Store, cache: TipCache, request: ApiRequest, ne
     const order = url.searchParams.get("sort") === "latest" ? "latest" as const : "number" as const;
     const filter = { owner, txid, locTxid, createdHeight, number };
     const cacheKey = `inscriptions:${owner ?? ""}:${txid ?? ""}:${locTxid ?? ""}:${createdHeight ?? ""}:${number ?? ""}:${order}:${page.offset}:${page.limit}`;
-    const listed = await cache.get(cacheKey, () => {
+    // Kept as the text of the answer, which is the smallest form and the one whose size is known.
+    const body = await kept.lists.get(cacheKey, () => {
       const total = store.countInscriptions(filter);
       const shown = jsonRows(store.selectInscriptions({ ...filter, order, offset: page.offset, limit: page.limit }));
-      return { total, shown };
-    });
-    return reply(200, { ...pageMeta({ total: listed.total, offset: page.offset, limit: page.limit }), inscriptions: listed.shown });
+      return jsonText({ ...pageMeta({ total, offset: page.offset, limit: page.limit }), inscriptions: shown });
+    }, (text) => text.length);
+    return { status: 200, headers, body };
   }
   if (url.pathname.startsWith("/inscription/")) {
     const id = decodePath(url.pathname.slice("/inscription/".length));
@@ -303,7 +310,11 @@ async function answerFrom(store: Store, cache: TipCache, request: ApiRequest, ne
     if (!parsed) return reply(400, { error: OUTPOINT_ERROR });
     const canonical = `${parsed.txid}:${parsed.vout}`;
     const state = store.outputState(parsed.txid, parsed.vout);
-    const held = await cache.get(`output:${canonical}`, () => jsonRows(store.selectInscriptions({ locTxid: parsed.txid, locVout: parsed.vout, order: "number" })));
+    const held = await kept.lists.get(
+      `output:${canonical}`,
+      () => jsonRows(store.selectInscriptions({ locTxid: parsed.txid, locVout: parsed.vout, order: "number" })),
+      (rows) => jsonText(rows).length,
+    );
     const shown = slicePage(held, page);
     // An output that holds a P2MR Inscription is known whatever the table says (it was created in an indexed block).
     const known = state !== undefined || held.length > 0;

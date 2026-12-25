@@ -58,3 +58,56 @@ test("a computation that fails is not kept", async () => {
   assert.equal(await cache.get("a", flaky), "ok");
   assert.equal(runs, 2);
 });
+
+test("past the number of entries, the one used least recently is dropped first", async () => {
+  const cache = new TipCache(() => "t", { entries: 3, size: 1_000 });
+  const computed: string[] = [];
+  const ask = (name: string) => cache.get(name, () => { computed.push(name); return name; });
+  for (const name of ["a", "b", "c", "a", "d"]) assert.equal(await ask(name), name);
+  assert.deepEqual(computed, ["a", "b", "c", "d"]);
+  assert.equal(cache.held().entries, 3);
+  // "b" went, and "a" stayed because it was used after it.
+  for (const name of ["a", "c", "d"]) await ask(name);
+  assert.deepEqual(computed, ["a", "b", "c", "d"]);
+  await ask("b");
+  await ask("a");
+  assert.deepEqual(computed, ["a", "b", "c", "d", "b", "a"]);
+});
+
+test("past the size, entries are dropped until the rest fits, and one that is too large alone is not kept", async () => {
+  let tip = "tip1";
+  const cache = new TipCache(() => tip, { entries: 100, size: 20 });
+  const computed: string[] = [];
+  const ask = (name: string, size: number) => cache.get(name, () => { computed.push(name); return size; }, (value) => value);
+  await ask("a", 9);
+  await ask("b", 9);
+  assert.deepEqual(cache.held(), { entries: 2, size: 20 });
+  // The name counts: 19 and its own character fill the limit alone.
+  await ask("c", 19);
+  assert.deepEqual(cache.held(), { entries: 1, size: 20 });
+  assert.equal(await ask("d", 20), 20, "an answer that is not kept is still given");
+  assert.equal(cache.held().size <= 20, true);
+  await ask("d", 20);
+  assert.deepEqual(computed, ["a", "b", "c", "d", "d"]);
+  tip = "tip2";
+  await ask("e", 1);
+  await ask("f", 30);
+  assert.deepEqual(cache.held(), { entries: 1, size: 2 }, "an entry that is too large takes no other one with it");
+});
+
+test("an entry that is dropped, or whose tip has gone, before its computation ends does not count when it ends", async () => {
+  let tip = "tip1";
+  const cache = new TipCache(() => tip, { entries: 1, size: 100 });
+  const ends: ((size: number) => void)[] = [];
+  const slow = (name: string) => cache.get(name, () => new Promise<number>((resolve) => ends.push(resolve)), (size) => size);
+  const dropped = slow("a");
+  const old = slow("b");
+  tip = "tip2";
+  assert.equal(await cache.get("c", () => 5, (size) => size), 5);
+  ends[0](50);
+  ends[1](60);
+  assert.deepEqual(await Promise.all([dropped, old]), [50, 60], "whoever asked still gets the answer");
+  assert.deepEqual(cache.held(), { entries: 1, size: 6 });
+  await assert.rejects(cache.get("f", () => { throw new Error("no"); }), /no/);
+  assert.deepEqual(cache.held(), { entries: 0, size: 0 });
+});

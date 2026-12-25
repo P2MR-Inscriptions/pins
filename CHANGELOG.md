@@ -13,6 +13,7 @@ This file records the reference tools and the repository layout. Specification e
   - `--db :memory:` is refused, since the threads share the file. More than 1,000 requests waiting for the collection view get a `503`.
   - The routes, their answers, the options, the indexing rules, the `stateHash` and the database format do not change, and no database has to be rebuilt. `startApi(store)` for programs that embed the API works as before, in one thread. See `docs/indexer/API.md`.
 - Fixed: when the write of a disconnected block failed during a reorg, the indexer's memory was one block behind its database until a restart (the indexer stops on such an error). `Store.disconnect` now loads the memory state again from the database, as a failed `commit` does, so the block stays the tip in both.
+- Fixed: the kept answers of `/output/{outpoint}` and `/inscriptions` have a limit. They stay until the next block, one for each output or list asked for, so a client that asked for a great many between two blocks made the memory of the indexer grow without end. At one tip, at most 1,000 of them are now kept, and at most 32 Mi characters. Past either limit the one used least recently is dropped, and computed again when it is asked for. The collection view is kept apart and is not dropped (`packages/indexer/tip-cache.ts`). No answer changes.
 
 ## 1.5.0 - 2026-12-25
 

@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { itemsLeaf } from "../inscriber/reveal.ts";
+import { follow, type Rpc } from "./follow.ts";
 import { stateHash } from "./hash.ts";
 import type { ChainBlock, ChainTx, Location } from "./pins.ts";
 import { Store } from "./store.ts";
@@ -268,4 +269,121 @@ test("a batch dropped before anything was written leaves an empty store", () => 
       store.close();
     }
   });
+});
+
+const REFUSED = /could not be rolled back.*The reason: disk I\/O error/;
+
+/** Make every ROLLBACK of this store fail and leave its transaction open. SQLite is not known to do it: this is a guard. */
+function breakRollback(store: Store): void {
+  const db = Reflect.get(store, "db") as DatabaseSync;
+  const exec = db.exec.bind(db);
+  db.exec = (text: string) => {
+    if (text === "ROLLBACK") throw new Error("disk I/O error");
+    exec(text);
+  };
+}
+
+/** Every write of a store, and what else could end its open transaction with a COMMIT. */
+function refusesEverything(store: Store): void {
+  const refused: [string, () => unknown][] = [
+    ["commit", () => store.commit(block(5, "a"))],
+    ["commit of the next block", () => store.commit(block(3, "c"))],
+    ["disconnect", () => store.disconnect()],
+    ["flushCommitBatch", () => store.flushCommitBatch()],
+    ["endCommitBatch", () => store.endCommitBatch()],
+    ["startCommitBatch", () => store.startCommitBatch(8)],
+    ["saveOutput", () => store.saveOutput(T("late"), 0, 1n, true)],
+    ["bindActivation", () => store.bindActivation(1)],
+    ["resync", () => store.resync()],
+    // A read would come from the memory of blocks that were never written.
+    ["tip", () => store.tip()],
+    ["count", () => store.inscriptionCount()],
+  ];
+  for (const [name, call] of refused) assert.throws(call, REFUSED, name);
+  store.abortCommitBatch();
+}
+
+for (const kind of ["a commit", "a commit in a batch", "a disconnect", "a resync"]) {
+  test(`after ${kind} fails and its ROLLBACK fails too, the store refuses every write and the database stays as it was written`, () => {
+    withFile((path, control) => {
+      const store = new Store(path);
+      let before;
+      try {
+        const blocks = kind === "a disconnect" ? [...written, batch[0]] : written;
+        for (const item of blocks) store.commit(item);
+        before = reopened(path);
+        // The last statement of each write fails, so everything else is in the open transaction.
+        const fault = kind === "a disconnect" ? "DELETE ON inscriptions" : kind === "a resync" ? "DELETE ON meta" : "INSERT ON inscriptions WHEN NEW.number = 1";
+        if (kind === "a resync") store.bindActivation(1);
+        sql(path, `CREATE TRIGGER fault BEFORE ${fault} BEGIN SELECT RAISE(ABORT, 'injected failure'); END`);
+        breakRollback(store);
+        const failing = {
+          "a commit": () => store.commit(batch[0]),
+          "a commit in a batch": () => { store.startCommitBatch(8); store.commit(block(3, "b")); store.commit(block(4, "b", reveal("other", 7))); },
+          "a disconnect": () => store.disconnect(),
+          "a resync": () => store.resync(),
+        }[kind];
+        assert.ok(failing);
+        assert.throws(failing, REFUSED);
+        refusesEverything(store);
+      } finally {
+        store.close();
+      }
+      sql(path, "DROP TRIGGER fault");
+      assert.deepEqual(reopened(path), before, "nothing of the failed write is in the file");
+      if (kind === "a disconnect") return;
+      const next = new Store(path);
+      try {
+        const hashes = replacing.map((item) => next.commit(item));
+        assert.deepEqual(hashes, control([...written, ...replacing]).slice(written.length));
+      } finally {
+        next.close();
+      }
+    });
+  });
+}
+
+test("follow does not write an unfinished block when its ROLLBACK fails", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "store-batch-"));
+  const path = join(dir, "index.sqlite");
+  try {
+    const store = new Store(path);
+    const names = Array.from({ length: 7 }, (_, height) => T(`raw ${height}`));
+    /** Version 2, one coinbase input whose script is the height, one output with the script OP_TRUE. */
+    const coinbase = (at: number) => {
+      const hex = `0200000001${"00".repeat(32)}ffffffff0151ffffffff0100f2052a01000000015100000000`.replace("0151ff", `01${(0x50 + at).toString(16)}ff`);
+      const digest = createHash("sha256").update(createHash("sha256").update(Buffer.from(hex, "hex")).digest()).digest();
+      return { txid: Buffer.from(digest).reverse().toString("hex"), hex, vin: [{ coinbase: "00" }], vout: [{ value: 50, n: 0, scriptPubKey: { hex: "51" } }] };
+    };
+    let height = 2;
+    const rpc: Rpc = {
+      call: async <R>(method: string, params: unknown[] = []): Promise<R> => {
+        const answer = (): unknown => {
+          if (method === "getblockchaininfo") return { chain: "regtest", blocks: height, bestblockhash: names[height] };
+          if (method === "getblockcount") return height;
+          if (method === "getblockhash") return names[Number(params[0])];
+          const at = names.indexOf(String(params[0]));
+          return { hash: names[at], height: at, previousblockhash: at > 0 ? names[at - 1] : undefined, tx: [coinbase(at)] };
+        };
+        return answer() as R;
+      },
+    };
+    try {
+      await follow(store, rpc, 0, "regtest");
+      const before = reopened(path);
+      assert.equal(before.tip.height, 2);
+      // The block row of height 5 is written before the statement that fails, in the transaction that holds 3 and 4.
+      sql(path, "CREATE TRIGGER fault BEFORE INSERT ON outputs WHEN NEW.height = 5 BEGIN SELECT RAISE(ABORT, 'injected failure'); END");
+      breakRollback(store);
+      height = 6;
+      await assert.rejects(follow(store, rpc, 0, "regtest", { commitBatch: 8 }), REFUSED);
+      refusesEverything(store);
+      store.close();
+      assert.deepEqual(reopened(path), before);
+    } finally {
+      store.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

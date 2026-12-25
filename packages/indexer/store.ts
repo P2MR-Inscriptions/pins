@@ -54,6 +54,7 @@ export const INCOMPLETE_DATABASE_ERROR = "this file is not a complete indexer da
 const READER_BUSY_TIMEOUT_MS = 1_000;
 export const READ_ONLY_ERROR = "this store is read-only";
 export const UNPREPARED_DATABASE_ERROR = "a read-only store needs a database that the indexer has already opened for writing";
+export const ROLLBACK_FAILED_ERROR = "a failed write to the index could not be rolled back, so this store is closed for good. Start the indexer again: it goes on from the last written block.";
 
 /** Blocks written in one SQLite transaction during catch-up. */
 export const DEFAULT_COMMIT_BATCH = 64;
@@ -275,6 +276,8 @@ export class Store {
   private batchLimit = 1;
   private batchOpen = false;
   private closed = false;
+  /** Why the store is closed for good: the error of the ROLLBACK. */
+  private rollbackError: unknown = null;
   private staged: { height: number; hash: string; stateHash: string; created: readonly string[] }[] = [];
   private readonly primeHashLines: boolean;
   private hashLinesReady = false;
@@ -319,7 +322,7 @@ export class Store {
       this.loadWritten();
     } catch (error) {
       this.statements.clear();
-      this.db.close();
+      if (!this.closed) this.db.close();
       throw error;
     }
   }
@@ -337,6 +340,30 @@ export class Store {
 
   private requireWritable(): void {
     if (this.readOnly) throw new Error(READ_ONLY_ERROR);
+    this.requireRolledBack();
+  }
+
+  private requireRolledBack(): void {
+    if (this.rollbackError === null) return;
+    const reason = this.rollbackError instanceof Error ? this.rollbackError.message : String(this.rollbackError);
+    throw new Error(`${ROLLBACK_FAILED_ERROR} The reason: ${reason}`, { cause: this.rollbackError });
+  }
+
+  /**
+   * End a write transaction that failed. When SQLite cannot, the unfinished blocks are still in the open transaction,
+   * and any later COMMIT would write them. The connection is then closed at once, which drops the transaction as a
+   * process kill does, and the store refuses everything from there on.
+   */
+  private rollBack(): void {
+    try {
+      this.db.exec("ROLLBACK");
+    } catch (error) {
+      // On some errors (a full disk, an I/O error) SQLite has already rolled the transaction back by itself.
+      if (error instanceof Error && error.message.includes("no transaction is active")) return;
+      this.rollbackError = error;
+      this.abandon();
+      this.requireRolledBack();
+    }
   }
 
   /**
@@ -365,6 +392,7 @@ export class Store {
 
   /** The prepared statement for `text`, prepared on first use. Every query of the store goes through here. */
   private sql(text: string): StatementSync {
+    this.requireRolledBack();
     let statement = this.statements.get(text);
     if (!statement) {
       statement = this.db.prepare(text);
@@ -413,7 +441,7 @@ export class Store {
       for (const [key, value] of writes) this.setMeta(key, value);
       this.db.exec("COMMIT");
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      this.rollBack();
       throw error;
     }
   }
@@ -503,6 +531,7 @@ export class Store {
 
   /** Commit the open batch, keep the same batch size for the next blocks. */
   flushCommitBatch(): void {
+    this.requireRolledBack();
     if (this.closed || !this.batchOpen) return;
     this.db.exec("COMMIT");
     // From here the blocks are written: an error below must not be answered with a ROLLBACK.
@@ -528,14 +557,7 @@ export class Store {
    * them, and the state hash lines of the P2MR Inscriptions they created would stay.
    */
   private restoreWritten(): void {
-    if (this.batchOpen) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch (error) {
-        // On some errors (a full disk, an I/O error) SQLite has already rolled the transaction back by itself.
-        if (!(error instanceof Error && error.message.includes("no transaction is active"))) throw error;
-      }
-    }
+    if (this.batchOpen) this.rollBack();
     this.batchOpen = false;
     this.staged = [];
     this.loadWritten();
@@ -689,7 +711,7 @@ export class Store {
       this.setMeta("state_hash_rule", STATE_HASH_RULE);
       this.db.exec("COMMIT");
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      this.rollBack();
       throw error;
     }
   }
@@ -703,7 +725,7 @@ export class Store {
       this.db.exec("DELETE FROM inscriptions; DELETE FROM outputs; DELETE FROM undo; DELETE FROM blocks; DELETE FROM meta WHERE key = 'activation_height';");
       this.db.exec("COMMIT");
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      this.rollBack();
       throw error;
     }
     this.indexer.adopt([]);

@@ -13,14 +13,15 @@
  * P2MR Inscription as its genesis. Without it, the first valid genesis is used, and on testnet4
  * and mainnet a note on stderr says so: always pass it in production.
  * This process does not broadcast.
+ * The API, the sync and the collection view run in three threads (packages/indexer/service.ts). SIGINT and SIGTERM
+ * stop them in order. If one of them fails, the process says why and exits with 1.
  */
 import { readFileSync } from "node:fs";
-import { startApi } from "../packages/indexer/api.ts";
 import type { CollectionProfile } from "../packages/indexer/collection.ts";
 import { ACTIVATION_HEIGHT } from "../packages/indexer/chains.ts";
-import { follow, httpRpc, parsePrefetch, pollChain } from "../packages/indexer/follow.ts";
-import { rpcAuthFromFlags } from "../packages/indexer/rpc.ts";
-import { Store } from "../packages/indexer/store.ts";
+import { parsePrefetch } from "../packages/indexer/prefetch.ts";
+import { assertRpcEndpoint, rpcAuthFromFlags } from "../packages/indexer/rpc.ts";
+import { IndexerService } from "../packages/indexer/service.ts";
 import { assertMarkerForNetwork, parseMarker } from "../packages/inscriber/marker.ts";
 import { assertBroadcastNetwork, parseNetwork } from "../packages/inscriber/network.ts";
 import { isMainnetCollectionSchema } from "../packages/inscriber/price.ts";
@@ -111,32 +112,42 @@ async function main(): Promise<void> {
     genesisId = flag.genesis;
   }
   const prefetch = parsePrefetch(typeof flag.prefetch === "string" ? flag.prefetch : process.env.PINS_PREFETCH);
-  const store = new Store(text(flag, "db"), { network, marker, schema, profile, genesisId });
-  const rpc = httpRpc(text(flag, "rpc"), rpcAuthFromFlags(flag, network));
-  const log = (line: string) => process.stderr.write(`${line}\n`);
+  const path = text(flag, "db");
+  if (path === ":memory:") throw new Error("--db must be a file: the threads of the indexer share it");
+  const rpcUrl = text(flag, "rpc");
+  const auth = rpcAuthFromFlags(flag, network);
+  assertRpcEndpoint(rpcUrl, auth);
   if (genesisId === null && network !== "regtest") {
-    log("note: no --genesis, so /collection and /pieces use the first valid genesis in chain order, which anyone can inscribe. Pass --genesis <id> in production.");
+    process.stderr.write("note: no --genesis, so /collection and /pieces use the first valid genesis in chain order, which anyone can inscribe. Pass --genesis <id> in production.\n");
   }
-  const synced = await follow(store, rpc, activation, network, { prefetch, log });
   const allowedHosts = typeof flag["allow-host"] === "string" ? flag["allow-host"].split(",").map((name) => name.trim()).filter((name) => name.length > 0) : [];
-  const api = await startApi(store, port, network, { allowedHosts });
+  const service = new IndexerService({
+    database: { path, network, marker, schema, profile, genesisId },
+    rpcUrl, auth, activation, prefetch, port, allowedHosts,
+    pollMs: pollSeconds * 1000,
+  });
+  // A signal can arrive twice (from a service manager and from npm). The first one starts the stop, which has a time limit.
+  const stop = () => {
+    service.stop().then(() => process.exit(0), fail);
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  const started = await service.start();
+  if (!started) return;
+  void service.failed.then(fail);
   // Follow is the default. `--no-follow` does one catch-up and still serves the API.
   if (flag["no-follow"] === true) {
-    process.stdout.write(`Indexer caught up on ${network} at ${api.url}\nHeight ${synced.height}. Not following new blocks (--no-follow). Leave this running and open the checks in another terminal.\n`);
-    await new Promise(() => undefined);
+    process.stdout.write(`Indexer caught up on ${network} at ${started.url}\nHeight ${started.height}. Not following new blocks (--no-follow). Leave this running and open the checks in another terminal.\n`);
     return;
   }
-  process.stdout.write(`Indexer is following ${network} at ${api.url}\nHeight ${synced.height}. Polling every ${pollSeconds}s for new blocks and reorgs. Leave this running and open the checks in another terminal.\n`);
-  void pollChain(store, rpc, activation, network, { intervalMs: pollSeconds * 1000, prefetch }).catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : "indexer follow failed";
-    process.stderr.write(`${message}\n`);
-    process.exit(1);
-  });
-  await new Promise(() => undefined);
+  process.stdout.write(`Indexer is following ${network} at ${started.url}\nHeight ${started.height}. Polling every ${pollSeconds}s for new blocks and reorgs. Leave this running and open the checks in another terminal.\n`);
+  service.follow();
 }
 
-main().catch((error: unknown) => {
+function fail(error: unknown): never {
   const message = error instanceof Error ? error.message : "indexer failed";
   process.stderr.write(`${message}\n`);
   process.exit(1);
-});
+}
+
+main().catch(fail);

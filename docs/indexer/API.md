@@ -10,6 +10,7 @@ Every response sets:
 - `Cache-Control: no-store`
 
 A response to a request the API handles also carries `X-Indexed-Tip: <height>:<hash>`, the tip the answer was computed for. It is absent while the index is empty. See [Reading a whole list](#reading-a-whole-list).
+The header and the body of one response are always of the same tip, and that tip is always one the indexer has committed to its database. See [Reads while a block is indexed](#reads-while-a-block-is-indexed).
 
 `/content/:id` uses the P2MR Inscription's recorded content type instead of JSON. Those bytes are not executed.
 A recorded content type that is not a plain header value (empty, or with a control or non-ASCII character) is served as `application/octet-stream`. `/inscription/{id}` still shows the recorded value.
@@ -279,6 +280,26 @@ The key is the tip: its height, block hash and state hash. The state changes onl
 
 Measured on the mainnet replay to block 171486 (10,002 P2MR Inscriptions, 10,000 collection pieces), one machine: `/collection` and `/pieces` took about 410 ms for every request before. The first request at a tip takes the same time, and the following ones 1 to 3 ms. A whole `/inscriptions` answer is 14.7 MB and takes about 80 ms to serialize. Eleven pages of 1000 take about 140 ms in all, and each page 6 to 7 ms.
 
+## Reads while a block is indexed
+
+The indexer process runs three threads on one SQLite file (`packages/indexer/service.ts`):
+
+- the **sync thread** is the only one that writes: it follows the node and commits blocks;
+- the **collection thread** answers `/collection`, `/pieces` and `/pieces/{n}`, one request at a time. The collection view reads and checks every item, about a second for 10,000 of them, once per tip;
+- the **main thread** listens and answers every other route.
+
+So a block, a long catch-up after a pause, or the collection view does not hold up `/status`, `/output/{outpoint}`, `/inscriptions`, `/inscription/{id}` or `/content/{id}`. A request for the collection view waits for the view of its own tip. Give it a longer time limit than the others. If more than 1,000 requests wait for the collection thread, a further one gets `503`: ask again later.
+
+**One committed tip per answer.** The two threads that answer have read-only connections, and each answer is made inside one read transaction. The tip in `X-Indexed-Tip` and every row of the body come from that transaction. A block that is committed meanwhile shows in the next answer and never in half of this one. Blocks that are applied but not committed yet are not visible to a read-only connection, so no answer can show a tip that a crash would take back. After a pause the indexer commits up to 64 blocks at once, and the tip then moves by that many.
+
+Two requests can be answered at two tips. An answer of `/collection` that began before a block stays the answer of the tip it names, even when `/status` already shows the next one. Compare `X-Indexed-Tip` when you put answers together.
+
+**When something fails.** The threads stop together. If the sync thread fails (the node is of another chain, a reorg is deeper than the undo log, the disk is full), or if either thread ends for another reason, the process closes the listener, drops every connection, prints the reason and exits with `1`. It does not go on serving a tip that is no longer followed. A client that gets no answer knows nothing: it must not read that as an output that holds nothing. While node calls fail and are retried ([Sync](#sync)), the last committed tip stays the answer, and `/status` names it.
+
+**When it is stopped.** `SIGTERM` or `SIGINT` closes the listener, waits for the answers in progress, commits the blocks already applied, closes the database and exits with `0`, within ten seconds. After ten seconds the open batch is dropped, as in a crash, and the next start goes on from the last committed block.
+
+A program that embeds the API with `startApi(store)` on the store that also writes has one thread and one connection: a read then sees the blocks of an open batch. Pass a store opened with `readOnly: true` to get the guarantees above.
+
 ## State hash
 
 `/status` returns `stateHash`, the SHA-256 of a canonical text snapshot after the tip block. Two indexers that follow the same chain to the same tip produce the same digest. The digest includes the tip, so it changes with every block, and two digests are comparable only when both indexers are at the same tip. The text starts with one line `block <height> <hash>` for the tip. Then comes one line per P2MR Inscription, sorted by P2MR Inscription number, and it is hashed as it is. The exact text, every field and the escape of the content type are defined in [PINS-2 §4.4](../specs/PINS-2.md#44-state-hash), and `docs/specs/vectors/state-hash.json` has examples. The digest is the SHA-256 of that whole text at every block. Unchanged line bytes are reused so the text is not re-encoded, but the hash still covers the whole preimage. That cost grows with the number of P2MR Inscriptions and cannot be bounded without changing the digest.
@@ -312,7 +333,7 @@ block. The store keeps whether each output is P2MR. An input that spends an outp
 P2MR carries no P2MR Inscription (PINS-1 §4.2), and a P2MR spend without witness items stops the indexer
 with `witness pruned` (PINS-2 §2). A database without that flag is upgraded in
 place, and the outputs it already holds count as unknown: they are not checked. Rebuild the index
-with `resync()` to check every input. Each of those calls is synchronous, so the API does not answer while one is in progress. It follows regtest unless the caller names `testnet4` or `mainnet`, and the node's
+with `resync()` to check every input. Each block is applied synchronously, in the sync thread, so the API answers meanwhile. It follows regtest unless the caller names `testnet4` or `mainnet`, and the node's
 `chain` must be `regtest`, `testnet4`, or `main`. `npm run indexer:serve` (the same process as
 `npm run indexer:run`) is that caller for an operator. After the first catch-up it keeps polling
 `getblockcount` and `getbestblockhash` (default every 15 seconds, `--poll` to change it). A new

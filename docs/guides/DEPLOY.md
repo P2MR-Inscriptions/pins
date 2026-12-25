@@ -54,6 +54,8 @@ The first catch-up on mainnet can take a while. The HTTP API does not listen unt
 
 Do not set `MemoryDenyWriteExecute` on a Node service: the runtime needs to write executable memory.
 
+The indexer runs its sync and its collection view in threads of the same process ([how](../indexer/API.md#reads-while-a-block-is-indexed)). They need no option, port or permission of their own, and work under a `SystemCallFilter=@system-service` that also removes `@privileged` and `@resources`. When one of them fails, the process exits with `1` and `Restart=on-failure` starts it again. A stop takes at most about ten seconds, so keep `TimeoutStopSec` above that. The database keeps its format: an update needs no new index for this.
+
 ```systemd
 [Unit]
 Description=PINS indexer

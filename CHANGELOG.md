@@ -6,6 +6,12 @@ This file records the reference tools and the repository layout. Specification e
 
 ## Unreleased
 
+- Indexer: reads no longer wait for the sync or for the collection view. One thread did everything, so a new block, and above all the collection view that is computed again at every tip (about a second for 10,000 items), held up every request. `npm run indexer:serve` now runs three threads on the one database file (`packages/indexer/service.ts`): the only writer, which follows the node; one for `/collection`, `/pieces` and `/pieces/{n}`; and the main one, which listens and answers every other route.
+  - Every answer is made in one read transaction of a read-only connection (`new Store(path, { readOnly: true })`, `Store.snapshot`), so `X-Indexed-Tip` and the body are always of the same tip, also when a block is committed in the middle of the request.
+  - Only committed tips are shown. Before, the API could show a block of a batch that was not written yet, which a crash would have taken back.
+  - If a thread fails, the listener is closed and every connection dropped at once, and the process prints the reason and exits with `1`. `SIGTERM` and `SIGINT` now stop it in order, with exit code `0` (before, the signal ended the process).
+  - `--db :memory:` is refused, since the threads share the file. More than 1,000 requests waiting for the collection view get a `503`.
+  - The routes, their answers, the options, the indexing rules, the `stateHash` and the database format do not change, and no database has to be rebuilt. `startApi(store)` for programs that embed the API works as before, in one thread. See `docs/indexer/API.md`.
 - Fixed: when the write of a disconnected block failed during a reorg, the indexer's memory was one block behind its database until a restart (the indexer stops on such an error). `Store.disconnect` now loads the memory state again from the database, as a failed `commit` does, so the block stays the tip in both.
 
 ## 1.5.0 - 2026-12-25

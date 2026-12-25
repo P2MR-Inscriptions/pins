@@ -354,6 +354,23 @@ function watchThreads(t: TestContext) {
   return threads;
 }
 
+test("after a failure of one thread, both have exited: the other one is ended, not left alive", HANG, async (t) => {
+  for (const failing of ["sync", "collection"] as const) {
+    const threads = watchThreads(t);
+    const fault = gate(t);
+    const { service } = await start(t, 3, { [failing]: "setImmediate(function wait() { if (armed()) throw new Error('broken'); else setImmediate(wait); });" });
+    assert.equal(threads.length, 2);
+    const [sync, collection] = threads;
+    fault.arm();
+    assert.match((await service.failed).message, new RegExp(`the ${failing} thread failed: broken`));
+    // A thread that was left alive obeys this and ends with 0. One that was ended has 1.
+    sync.worker.postMessage("stop");
+    collection.worker.postMessage({ type: "stop" });
+    assert.deepEqual(await Promise.all([sync.ended, collection.ended]), [1, 1]);
+    assert.deepEqual([sync.worker.threadId, collection.worker.threadId], [-1, -1]);
+  }
+});
+
 test("a request that waits for the collection view is dropped, not left open, when the service fails", HANG, async (t) => {
   const hold = gate(t);
   const { service, node, url } = await start(t, 3, { collection: `

@@ -6,6 +6,10 @@
  * browser from treating those bytes as a script. The list endpoints take optional
  * `offset` and `limit`. Results that depend only on the indexed state are kept until
  * the tip changes. docs/indexer/API.md describes both.
+ *
+ * An answer is made by an `answerer` on one store and then written to the socket. On a read-only store every answer is
+ * made in one snapshot, so its `x-indexed-tip` and its body are of the same committed tip. The indexer process
+ * (`service.ts`) gives the routes that need the collection view to an answerer in another thread.
  */
 import { createServer, type ServerResponse } from "node:http";
 import type { FollowNetwork } from "./chains.ts";
@@ -61,10 +65,16 @@ function decodePath(text: string): string | null {
   }
 }
 
-function send(response: ServerResponse, status: number, body: unknown, headers: Record<string, string> = HEADERS): void {
-  const text = JSON.stringify(body, (_key, value) => typeof value === "bigint" ? value.toString() : value);
-  response.writeHead(status, headers);
-  response.end(text);
+export type ApiRequest = { method?: string; url?: string };
+export type ApiAnswer = { status: number; headers: Record<string, string>; body: string | Uint8Array };
+
+export function jsonAnswer(status: number, body: unknown, headers: Record<string, string> = HEADERS): ApiAnswer {
+  return { status, headers, body: JSON.stringify(body, (_key, value) => typeof value === "bigint" ? value.toString() : value) };
+}
+
+function send(response: ServerResponse, answer: ApiAnswer): void {
+  response.writeHead(answer.status, answer.headers);
+  response.end(answer.body);
 }
 
 /** What a malformed outpoint in `/output/{outpoint}` is refused with. */
@@ -134,184 +144,189 @@ function tipKey(store: Store): string {
   return tip ? `${tip.height}:${tip.hash}:${tip.stateHash}` : "none";
 }
 
-export function startApi(store: Store, port = 0, network: FollowNetwork = "regtest", options: { allowedHosts?: readonly string[] } = {}): Promise<{ url: string; close: () => Promise<void>; cacheStats: () => { hits: number; misses: number } }> {
-  const allowedHosts = options.allowedHosts ?? [];
+/** Answers requests from one store. A failure is an answer too: a 500 with a JSON error. */
+export type Answerer = {
+  answer: (request: ApiRequest) => Promise<ApiAnswer>;
+  cacheStats: () => { hits: number; misses: number };
+};
+
+export function createAnswerer(store: Store, network: FollowNetwork): Answerer {
   const cache = new TipCache(() => tipKey(store));
+  return {
+    answer: (request) => store.snapshot(() => answerFrom(store, cache, request, network)).catch(failure),
+    cacheStats: () => ({ hits: cache.hits, misses: cache.misses }),
+  };
+}
+
+function failure(error: unknown): ApiAnswer {
+  return jsonAnswer(500, { error: error instanceof Error ? error.message : "request failed" });
+}
+
+/** Whether the answer needs the collection view, which reads every item of the collection. */
+export function needsCollectionView(request: ApiRequest): boolean {
+  if (request.method !== "GET") return false;
+  try {
+    const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    return path === "/collection" || path === "/pieces" || path.startsWith("/pieces/");
+  } catch {
+    return false;
+  }
+}
+
+export type Api = {
+  url: string;
+  /** Stop listening, and wait for the requests that are being answered. */
+  close: () => Promise<void>;
+  /** Stop listening and drop every connection at once. */
+  abort: () => void;
+  cacheStats: () => { hits: number; misses: number };
+};
+
+/**
+ * Serve the API of `store` on 127.0.0.1. With `collection`, the requests that need the collection view are answered by
+ * that function instead. That is only for a read-only store: a store that also writes can show blocks it has not
+ * committed yet, and the two sources of answers would then not be of the same chain of committed tips.
+ */
+export function startApi(store: Store, port = 0, network: FollowNetwork = "regtest", options: { allowedHosts?: readonly string[]; collection?: (request: ApiRequest) => Promise<ApiAnswer> } = {}): Promise<Api> {
+  const allowedHosts = options.allowedHosts ?? [];
+  const collection = options.collection;
+  if (collection && !store.readOnly) throw new Error("a separate collection view needs a read-only store");
+  const answerer = createAnswerer(store, network);
   const server = createServer((request, response) => {
     if (!hostAllowed(request.headers.host, allowedHosts)) {
-      send(response, 403, { error: "host not allowed" });
+      send(response, jsonAnswer(403, { error: "host not allowed" }));
       return;
     }
-    void handle(store, cache, request, response, network);
+    const answered = collection && needsCollectionView(request)
+      ? collection({ method: request.method, url: request.url }).catch(failure)
+      : answerer.answer(request);
+    // An answer that cannot be written ends its own connection and nothing else.
+    answered.then((answer) => send(response, answer)).catch(() => response.destroy());
   });
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
+      server.off("error", reject);
       const address = server.address();
       const chosen = address && typeof address === "object" ? address.port : port;
       resolve({
         url: `http://127.0.0.1:${chosen}`,
-        close: () => new Promise((done, reject) => server.close((error) => error ? reject(error) : done())),
-        cacheStats: () => ({ hits: cache.hits, misses: cache.misses }),
+        close: () => new Promise((done, failed) => server.close((error) => error ? failed(error) : done())),
+        abort: () => {
+          server.close();
+          server.closeAllConnections();
+        },
+        cacheStats: answerer.cacheStats,
       });
     });
   });
 }
 
-async function handle(store: Store, cache: TipCache, request: { method?: string; url?: string }, response: ServerResponse, network: FollowNetwork): Promise<void> {
-  try {
-    const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    const tip = store.tip();
-    const tipHeight = tip?.height ?? -1;
-    // The tip these results are for. A client that reads a list in several pages compares it between pages.
-    const headers: Record<string, string> = tip ? { ...HEADERS, "x-indexed-tip": `${tip.height}:${tip.hash}` } : HEADERS;
-    const reply = (status: number, body: unknown) => send(response, status, body, headers);
-    const view = () => cache.get("view", () => collectionView(store.indexer, { tipHeight, blockHash: (height) => store.hashAt(height) }, store.profile));
-    if (request.method !== "GET") {
-      reply(405, { error: "read only" });
-      return;
-    }
-    if (url.pathname === "/status") {
-      reply(200, {
-        network,
-        chain: rpcChainName(network),
-        height: tipHeight,
-        hash: tip?.hash ?? null,
-        stateHash: tip?.stateHash ?? null,
-        inscriptions: store.indexer.size,
-        undoBlocks: store.undoCount(),
-        activationHeight: store.activationHeight(),
-        standards: STANDARDS.filter((standard) => INDEXER_STANDARD_IDS.includes(standard.id)).map((standard) => ({ id: standard.id, version: standard.version })),
-        schemas: {
-          collection: store.indexer.collectionSchema,
-          price: store.indexer.priceSchema,
-          leafList: LEAFLIST_SCHEMA,
-          saleReveal: SALE_REVEAL_SCHEMA,
-          close: CLOSE_SCHEMA,
-        },
-      });
-      return;
-    }
-    if (url.pathname === "/collection") {
-      const { pieces, ...rest } = await view();
-      reply(200, { ...rest, authentic: pieces?.filter((piece) => piece.authentic).length ?? 0, supply: rest.supply ?? 0 });
-      return;
-    }
-    if (url.pathname === "/inscriptions") {
-      const page = pageRequest(url.searchParams, null);
-      if (!page) {
-        reply(400, { error: PAGE_ERROR });
-        return;
-      }
-      const owner = url.searchParams.get("owner") ?? undefined;
-      const txid = url.searchParams.get("txid") ?? undefined;
-      const locTxid = url.searchParams.get("locTxid") ?? undefined;
-      const createdText = url.searchParams.get("createdHeight");
-      const numberText = url.searchParams.get("number");
-      const createdHeight = createdText === null ? undefined : (/^\d{1,15}$/.test(createdText) ? Number(createdText) : null);
-      const number = numberText === null ? undefined : (/^\d{1,15}$/.test(numberText) ? Number(numberText) : null);
-      if (createdHeight === null || number === null) {
-        reply(400, { error: PAGE_ERROR });
-        return;
-      }
-      // Checked here so a txid filter is an exact match: no SQL wildcard, and no other spelling of the same txid.
-      if ((txid !== undefined && !TXID.test(txid)) || (locTxid !== undefined && !TXID.test(locTxid))) {
-        reply(400, { error: TXID_ERROR });
-        return;
-      }
-      const order = url.searchParams.get("sort") === "latest" ? "latest" as const : "number" as const;
-      const filter = { owner, txid, locTxid, createdHeight, number };
-      const cacheKey = `inscriptions:${owner ?? ""}:${txid ?? ""}:${locTxid ?? ""}:${createdHeight ?? ""}:${number ?? ""}:${order}:${page.offset}:${page.limit}`;
-      const listed = await cache.get(cacheKey, () => {
-        const total = store.countInscriptions(filter);
-        const shown = jsonRows(store.selectInscriptions({ ...filter, order, offset: page.offset, limit: page.limit }));
-        return { total, shown };
-      });
-      reply(200, { ...pageMeta({ total: listed.total, offset: page.offset, limit: page.limit }), inscriptions: listed.shown });
-      return;
-    }
-    if (url.pathname.startsWith("/inscription/")) {
-      const id = decodePath(url.pathname.slice("/inscription/".length));
-      if (id === null) {
-        reply(400, { error: "bad escape in the path" });
-        return;
-      }
-      const item = store.indexer.get(id);
-      if (!item) reply(404, { error: "not found" });
-      else reply(200, inscriptionJson(item));
-      return;
-    }
-    if (url.pathname.startsWith("/content/")) {
-      const id = decodePath(url.pathname.slice("/content/".length));
-      if (id === null) {
-        reply(400, { error: "bad escape in the path" });
-        return;
-      }
-      const item = store.indexer.get(id);
-      if (!item) {
-        reply(404, { error: "not found" });
-        return;
-      }
-      // Load the body first: a failure here is a 500 with a JSON error, not a half-written 200.
-      const body = store.indexer.bodyOf(item.id);
-      if (!body) throw new Error(`the body of ${item.id} is not stored`);
-      response.writeHead(200, {
-        ...headers,
-        "content-type": servedContentType(item.contentType),
-      });
-      response.end(Buffer.from(body));
-      return;
-    }
-    if (url.pathname.startsWith("/output/")) {
-      const outpoint = decodePath(url.pathname.slice("/output/".length));
-      if (outpoint === null) {
-        reply(400, { error: "bad escape in the path" });
-        return;
-      }
-      const page = pageRequest(url.searchParams, null);
-      if (!page) {
-        reply(400, { error: PAGE_ERROR });
-        return;
-      }
-      const parsed = parseOutpoint(outpoint);
-      if (!parsed) {
-        reply(400, { error: OUTPOINT_ERROR });
-        return;
-      }
-      const canonical = `${parsed.txid}:${parsed.vout}`;
-      const state = store.outputState(parsed.txid, parsed.vout);
-      const held = await cache.get(`output:${canonical}`, () => jsonRows(store.selectInscriptions({ locTxid: parsed.txid, locVout: parsed.vout, order: "number" })));
-      const shown = slicePage(held, page);
-      // An output that holds a P2MR Inscription is known whatever the table says (it was created in an indexed block).
-      const known = state !== undefined || held.length > 0;
-      const spent = state ? state.spent : held.length > 0 ? false : null;
-      reply(200, { outpoint: canonical, known, spent, ...pageMeta(shown), inscriptions: shown.shown });
-      return;
-    }
-    if (url.pathname === "/pieces" || url.pathname.startsWith("/pieces/")) {
-      const collection = await view();
-      const withTraits = (piece: NonNullable<ReturnType<typeof pieceByNumber>>) => {
-        const item = piece.inscriptionId ? store.indexer.get(piece.inscriptionId) : undefined;
-        return { ...piece, attributes: traitsFromMetadata(item?.metadata ?? undefined) };
-      };
-      if (url.pathname === "/pieces") {
-        const asked = pageRequest(url.searchParams, DEFAULT_PIECES_LIMIT);
-        const authenticOnly = url.searchParams.get("authentic") === "1";
-        const page = asked && asked.limit !== null ? piecePage(collection.pieces ?? [], asked.offset, asked.limit, authenticOnly) : null;
-        if (!page) {
-          reply(400, { error: PAGE_ERROR });
-          return;
-        }
-        reply(200, { ...page, pieces: page.pieces.map((piece) => withTraits(piece)) });
-        return;
-      }
-      const number = Number(url.pathname.slice("/pieces/".length));
-      const piece = pieceByNumber(collection, number);
-      if (!piece) reply(404, { error: "not found" });
-      else reply(200, withTraits(piece));
-      return;
-    }
-    reply(404, { error: "not found" });
-  } catch (error) {
-    if (!response.headersSent) send(response, 500, { error: error instanceof Error ? error.message : "request failed" });
+async function answerFrom(store: Store, cache: TipCache, request: ApiRequest, network: FollowNetwork): Promise<ApiAnswer> {
+  const url = new URL(request.url ?? "/", "http://127.0.0.1");
+  const tip = store.tip();
+  const tipHeight = tip?.height ?? -1;
+  // The tip these results are for. A client that reads a list in several pages compares it between pages.
+  const headers: Record<string, string> = tip ? { ...HEADERS, "x-indexed-tip": `${tip.height}:${tip.hash}` } : HEADERS;
+  const reply = (status: number, body: unknown) => jsonAnswer(status, body, headers);
+  const view = () => cache.get("view", () => collectionView(store.indexer, { tipHeight, blockHash: (height) => store.hashAt(height) }, store.profile));
+  if (request.method !== "GET") return reply(405, { error: "read only" });
+  if (url.pathname === "/status") {
+    return reply(200, {
+      network,
+      chain: rpcChainName(network),
+      height: tipHeight,
+      hash: tip?.hash ?? null,
+      stateHash: tip?.stateHash ?? null,
+      inscriptions: store.indexer.size,
+      undoBlocks: store.undoCount(),
+      activationHeight: store.activationHeight(),
+      standards: STANDARDS.filter((standard) => INDEXER_STANDARD_IDS.includes(standard.id)).map((standard) => ({ id: standard.id, version: standard.version })),
+      schemas: {
+        collection: store.indexer.collectionSchema,
+        price: store.indexer.priceSchema,
+        leafList: LEAFLIST_SCHEMA,
+        saleReveal: SALE_REVEAL_SCHEMA,
+        close: CLOSE_SCHEMA,
+      },
+    });
   }
+  if (url.pathname === "/collection") {
+    const { pieces, ...rest } = await view();
+    return reply(200, { ...rest, authentic: pieces?.filter((piece) => piece.authentic).length ?? 0, supply: rest.supply ?? 0 });
+  }
+  if (url.pathname === "/inscriptions") {
+    const page = pageRequest(url.searchParams, null);
+    if (!page) return reply(400, { error: PAGE_ERROR });
+    const owner = url.searchParams.get("owner") ?? undefined;
+    const txid = url.searchParams.get("txid") ?? undefined;
+    const locTxid = url.searchParams.get("locTxid") ?? undefined;
+    const createdText = url.searchParams.get("createdHeight");
+    const numberText = url.searchParams.get("number");
+    const createdHeight = createdText === null ? undefined : (/^\d{1,15}$/.test(createdText) ? Number(createdText) : null);
+    const number = numberText === null ? undefined : (/^\d{1,15}$/.test(numberText) ? Number(numberText) : null);
+    if (createdHeight === null || number === null) return reply(400, { error: PAGE_ERROR });
+    // Checked here so a txid filter is an exact match: no SQL wildcard, and no other spelling of the same txid.
+    if ((txid !== undefined && !TXID.test(txid)) || (locTxid !== undefined && !TXID.test(locTxid))) return reply(400, { error: TXID_ERROR });
+    const order = url.searchParams.get("sort") === "latest" ? "latest" as const : "number" as const;
+    const filter = { owner, txid, locTxid, createdHeight, number };
+    const cacheKey = `inscriptions:${owner ?? ""}:${txid ?? ""}:${locTxid ?? ""}:${createdHeight ?? ""}:${number ?? ""}:${order}:${page.offset}:${page.limit}`;
+    const listed = await cache.get(cacheKey, () => {
+      const total = store.countInscriptions(filter);
+      const shown = jsonRows(store.selectInscriptions({ ...filter, order, offset: page.offset, limit: page.limit }));
+      return { total, shown };
+    });
+    return reply(200, { ...pageMeta({ total: listed.total, offset: page.offset, limit: page.limit }), inscriptions: listed.shown });
+  }
+  if (url.pathname.startsWith("/inscription/")) {
+    const id = decodePath(url.pathname.slice("/inscription/".length));
+    if (id === null) return reply(400, { error: "bad escape in the path" });
+    const item = store.indexer.get(id);
+    if (!item) return reply(404, { error: "not found" });
+    return reply(200, inscriptionJson(item));
+  }
+  if (url.pathname.startsWith("/content/")) {
+    const id = decodePath(url.pathname.slice("/content/".length));
+    if (id === null) return reply(400, { error: "bad escape in the path" });
+    const item = store.indexer.get(id);
+    if (!item) return reply(404, { error: "not found" });
+    const body = store.indexer.bodyOf(item.id);
+    if (!body) throw new Error(`the body of ${item.id} is not stored`);
+    return { status: 200, headers: { ...headers, "content-type": servedContentType(item.contentType) }, body };
+  }
+  if (url.pathname.startsWith("/output/")) {
+    const outpoint = decodePath(url.pathname.slice("/output/".length));
+    if (outpoint === null) return reply(400, { error: "bad escape in the path" });
+    const page = pageRequest(url.searchParams, null);
+    if (!page) return reply(400, { error: PAGE_ERROR });
+    const parsed = parseOutpoint(outpoint);
+    if (!parsed) return reply(400, { error: OUTPOINT_ERROR });
+    const canonical = `${parsed.txid}:${parsed.vout}`;
+    const state = store.outputState(parsed.txid, parsed.vout);
+    const held = await cache.get(`output:${canonical}`, () => jsonRows(store.selectInscriptions({ locTxid: parsed.txid, locVout: parsed.vout, order: "number" })));
+    const shown = slicePage(held, page);
+    // An output that holds a P2MR Inscription is known whatever the table says (it was created in an indexed block).
+    const known = state !== undefined || held.length > 0;
+    const spent = state ? state.spent : held.length > 0 ? false : null;
+    return reply(200, { outpoint: canonical, known, spent, ...pageMeta(shown), inscriptions: shown.shown });
+  }
+  if (url.pathname === "/pieces" || url.pathname.startsWith("/pieces/")) {
+    const collection = await view();
+    const withTraits = (piece: NonNullable<ReturnType<typeof pieceByNumber>>) => {
+      const item = piece.inscriptionId ? store.indexer.get(piece.inscriptionId) : undefined;
+      return { ...piece, attributes: traitsFromMetadata(item?.metadata ?? undefined) };
+    };
+    if (url.pathname === "/pieces") {
+      const asked = pageRequest(url.searchParams, DEFAULT_PIECES_LIMIT);
+      const authenticOnly = url.searchParams.get("authentic") === "1";
+      const page = asked && asked.limit !== null ? piecePage(collection.pieces ?? [], asked.offset, asked.limit, authenticOnly) : null;
+      if (!page) return reply(400, { error: PAGE_ERROR });
+      return reply(200, { ...page, pieces: page.pieces.map((piece) => withTraits(piece)) });
+    }
+    const number = Number(url.pathname.slice("/pieces/".length));
+    const piece = pieceByNumber(collection, number);
+    if (!piece) return reply(404, { error: "not found" });
+    return reply(200, withTraits(piece));
+  }
+  return reply(404, { error: "not found" });
 }

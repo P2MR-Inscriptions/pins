@@ -15,6 +15,11 @@
  * from 1.5.0).
  * A database that is opened with other values is refused, because its rows
  * would be read under rules they were not built under.
+ *
+ * One store writes: it holds the only read-write connection. Any number of read-only stores (`readOnly: true`) may be
+ * open on the same file, in the same process or thread or in others. The file is in WAL mode, so a reader sees the last
+ * commit made before its transaction began, and neither waits for the writer nor makes it wait. An open batch is
+ * private to the connection that writes it: no reader can see a block of it before its COMMIT.
  */
 import { existsSync, statSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
@@ -41,6 +46,14 @@ export const LEAF_ISSUER_RULE_ERROR = "this database was written by indexer 1.2.
 export const STATE_HASH_RULE = "pins-1.5.0";
 export const STATE_HASH_RULE_ERROR = "this database is not marked as written by indexer 1.5.0 or later. Indexer 1.4.0 or earlier could store a wrong stateHash after a reorg during a catch-up, so its stored state hashes cannot be trusted. Index again into a new database file (--db <new file>), from the activation height. Keep the old file; it is not changed.";
 export const INCOMPLETE_DATABASE_ERROR = "this file is not a complete indexer database: it lacks tables that every indexer database has. Index again into a new database file (--db <new file>). Keep this file; it is not changed.";
+
+/**
+ * How long a read-only connection waits for a lock. In WAL mode a reader meets one only for the moment in which
+ * another connection recovers or resets the log, so this is a guard and not a wait that is expected.
+ */
+const READER_BUSY_TIMEOUT_MS = 1_000;
+export const READ_ONLY_ERROR = "this store is read-only";
+export const UNPREPARED_DATABASE_ERROR = "a read-only store needs a database that the indexer has already opened for writing";
 
 /** Blocks written in one SQLite transaction during catch-up. */
 export const DEFAULT_COMMIT_BATCH = 64;
@@ -225,12 +238,12 @@ function checkDatabase(db: DatabaseSync): "new" | "unmarked" | "marked" {
  * Check a file before it is opened for writing, so a file that is refused keeps every byte. A plain read-only
  * connection leaves `-wal` and `-shm` files beside a WAL database. Without a WAL to read, `immutable` avoids them.
  */
-function checkFile(path: string): void {
-  if (!existsSync(path)) return;
+function checkFile(path: string): "new" | "unmarked" | "marked" {
+  if (!existsSync(path)) return "new";
   const pending = ["-wal", "-journal"].some((end) => (statSync(path + end, { throwIfNoEntry: false })?.size ?? 0) > 0);
   const db = pending ? new DatabaseSync(path, { readOnly: true }) : openQuiet(path);
   try {
-    checkDatabase(db);
+    return checkDatabase(db);
   } finally {
     db.close();
   }
@@ -253,6 +266,8 @@ export class Store {
   readonly indexer: Indexer;
   readonly undoDepth: number;
   readonly profile: CollectionProfile | null;
+  /** True for a store that only reads what another store has committed. */
+  readonly readOnly: boolean;
   private readonly db: DatabaseSync;
   /** Prepared statements by SQL text. A statement is prepared once per store and reused (see `sql`). */
   private readonly statements = new Map<string, StatementSync>();
@@ -263,16 +278,30 @@ export class Store {
   private staged: { height: number; hash: string; stateHash: string; created: readonly string[] }[] = [];
   private readonly primeHashLines: boolean;
   private hashLinesReady = false;
+  /** The snapshot of a read-only store that was asked for last. The next one waits for it: a connection has one transaction. */
+  private lastSnapshot: Promise<unknown> = Promise.resolve();
 
-  constructor(path: string, options: { undoDepth?: number; network?: "regtest" | "testnet4" | "mainnet"; marker?: Uint8Array; schema?: string; profile?: CollectionProfile | null; genesisId?: string | null; primeHashLines?: boolean } = {}) {
+  constructor(path: string, options: { undoDepth?: number; network?: "regtest" | "testnet4" | "mainnet"; marker?: Uint8Array; schema?: string; profile?: CollectionProfile | null; genesisId?: string | null; primeHashLines?: boolean; readOnly?: boolean } = {}) {
     this.indexer = new Indexer(options.network ?? "regtest", { marker: options.marker, schema: options.schema, genesisId: options.genesisId });
     this.profile = options.profile ?? null;
     this.primeHashLines = options.primeHashLines !== false;
     this.undoDepth = options.undoDepth ?? DEFAULT_UNDO_DEPTH;
     if (!Number.isInteger(this.undoDepth) || this.undoDepth < 1) throw new Error("undo depth must be a positive integer");
-    checkFile(path);
-    this.db = new DatabaseSync(path);
+    this.readOnly = options.readOnly === true;
+    // While another connection has the file open in WAL mode, its `-wal` file exists. The file may then change at any
+    // moment, so a reader checks it only on its own connection, in the state that this one sees.
+    if (!this.readOnly) checkFile(path);
+    else if (existsSync(path) && !existsSync(`${path}-wal`) && checkFile(path) !== "marked") throw new Error(UNPREPARED_DATABASE_ERROR);
+    this.db = new DatabaseSync(path, { readOnly: this.readOnly });
     try {
+      if (this.readOnly) {
+        this.db.exec(`PRAGMA busy_timeout = ${READER_BUSY_TIMEOUT_MS}`);
+        // The same refusals as below. What is left is a file that only a writing store may create or mark.
+        if (checkDatabase(this.db) !== "marked") throw new Error(UNPREPARED_DATABASE_ERROR);
+        this.bindConfig(options.genesisId ?? null);
+        this.connectIndexer();
+        return;
+      }
       // Again on this connection: another process may have written since, and before the first write of this one.
       checkDatabase(this.db);
       this.db.exec("PRAGMA journal_mode = WAL");
@@ -286,19 +315,52 @@ export class Store {
       this.migrateInscriptionIndex();
       this.bindConfig(options.genesisId ?? null);
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-      this.indexer.setItemSource(
-        (id) => this.readInscription(id),
-        (query) => this.selectInscriptions(query),
-        () => this.inscriptionCount(),
-        (txid, vout) => this.heldAt(txid, vout),
-      );
-      this.indexer.setBodyLoader((id) => this.readBody(id));
+      this.connectIndexer();
       this.loadWritten();
     } catch (error) {
       this.statements.clear();
       this.db.close();
       throw error;
     }
+  }
+
+  /** The indexer reads the rows it does not hold in memory from this store. */
+  private connectIndexer(): void {
+    this.indexer.setItemSource(
+      (id) => this.readInscription(id),
+      (query) => this.selectInscriptions(query),
+      () => this.inscriptionCount(),
+      (txid, vout) => this.heldAt(txid, vout),
+    );
+    this.indexer.setBodyLoader((id) => this.readBody(id));
+  }
+
+  private requireWritable(): void {
+    if (this.readOnly) throw new Error(READ_ONLY_ERROR);
+  }
+
+  /**
+   * Run `read` in one read transaction of a read-only store. Every row it reads, the tip included, comes from the same
+   * committed state, whatever another connection commits before it ends. Snapshots of one store run one after another.
+   * Nothing is kept in memory from one to the next, so a row of an earlier tip cannot show in a later one.
+   *
+   * On a writing store, `read` simply runs: it shares the connection of the writer, and sees an open batch.
+   */
+  snapshot<T>(read: () => T | Promise<T>): Promise<T> {
+    if (!this.readOnly) return Promise.resolve().then(read);
+    const run = async (): Promise<T> => {
+      this.db.exec("BEGIN");
+      try {
+        return await read();
+      } finally {
+        this.indexer.inscriptions.clear();
+        this.indexer.clearHeldCache();
+        this.db.exec("ROLLBACK");
+      }
+    };
+    const result = this.lastSnapshot.then(run);
+    this.lastSnapshot = result.catch(() => undefined);
+    return result;
   }
 
   /** The prepared statement for `text`, prepared on first use. Every query of the store goes through here. */
@@ -345,6 +407,7 @@ export class Store {
         : `this database was built with --genesis ${storedGenesis}${genesis ? `, not ${genesis}` : ""}. Start with the original option, or use a new database file.`);
     }
     if (writes.length === 0) return;
+    this.requireWritable();
     this.db.exec("BEGIN");
     try {
       for (const [key, value] of writes) this.setMeta(key, value);
@@ -362,6 +425,7 @@ export class Store {
    * is adopted. An empty database takes the new height.
    */
   bindActivation(height: number): void {
+    this.requireWritable();
     const stored = this.meta("activation_height");
     if (stored === String(height)) return;
     if (stored !== null && this.tip() !== null) {
@@ -378,8 +442,10 @@ export class Store {
 
   close(): void {
     if (this.closed) return;
-    this.endCommitBatch();
-    this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    if (!this.readOnly) {
+      this.endCommitBatch();
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
     this.statements.clear();
     this.db.close();
     this.closed = true;
@@ -423,6 +489,7 @@ export class Store {
 
   /** Start grouping commits into one SQLite transaction of up to `limit` blocks. */
   startCommitBatch(limit: number = DEFAULT_COMMIT_BATCH): void {
+    this.requireWritable();
     this.flushCommitBatch();
     if (!Number.isInteger(limit) || limit < 1) throw new Error("commit batch must be a positive integer");
     this.batchLimit = limit;
@@ -483,6 +550,7 @@ export class Store {
 
   /** Remember an output that was created before the activation height. Its spend is recorded when the block that spends it is committed. */
   saveOutput(txid: string, vout: number, value: bigint, p2mr?: boolean): void {
+    this.requireWritable();
     this.sql("INSERT OR IGNORE INTO outputs (txid, vout, value, height, p2mr) VALUES (?, ?, ?, -1, ?)").run(txid, vout, value.toString(), p2mr === undefined ? null : Number(p2mr));
   }
 
@@ -510,6 +578,7 @@ export class Store {
 
   /** Apply one block that the caller already checked is the next height. */
   commit(block: ChainBlock): string {
+    this.requireWritable();
     const tip = this.tip();
     if (tip && block.height !== tip.height + 1) throw new Error(`refusing block ${block.height}; tip is ${tip.height}`);
     this.indexer.applyBlock(block);
@@ -558,10 +627,12 @@ export class Store {
 
   /**
    * Drop the tip block and restore the P2MR Inscriptions it changed.
+   * When the write fails, the block stays the tip, in memory as in the database.
    * Throws when the tip is older than the retained undo. Call `resync()` and
    * follow again from the activation height.
    */
   disconnect(): void {
+    this.requireWritable();
     // An uncommitted batch is one atomic unit. A reorg drops the whole batch and starts again from the last written tip.
     if (this.staged.length > 0) {
       this.abortCommitBatch();
@@ -625,6 +696,7 @@ export class Store {
 
   /** Forget chain data so follow() can rebuild from the activation height. */
   resync(): void {
+    this.requireWritable();
     this.abortCommitBatch();
     this.db.exec("BEGIN");
     try {

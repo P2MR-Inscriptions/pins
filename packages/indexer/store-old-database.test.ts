@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { ChainBlock } from "./pins.ts";
-import { INCOMPLETE_DATABASE_ERROR, LEAF_ISSUER_RULE, LEAF_ISSUER_RULE_ERROR, STATE_HASH_RULE, STATE_HASH_RULE_ERROR, Store } from "./store.ts";
+import { INCOMPLETE_DATABASE_ERROR, LEAF_ISSUER_RULE, LEAF_ISSUER_RULE_ERROR, STATE_HASH_RULE, STATE_HASH_RULE_ERROR, Store, UNPREPARED_DATABASE_ERROR } from "./store.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const OLD = readFileSync(join(import.meta.dirname, "fixtures", "index-1.4.0.sql"), "utf8");
@@ -67,12 +67,12 @@ function files(path: string): Record<string, string> {
   return Object.fromEntries(readdirSync(dir).filter((name) => !name.endsWith("-shm")).map((name) => [name, readFileSync(join(dir, name)).toString("base64")]));
 }
 
-/** The file is refused twice with the same message. It keeps every byte, and no file appears beside it. */
+/** The file is refused with the same message each time, by a store that writes and by a read-only one. It keeps every byte, and no file appears beside it. */
 function refused(path: string, message: string | RegExp): void {
   const before = files(path);
   const names = readdirSync(dirname(path));
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    assert.throws(() => new Store(path), typeof message === "string" ? { message } : message);
+  for (const readOnly of [true, false, true, false]) {
+    assert.throws(() => new Store(path, { readOnly }), typeof message === "string" ? { message } : message);
     assert.deepEqual(files(path), before);
     assert.deepEqual(readdirSync(dirname(path)), names);
   }
@@ -325,4 +325,71 @@ test("the store is the only source file that opens a database, so nothing goes a
       .map((name) => join(folder, name)));
   assert.ok(sources.length > 50);
   assert.deepEqual(sources.filter((name) => /node:sqlite/.test(readFileSync(join(ROOT, name), "utf8"))), [join("packages", "indexer", "store.ts")]);
+});
+
+/** A read-only store refuses the file with `message`, which it leaves with the same bytes and no file beside it. */
+function unread(path: string, message: string | RegExp): void {
+  const before = files(path);
+  assert.throws(() => new Store(path, { readOnly: true }), typeof message === "string" ? { message } : message);
+  assert.deepEqual(files(path), before);
+}
+
+test("a read-only store never creates the tables or adds the mark: it refuses a file that a store that writes would take", () => {
+  for (const change of [NO_CHAIN, NO_CHAIN + NO_LEAF_RULE]) {
+    withFile((path) => {
+      sql(path, OLD + change);
+      unread(path, UNPREPARED_DATABASE_ERROR);
+      assert.equal(meta(path).state_hash_rule, undefined);
+      new Store(path).close();
+      new Store(path, { readOnly: true }).close();
+    });
+  }
+  withFile((path) => {
+    writeFileSync(path, "");
+    unread(path, UNPREPARED_DATABASE_ERROR);
+  });
+  withFile((path) => {
+    unread(path, /unable to open database file/);
+    assert.deepEqual(readdirSync(dirname(path)), []);
+  });
+});
+
+test("a read-only store does not change the journal mode, or any byte, of the database it reads", () => {
+  withFile((path) => {
+    const store = new Store(path);
+    store.commit(block(1));
+    store.close();
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA journal_mode = DELETE");
+    db.close();
+    const before = files(path);
+    const reader = new Store(path, { readOnly: true });
+    assert.equal(reader.tip()?.height, 1);
+    reader.close();
+    assert.deepEqual(files(path), before);
+    const after = new DatabaseSync(path, { readOnly: true });
+    try {
+      assert.equal(after.prepare("PRAGMA journal_mode").get()?.journal_mode, "delete");
+    } finally {
+      after.close();
+    }
+  });
+});
+
+test("a read-only store beside an open writer refuses an old database too, from the rows it sees", () => {
+  withFile((path) => {
+    // The writer holds the file open in WAL mode, and removes the mark in the way an older release would lack it.
+    const store = new Store(path);
+    try {
+      store.commit(block(1));
+      new Store(path, { readOnly: true }).close();
+      const db = new DatabaseSync(path);
+      db.exec("DELETE FROM meta WHERE key = 'state_hash_rule'");
+      db.close();
+      unread(path, STATE_HASH_RULE_ERROR);
+      assert.equal(meta(path).state_hash_rule, undefined);
+    } finally {
+      store.close();
+    }
+  });
 });

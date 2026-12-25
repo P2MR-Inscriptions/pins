@@ -48,10 +48,16 @@ export const STATE_HASH_RULE_ERROR = "this database is not marked as written by 
 export const INCOMPLETE_DATABASE_ERROR = "this file is not a complete indexer database: it lacks tables that every indexer database has. Index again into a new database file (--db <new file>). Keep this file; it is not changed.";
 
 /**
- * How long a read-only connection waits for a lock. In WAL mode a reader meets one only for the moment in which
- * another connection recovers or resets the log, so this is a guard and not a wait that is expected.
+ * How long a start, and later a store that writes, waits for a lock of another connection before it fails with
+ * "database is locked". Two starts on one file hold a lock for moments, so this only ends a wait that would not end.
+ */
+const BUSY_TIMEOUT_MS = 30_000;
+/**
+ * The same for a read-only store that is open, which answers requests. In WAL mode a reader meets a lock only for the
+ * moment in which another connection recovers or resets the log.
  */
 const READER_BUSY_TIMEOUT_MS = 1_000;
+const SQLITE_BUSY = 5;
 export const READ_ONLY_ERROR = "this store is read-only";
 export const UNPREPARED_DATABASE_ERROR = "a read-only store needs a database that the indexer has already opened for writing";
 export const ROLLBACK_FAILED_ERROR = "a failed write to the index could not be rolled back, so this store is closed for good. Start the indexer again: it goes on from the last written block.";
@@ -240,13 +246,54 @@ function checkDatabase(db: DatabaseSync): "new" | "unmarked" | "marked" {
  * connection leaves `-wal` and `-shm` files beside a WAL database. Without a WAL to read, `immutable` avoids them.
  */
 function checkFile(path: string): "new" | "unmarked" | "marked" {
-  if (!existsSync(path)) return "new";
-  const pending = ["-wal", "-journal"].some((end) => (statSync(path + end, { throwIfNoEntry: false })?.size ?? 0) > 0);
-  const db = pending ? new DatabaseSync(path, { readOnly: true }) : openQuiet(path);
-  try {
-    return checkDatabase(db);
-  } finally {
-    db.close();
+  const deadline = Date.now() + BUSY_TIMEOUT_MS;
+  for (;;) {
+    const before = fileState(path);
+    if (before === null) return "new";
+    try {
+      const db = before.pending ? waiting(new DatabaseSync(path, { readOnly: true })) : openQuiet(path);
+      try {
+        return checkDatabase(db);
+      } finally {
+        db.close();
+      }
+    } catch (error) {
+      // `immutable` takes no lock. If another start wrote to the file during the read, the read may have mixed old and
+      // new pages, so it says nothing about the file. A file that nobody writes to is refused at once.
+      if (fileState(path)?.stamp === before.stamp || Date.now() >= deadline) throw error;
+    }
+  }
+}
+
+/** The size and the times of a database and of its logs, and whether a log holds anything. Null without a file. */
+function fileState(path: string): { stamp: string; pending: boolean } | null {
+  const [main, ...logs] = ["", "-wal", "-journal"].map((end) => statSync(path + end, { bigint: true, throwIfNoEntry: false }));
+  if (!main) return null;
+  const stamp = [main, ...logs].map((stat) => stat ? `${stat.ino} ${stat.size} ${stat.mtimeNs}` : "none").join(", ");
+  return { stamp, pending: logs.some((stat) => stat !== undefined && stat.size > 0n) };
+}
+
+/** Let a connection wait for a lock during a start. */
+function waiting(db: DatabaseSync): DatabaseSync {
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+  return db;
+}
+
+/**
+ * Switch to WAL mode. SQLite does not apply `busy_timeout` here: the switch reads the file first, and a connection
+ * that already reads gets "database is locked" at once when it asks for the write lock. So the wait is made here.
+ */
+function useWal(db: DatabaseSync): void {
+  const deadline = Date.now() + BUSY_TIMEOUT_MS;
+  for (;;) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL");
+      return;
+    } catch (error) {
+      const code = (error as { errcode?: number }).errcode ?? 0;
+      if ((code & 0xff) !== SQLITE_BUSY || Date.now() >= deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
   }
 }
 
@@ -257,7 +304,7 @@ function openQuiet(path: string): DatabaseSync {
   } catch {
     // Node before 22.15 takes no file URI. A connection that may write removes its side files when it closes, and
     // with no WAL there is nothing for it to move into the database. `query_only` refuses every change.
-    const db = new DatabaseSync(path);
+    const db = waiting(new DatabaseSync(path));
     db.exec("PRAGMA query_only = ON");
     return db;
   }
@@ -297,26 +344,19 @@ export class Store {
     else if (existsSync(path) && !existsSync(`${path}-wal`) && checkFile(path) !== "marked") throw new Error(UNPREPARED_DATABASE_ERROR);
     this.db = new DatabaseSync(path, { readOnly: this.readOnly });
     try {
+      waiting(this.db);
       if (this.readOnly) {
-        this.db.exec(`PRAGMA busy_timeout = ${READER_BUSY_TIMEOUT_MS}`);
         // The same refusals as below. What is left is a file that only a writing store may create or mark.
         if (checkDatabase(this.db) !== "marked") throw new Error(UNPREPARED_DATABASE_ERROR);
         this.bindConfig(options.genesisId ?? null);
         this.connectIndexer();
+        this.db.exec(`PRAGMA busy_timeout = ${READER_BUSY_TIMEOUT_MS}`);
         return;
       }
       // Again on this connection: another process may have written since, and before the first write of this one.
       checkDatabase(this.db);
-      this.db.exec("PRAGMA journal_mode = WAL");
-      if (checkDatabase(this.db) !== "marked") this.markDatabase();
-      // A database without the output-type column gets it. Those rows stay NULL: unknown.
-      const columns = this.db.prepare("PRAGMA table_info(outputs)").all() as { name: string }[];
-      if (!columns.some((column) => column.name === "p2mr")) this.db.exec("ALTER TABLE outputs ADD COLUMN p2mr INTEGER");
-      // A database without the spend column gets it. Its existing outputs stay NULL: unspent, as far as is known, and never pruned.
-      if (!columns.some((column) => column.name === "spent_height")) this.db.exec("ALTER TABLE outputs ADD COLUMN spent_height INTEGER");
-      this.db.exec("CREATE INDEX IF NOT EXISTS outputs_spent ON outputs (spent_height)");
-      this.migrateInscriptionIndex();
-      this.bindConfig(options.genesisId ?? null);
+      useWal(this.db);
+      this.prepare(options.genesisId ?? null);
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
       this.connectIndexer();
       this.loadWritten();
@@ -436,14 +476,7 @@ export class Store {
     }
     if (writes.length === 0) return;
     this.requireWritable();
-    this.db.exec("BEGIN");
-    try {
-      for (const [key, value] of writes) this.setMeta(key, value);
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.rollBack();
-      throw error;
-    }
+    for (const [key, value] of writes) this.setMeta(key, value);
   }
 
   /**
@@ -699,16 +732,30 @@ export class Store {
     return row?.state_hash ?? null;
   }
 
-  /** Create the tables of a new file, or add the marks to a database without blocks, in one transaction. */
-  private markDatabase(): void {
+  /**
+   * Create the tables of a new file, add the marks to a database without blocks, and add what an older database lacks.
+   * One transaction, which takes the write lock before it reads: a second start waits here, then finds it all done.
+   */
+  private prepare(genesisId: string | null): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      if (checkDatabase(this.db) === "new") {
+      const found = checkDatabase(this.db);
+      if (found === "new") {
         this.db.exec(SCHEMA);
         this.setMeta("schema", "1");
       }
-      this.setMeta("leaf_issuer_rule", LEAF_ISSUER_RULE);
-      this.setMeta("state_hash_rule", STATE_HASH_RULE);
+      if (found !== "marked") {
+        this.setMeta("leaf_issuer_rule", LEAF_ISSUER_RULE);
+        this.setMeta("state_hash_rule", STATE_HASH_RULE);
+      }
+      // A database without the output-type column gets it. Those rows stay NULL: unknown.
+      const columns = this.db.prepare("PRAGMA table_info(outputs)").all() as { name: string }[];
+      if (!columns.some((column) => column.name === "p2mr")) this.db.exec("ALTER TABLE outputs ADD COLUMN p2mr INTEGER");
+      // A database without the spend column gets it. Its existing outputs stay NULL: unspent, as far as is known, and never pruned.
+      if (!columns.some((column) => column.name === "spent_height")) this.db.exec("ALTER TABLE outputs ADD COLUMN spent_height INTEGER");
+      this.db.exec("CREATE INDEX IF NOT EXISTS outputs_spent ON outputs (spent_height)");
+      this.migrateInscriptionIndex();
+      this.bindConfig(genesisId);
       this.db.exec("COMMIT");
     } catch (error) {
       this.rollBack();
@@ -831,25 +878,18 @@ export class Store {
       WHERE id = ?
     `);
     const batch = this.sql("SELECT id, payload, metadata FROM inscriptions WHERE state_line IS NULL LIMIT 1000");
-    this.db.exec("BEGIN");
-    try {
-      for (;;) {
-        const rows = batch.all() as { id: string; payload: string; metadata: Uint8Array | null }[];
-        if (rows.length === 0) break;
-        for (const row of rows) {
-          const item = thaw(JSON.parse(row.payload) as Payload, row.metadata ? new Uint8Array(row.metadata) : null);
-          const idx = indexFields(item);
-          update.run(
-            idx.owner_address, idx.loc_state, idx.loc_txid, idx.loc_vout, idx.loc_offset,
-            idx.leaf_issuer, idx.content_type, idx.created_height, idx.created_index, idx.n, idx.state_line,
-            item.id,
-          );
-        }
+    for (;;) {
+      const rows = batch.all() as { id: string; payload: string; metadata: Uint8Array | null }[];
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        const item = thaw(JSON.parse(row.payload) as Payload, row.metadata ? new Uint8Array(row.metadata) : null);
+        const idx = indexFields(item);
+        update.run(
+          idx.owner_address, idx.loc_state, idx.loc_txid, idx.loc_vout, idx.loc_offset,
+          idx.leaf_issuer, idx.content_type, idx.created_height, idx.created_index, idx.n, idx.state_line,
+          item.id,
+        );
       }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
     }
   }
 

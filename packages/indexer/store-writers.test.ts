@@ -106,6 +106,30 @@ test("a second writer that missed a block is refused each time, and the stored s
   });
 });
 
+test("nobody can write between the check of the tip and the end of the write", () => {
+  withFolder((path, control) => {
+    const hashes = control([...start, third]);
+    withTwo(path, start, (one) => {
+      const other = new DatabaseSync(path);
+      const apply = one.indexer.applyBlock.bind(one.indexer);
+      let tried = 0;
+      // The tip is checked and the block is not applied yet: a write of another connection has to fail here.
+      one.indexer.applyBlock = (item) => {
+        tried += 1;
+        assert.throws(() => other.exec("INSERT INTO blocks (height, hash, state_hash) VALUES (3, 'x', 'y')"), /database is locked/);
+        apply(item);
+      };
+      try {
+        assert.equal(one.commit(third), hashes[2]);
+        assert.equal(tried, 1);
+      } finally {
+        other.close();
+      }
+    });
+    assert.deepEqual(rows(path), expected([...start, third], hashes));
+  });
+});
+
 test("a second writer opened again goes on from the file, with the right state hash", () => {
   withFolder((path, control) => {
     const hashes = control([...start, third, fourth]);

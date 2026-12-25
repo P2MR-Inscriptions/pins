@@ -26,6 +26,12 @@ export default tseslint.config(
     },
   },
   {
+    // A name of the indexer that hides an outer one is an error: a hidden tip key once kept an answer past its tip.
+    files: ["packages/indexer/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: { "@typescript-eslint/no-shadow": "error" },
+  },
+  {
     // The pages of the explorer run in a browser.
     files: ["explorer/public/**/*.js"],
     languageOptions: { globals: globals.browser },

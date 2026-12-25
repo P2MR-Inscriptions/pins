@@ -239,8 +239,7 @@ export class Store {
         (txid, vout) => this.heldAt(txid, vout),
       );
       this.indexer.setBodyLoader((id) => this.readBody(id));
-      this.loadIndex();
-      this.indexer.installUndo(this.readUndo());
+      this.loadWritten();
     } catch (error) {
       this.statements.clear();
       this.db.close();
@@ -385,24 +384,47 @@ export class Store {
   flushCommitBatch(): void {
     if (this.closed || !this.batchOpen) return;
     this.db.exec("COMMIT");
-    for (const item of this.staged) {
+    // From here the blocks are written: an error below must not be answered with a ROLLBACK.
+    const written = this.staged;
+    this.batchOpen = false;
+    this.staged = [];
+    for (const item of written) {
       for (const id of item.created) this.indexer.releaseBody(id);
     }
     this.indexer.trimUndo(this.undoDepth);
     this.evictWorkingSet();
-    this.batchOpen = false;
-    this.staged = [];
   }
 
-  /** Drop an open batch from memory and from the uncommitted transaction. */
+  /** Drop an open batch from memory and from the uncommitted transaction. The store is at its last written block again. */
   abortCommitBatch(): void {
     if (this.closed || !this.batchOpen) return;
-    this.db.exec("ROLLBACK");
-    for (const item of [...this.staged].reverse()) {
-      if (this.indexer.lastUndo()?.hash === item.hash) this.indexer.disconnectTip(item.hash);
+    this.restoreWritten();
+  }
+
+  /**
+   * Go back to what the database holds: drop the open transaction, if there is one, and load the memory state again
+   * the way a new store does. Undoing the blocks one by one is not enough: the block that failed may be on top of
+   * them, and the state hash lines of the P2MR Inscriptions they created would stay.
+   */
+  private restoreWritten(): void {
+    if (this.batchOpen) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch (error) {
+        // On some errors (a full disk, an I/O error) SQLite has already rolled the transaction back by itself.
+        if (!(error instanceof Error && error.message.includes("no transaction is active"))) throw error;
+      }
     }
     this.batchOpen = false;
     this.staged = [];
+    this.loadWritten();
+  }
+
+  /** Load the memory state from the database: the next number, the undo entries and the state hash lines. */
+  private loadWritten(): void {
+    this.hashLinesReady = false;
+    this.loadIndex();
+    this.indexer.installUndo(this.readUndo());
   }
 
   /** Remember an output that was created before the activation height. Its spend is recorded when the block that spends it is committed. */
@@ -437,11 +459,12 @@ export class Store {
     const tip = this.tip();
     if (tip && block.height !== tip.height + 1) throw new Error(`refusing block ${block.height}; tip is ${tip.height}`);
     this.indexer.applyBlock(block);
-    const undo = this.indexer.lastUndo();
-    if (!undo) throw new Error("applyBlock did not record undo");
-    this.ensureHashLines();
-    const digest = stateHash(this.indexer, block);
+    let digest: string;
     try {
+      const undo = this.indexer.lastUndo();
+      if (!undo) throw new Error("applyBlock did not record undo");
+      this.ensureHashLines();
+      digest = stateHash(this.indexer, block);
       if (!this.batchOpen) {
         this.db.exec("BEGIN");
         this.batchOpen = true;
@@ -473,8 +496,7 @@ export class Store {
       this.staged.push({ height: block.height, hash: block.hash, stateHash: digest, created: undo.created });
       if (this.staged.length >= this.batchLimit) this.flushCommitBatch();
     } catch (error) {
-      this.abortCommitBatch();
-      if (this.indexer.lastUndo()?.hash === block.hash) this.indexer.disconnectTip(block.hash);
+      this.restoreWritten();
       throw error;
     }
     return digest;

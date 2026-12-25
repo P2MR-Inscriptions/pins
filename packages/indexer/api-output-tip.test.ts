@@ -110,6 +110,35 @@ test("polling one output across the block that spends it shows it spent and empt
   });
 });
 
+test("reading outputs does not drop the collection view or a list that is kept for the same tip", async () => {
+  await withStore(async (store) => {
+    store.commit(block("b", 2, reveal));
+    const api = await startApi(store, 0, "regtest");
+    const read = async (path: string) => {
+      const response = await fetch(`${api.url}${path}`);
+      assert.equal(response.status, 200, path);
+      await response.arrayBuffer();
+    };
+    try {
+      await read("/collection");
+      await read("/inscriptions");
+      assert.deepEqual(api.cacheStats(), { hits: 0, misses: 2 });
+      // Each output is computed once. The view and the list are still there after both.
+      await read(`/output/${OUTPUT}`);
+      await read(`/output/${T("coinbase b")}:0`);
+      assert.deepEqual(api.cacheStats(), { hits: 0, misses: 4 });
+      for (const path of ["/collection", "/pieces", "/pieces?offset=1&limit=1", "/inscriptions", `/output/${OUTPUT}`, "/collection", `/output/${T("coinbase b")}:0`]) await read(path);
+      assert.deepEqual(api.cacheStats(), { hits: 7, misses: 4 });
+      // The next tip drops all of them.
+      store.commit(block("c", 3, send));
+      for (const path of ["/collection", "/inscriptions", `/output/${OUTPUT}`, `/output/${T("coinbase b")}:0`, "/pieces"]) await read(path);
+      assert.deepEqual(api.cacheStats(), { hits: 8, misses: 8 });
+    } finally {
+      await api.close();
+    }
+  });
+});
+
 test("every route whose answer is kept gives, at each tip, the answer a server that kept nothing gives", async () => {
   const routes = [
     `/output/${OUTPUT}`,

@@ -364,14 +364,21 @@ function recordOf(item: Inscription): Record<string, unknown> | null {
   }
 }
 
-/** The issuer's P2MR Inscriptions after the genesis whose field 5 is a map of three keys (`0xa3`), in chain order. */
-function recordCandidates(indexer: Indexer, genesis: Genesis): Inscription[] {
+/**
+ * The issuer's P2MR Inscriptions after the genesis, in chain order. In a store this reads and parses every item of the
+ * collection, so a view asks for it once and each of its parts uses that one list.
+ */
+function issuedAfter(indexer: Indexer, genesis: Genesis): Inscription[] {
   return indexer.select({
     leafIssuer: genesis.issuer,
-    hasMetadata: true,
     after: { createdHeight: genesis.inscription.createdHeight, createdIndex: genesis.inscription.createdIndex, n: genesis.inscription.n },
     order: "created",
-  }).filter((item) => item.metadata?.[0] === 0xa3);
+  });
+}
+
+/** Those whose field 5 is a map of three keys (`0xa3`). */
+function recordCandidates(issued: readonly Inscription[]): Inscription[] {
+  return issued.filter((item) => item.metadata?.[0] === 0xa3);
 }
 
 function bytes32(value: unknown): Buffer | null {
@@ -383,9 +390,9 @@ function bytes32(value: unknown): Buffer | null {
  * field 5 `{ schema: "pins-sale-reveal/1", root, sale_secret }` with `root` the genesis root
  * and `SHA256(sale_secret)` equal to `sale_commitment`. The first one in chain order counts.
  */
-function saleRevealOf(indexer: Indexer, genesis: Genesis): { inscription: Inscription; secret: Buffer } | null {
+function saleRevealOf(records: readonly Inscription[], genesis: Genesis): { inscription: Inscription; secret: Buffer } | null {
   if (!genesis.saleCommitment) return null;
-  for (const item of recordCandidates(indexer, genesis)) {
+  for (const item of records) {
     const record = recordOf(item);
     if (!record || Object.keys(record).join(",") !== "schema,root,sale_secret" || record.schema !== SALE_REVEAL_SCHEMA) continue;
     const root = bytes32(record.root);
@@ -401,8 +408,8 @@ function saleRevealOf(indexer: Indexer, genesis: Genesis): { inscription: Inscri
  * has field 5 `{ schema: "pins-close/1", root, count }` with `root` the genesis root and `count`
  * the supply. The first one in chain order counts. No P2MR Inscription after it is an item.
  */
-function closingOf(indexer: Indexer, genesis: Genesis): Inscription | null {
-  for (const item of recordCandidates(indexer, genesis)) {
+function closingOf(records: readonly Inscription[], genesis: Genesis): Inscription | null {
+  for (const item of records) {
     const record = recordOf(item);
     if (!record || Object.keys(record).join(",") !== "schema,root,count" || record.schema !== CLOSE_SCHEMA) continue;
     const root = bytes32(record.root);
@@ -417,7 +424,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function isTrait(value: unknown): value is { trait_type: string; value: string } {
+type Trait = { trait_type: string; value: string };
+
+function isTrait(value: unknown): value is Trait {
   return isRecord(value) && typeof value.trait_type === "string" && typeof value.value === "string";
 }
 
@@ -426,7 +435,7 @@ function isTrait(value: unknown): value is { trait_type: string; value: string }
  * PINS-5 §9 rule 4 needs a text `meta.name`, and PINS-4 §3 gives attributes as text pairs.
  * A P2MR Inscription without them is not an item of the collection and affects no other one.
  */
-function metaOf(item: Inscription): { name?: string; attributes?: { trait_type: string; value: string }[] } | null {
+function metaOf(item: Inscription): { name?: string; attributes?: Trait[]; traits: Trait[] } | null {
   if (!item.metadata) return null;
   let decoded: unknown;
   try {
@@ -439,52 +448,116 @@ function metaOf(item: Inscription): { name?: string; attributes?: { trait_type: 
   return {
     name: typeof meta.name === "string" ? meta.name : undefined,
     attributes: Array.isArray(meta.attributes) && meta.attributes.every(isTrait) ? meta.attributes : undefined,
+    traits: traitsOf(decoded),
   };
 }
 
-export async function collectionView(indexer: Indexer, cursor: ChainCursor, profile?: CollectionProfile | null): Promise<CollectionView> {
-  const base = { sale: "waiting_for_wallet" as const, saleNote: SALE_NOTE };
+/** An item of the collection, or its empty place. What the height of the tip decides is not here. */
+type CollectedPiece = Pick<PieceView, "number" | "inscriptionId" | "location" | "ownerAddress" | "ownerScript" | "contentType"> & { locationHeight: number };
+
+/**
+ * All that a view takes from the P2MR Inscriptions. It is the same at every tip that has the same ones in the same
+ * places, so it can be kept while the chain grows without touching them.
+ */
+export type CollectedItems = {
+  genesis: Genesis;
+  leafListId: string | undefined;
+  closingId: string | undefined;
+  secret: Buffer | null;
+  price: ReturnType<typeof firstValidPrice>;
+  pieces: CollectedPiece[];
+  /** The attributes that `/pieces` shows, by P2MR Inscription. They come from field 5, which never changes. */
+  attributes: ReadonlyMap<string, readonly Trait[]>;
+  /** Read only for a reserve that can be selected. */
+  traits: { id: number; attributes: Trait[] }[];
+};
+
+function reserveModeOf(genesis: Genesis, profile?: CollectionProfile | null): "none" | "declared" | "configured" {
+  return genesis.reserve ? "declared" : matchesProfile(genesis, profile) ? "configured" : "none";
+}
+
+/** Read and check every P2MR Inscription of the collection. Null when there is no genesis. */
+export function collectItems(indexer: Indexer, profile?: CollectionProfile | null): CollectedItems | null {
   const genesis = genesisOf(indexer);
-  if (!genesis) return { status: "absent", ...base };
+  if (!genesis) return null;
   const leafList = leafListOf(indexer, genesis);
-  const seed = saleRevealOf(indexer, genesis);
-  const closing = closingOf(indexer, genesis);
-  // The leaf list is the one body this view reads. An item is checked by the digest of its body, not by the body.
+  const issued = issuedAfter(indexer, genesis);
+  const records = recordCandidates(issued);
+  const seed = saleRevealOf(records, genesis);
+  const closing = closingOf(records, genesis);
+  // The leaf list is the one body this reads. An item is checked by the digest of its body, not by the body.
   const leafListBytes = leafList ? indexer.bodyOf(leafList.id) : undefined;
-  const claimed = new Map<number, Inscription>();
-  const candidates = indexer.select({
-    leafIssuer: genesis.issuer,
-    after: { createdHeight: genesis.inscription.createdHeight, createdIndex: genesis.inscription.createdIndex, n: genesis.inscription.n },
-    before: closing ? { createdHeight: closing.createdHeight, createdIndex: closing.createdIndex, n: closing.n } : undefined,
-    order: "created",
-  }).filter((item) => item !== genesis.inscription && item !== leafList);
+  const claimed = new Map<number, { item: Inscription; meta: NonNullable<ReturnType<typeof metaOf>> }>();
+  // The list is in chain order, so what comes before the closing one is what was made before it.
+  const candidates = (closing ? issued.slice(0, issued.indexOf(closing)) : issued)
+    .filter((item) => item !== genesis.inscription && item !== leafList);
   for (const item of candidates) {
     const meta = metaOf(item);
     if (!meta?.name?.startsWith(genesis.namePrefix)) continue;
     const number = Number(meta.name.slice(genesis.namePrefix.length));
     if (!Number.isInteger(number) || claimed.has(number)) continue;
-    if (!(genesis.version === 2 ? authenticV2(genesis, leafListBytes, item, number) : authentic(genesis, leafListBytes, item, number))) continue;
-    claimed.set(number, item);
+    if (!(genesis.version === 2 ? authenticV2 : authentic)(genesis, leafListBytes, item, meta.name, number)) continue;
+    claimed.set(number, { item, meta });
   }
-  const pieces: PieceView[] = [];
+  const readTraits = seed !== null && reserveModeOf(genesis, profile) !== "none";
+  const pieces: CollectedPiece[] = [];
+  const attributes = new Map<string, readonly Trait[]>();
+  const traits: CollectedItems["traits"] = [];
   for (let number = genesis.first; number < genesis.first + genesis.supply; number += 1) {
-    const match = claimed.get(number) ?? null;
-    const confirmations = match ? Math.max(0, cursor.tipHeight - match.locationHeight + 1) : 0;
+    const found = claimed.get(number);
+    const match = found?.item;
     pieces.push({
       number,
       inscriptionId: match?.id ?? null,
-      authentic: Boolean(match),
-      reason: match ? "ok" : "no authentic P2MR Inscription",
-      status: "unassigned",
       location: publicLocation(match?.location ?? null),
       ownerAddress: match?.ownerAddress ?? "",
       ownerScript: match?.ownerScript ?? "",
-      confirmations,
-      final: confirmations >= CONFIRMATIONS_FINAL,
+      locationHeight: match?.locationHeight ?? 0,
       ...(genesis.version === 2 && match ? { contentType: match.contentType } : {}),
     });
+    if (found) attributes.set(found.item.id, found.meta.traits);
+    if (readTraits && found?.meta.attributes) traits.push({ id: number, attributes: found.meta.attributes });
   }
-  const reserveMode = genesis.reserve ? "declared" as const : matchesProfile(genesis, profile) ? "configured" as const : "none" as const;
+  return {
+    genesis,
+    leafListId: leafList?.id,
+    closingId: closing?.id,
+    secret: seed?.secret ?? null,
+    // A price opens a sale. A genesis that declares none has nothing to open, so none is read.
+    price: genesis.saleCommitment ? firstValidPrice(issued, genesis.inscription.id, genesis.issuer, indexer.priceSchema) : null,
+    pieces,
+    attributes,
+    traits,
+  };
+}
+
+export async function collectionView(indexer: Indexer, cursor: ChainCursor, profile?: CollectionProfile | null): Promise<CollectionView> {
+  return viewOfItems(collectItems(indexer, profile), cursor, profile);
+}
+
+/** The view of collected items at a tip. The items are not changed: they can be of an earlier tip and serve a later one. */
+export async function viewOfItems(items: CollectedItems | null, cursor: ChainCursor, profile?: CollectionProfile | null): Promise<CollectionView> {
+  const base = { sale: "waiting_for_wallet" as const, saleNote: SALE_NOTE };
+  if (!items) return { status: "absent", ...base };
+  const { genesis, secret, price, traits } = items;
+  const pieces = items.pieces.map((piece): PieceView => {
+    const present = piece.inscriptionId !== null;
+    const confirmations = present ? Math.max(0, cursor.tipHeight - piece.locationHeight + 1) : 0;
+    return {
+      number: piece.number,
+      inscriptionId: piece.inscriptionId,
+      authentic: present,
+      reason: present ? "ok" : "no authentic P2MR Inscription",
+      status: "unassigned",
+      location: piece.location,
+      ownerAddress: piece.ownerAddress,
+      ownerScript: piece.ownerScript,
+      confirmations,
+      final: confirmations >= CONFIRMATIONS_FINAL,
+      ...(piece.contentType === undefined ? {} : { contentType: piece.contentType }),
+    };
+  });
+  const reserveMode = reserveModeOf(genesis, profile);
   let reserveVerified: boolean | null = null;
   let reserveReason: string | undefined;
   let order: number[] | null = null;
@@ -497,26 +570,20 @@ export async function collectionView(indexer: Indexer, cursor: ChainCursor, prof
   let saleIds: number[] | null;
   if (!genesis.saleCommitment) {
     saleIds = null;
-  } else if (!seed) {
+  } else if (!secret) {
     saleIds = null;
   } else if (reserveMode === "none") {
     saleIds = pieces.map((piece) => piece.number);
     reserveVerified = null;
   } else {
     const reserve = await reserveModule();
-    const traits = pieces.flatMap((piece) => {
-      const item = piece.inscriptionId ? indexer.get(piece.inscriptionId) : undefined;
-      const meta = item ? metaOf(item) : null;
-      if (!meta?.attributes) return [];
-      return [{ id: piece.number, attributes: meta.attributes }];
-    });
     // A short quota must not make /collection fail (HTTP 500). The genesis is
     // still valid. Report the failure on the view and keep serving pieces.
     const groups = reserveMode === "declared" && genesis.reserve
       ? { groups: genesis.reserve.groups, extra: genesis.reserve.extra }
       : { groups: profile!.reserveGroups, extra: profile!.reserveExtra };
     try {
-      const selected = reserve.selectReserve(traits, seed.secret, groups);
+      const selected = reserve.selectReserve(traits, secret, groups);
       const expectedCount = reserveMode === "configured"
         ? profile!.reserveCount
         : genesis.reserve!.groups.reduce((sum, group) => sum + group.count, 0) + genesis.reserve!.extra;
@@ -534,14 +601,14 @@ export async function collectionView(indexer: Indexer, cursor: ChainCursor, prof
       saleIds = null;
     }
   }
-  if (genesis.saleCommitment && seed && saleIds) {
+  if (genesis.saleCommitment && secret && saleIds) {
     if (!orderBlockHash) {
       orderPendingReason = `block ${orderBlockHeight} (genesis height + 6) is not indexed`;
     } else if (cursor.tipHeight - orderBlockHeight + 1 < CONFIRMATIONS_FINAL) {
       orderPendingReason = `block ${orderBlockHeight} is indexed but not final`;
     } else {
       const reserve = await reserveModule();
-      const mixed = reserve.saleSeed(seed.secret, internalBlockHash(orderBlockHash));
+      const mixed = reserve.saleSeed(secret, internalBlockHash(orderBlockHash));
       order = reserve.saleOrder(saleIds, mixed);
       orderVerified = true;
       orderStatus = "ready";
@@ -549,19 +616,6 @@ export async function collectionView(indexer: Indexer, cursor: ChainCursor, prof
       if (reserveMode === "none") for (const piece of pieces) piece.status = "sale";
     }
   }
-  // A price opens a sale. A genesis that declares none has nothing to open, so none is read.
-  const price = genesis.saleCommitment
-    ? firstValidPrice(
-      indexer.select({
-        leafIssuer: genesis.issuer,
-        after: { createdHeight: genesis.inscription.createdHeight, createdIndex: genesis.inscription.createdIndex, n: genesis.inscription.n },
-        order: "created",
-      }),
-      genesis.inscription.id,
-      genesis.issuer,
-      indexer.priceSchema,
-    )
-    : null;
   return {
     status: "present",
     ...base,
@@ -578,9 +632,9 @@ export async function collectionView(indexer: Indexer, cursor: ChainCursor, prof
     root: genesis.root,
     issuer: genesis.issuer,
     ...(genesis.version === 2 ? { schema: COLLECTION_SCHEMA_V2 } : { itemType: genesis.itemType }),
-    leafListId: leafList?.id,
-    closingId: closing?.id,
-    seedRevealed: Boolean(seed),
+    leafListId: items.leafListId,
+    closingId: items.closingId,
+    seedRevealed: Boolean(secret),
     reserveMode,
     reserveVerified,
     reserveReason,
@@ -594,12 +648,11 @@ export async function collectionView(indexer: Indexer, cursor: ChainCursor, prof
   };
 }
 
-function authentic(genesis: Genesis, leafList: Uint8Array | undefined, item: Inscription, number: number): boolean {
+function authentic(genesis: Genesis, leafList: Uint8Array | undefined, item: Inscription, name: string, number: number): boolean {
   if (item.leafIssuer !== genesis.issuer) return false;
   if (!hasContentType(item, genesis.itemType)) return false;
   if (item.flags.includes("reinscription") || item.flags.includes("opaque")) return false;
-  const meta = metaOf(item);
-  if (!meta || meta.name !== `${genesis.namePrefix}${number}`) return false;
+  if (name !== `${genesis.namePrefix}${number}`) return false;
   if (!item.metadata || !leafList) return false;
   // leaf = SHA256(u32be(number) || SHA256(body) || SHA256(field 5)): the stored body digest is the middle term.
   const leaf = leafFromDigests(number, Buffer.from(item.bodySha256, "hex"), createHash("sha256").update(item.metadata).digest());
@@ -614,15 +667,14 @@ function authentic(genesis: Genesis, leafList: Uint8Array | undefined, item: Ins
  * `content_encoding` (tag 9) and no `delegate` (tag 11), because the leaf does not commit them. The
  * leaf commits the raw bytes of field 1 (PINS-5 §5.4), so no content type is compared with a setting.
  */
-function authenticV2(genesis: Genesis, leafList: Uint8Array | undefined, item: Inscription, number: number): boolean {
+function authenticV2(genesis: Genesis, leafList: Uint8Array | undefined, item: Inscription, name: string, number: number): boolean {
   if (item.leafIssuer !== genesis.issuer) return false;
   if (item.flags.includes("reinscription") || item.flags.includes("opaque") || item.flags.includes("duplicate_field")) return false;
   if (!item.fields.some((entry) => entry.tag === 1)) return false;
   if (item.fields.some((entry) => entry.tag === 9 || entry.tag === 11)) return false;
   const contentType = contentTypeBytes(item);
   if (contentType.length === 0) return false;
-  const meta = metaOf(item);
-  if (!meta || meta.name !== `${genesis.namePrefix}${number}`) return false;
+  if (name !== `${genesis.namePrefix}${number}`) return false;
   if (!item.metadata || !leafList) return false;
   const offset = (number - genesis.first) * 32;
   if (number > 0xffffffff || offset < 0 || offset + 32 > leafList.length) return false;
@@ -646,12 +698,16 @@ export function piecePage(pieces: PieceView[], offset: number, limit: number, au
   return { total: source.length, offset, limit, pieces: source.slice(offset, offset + limit) };
 }
 
-export function traitsFromMetadata(metadata: Uint8Array | undefined): { trait_type: string; value: string }[] {
+/** The attributes in a decoded field 5. A row that is not a pair of texts is left out, and any other shape has none. */
+function traitsOf(decoded: unknown): Trait[] {
+  const rows = isRecord(decoded) && isRecord(decoded.meta) ? decoded.meta.attributes : undefined;
+  return Array.isArray(rows) ? rows.filter(isTrait) : [];
+}
+
+export function traitsFromMetadata(metadata: Uint8Array | undefined): Trait[] {
   if (!metadata) return [];
   try {
-    const decoded = decodeCbor(metadata) as { meta?: { attributes?: { trait_type: string; value: string }[] } };
-    const rows = decoded.meta?.attributes ?? [];
-    return rows.filter((row) => typeof row?.trait_type === "string" && typeof row?.value === "string");
+    return traitsOf(decodeCbor(metadata));
   } catch {
     return [];
   }

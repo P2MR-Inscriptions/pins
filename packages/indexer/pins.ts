@@ -344,7 +344,10 @@ export class Indexer {
     this.restore(last);
   }
 
-  /** Put back what an undo record says a block changed: remove what it created, restore what it moved. */
+  /**
+   * Put back what an undo record says a block changed: remove what it created, restore what it moved. A P2MR Inscription
+   * that the block created and moved is in both lists. It was not there before the block, so it is only removed.
+   */
   private restore(entry: { created: string[]; prior: UndoEntry["prior"] }): void {
     for (const id of entry.created) {
       const item = this.get(id);
@@ -352,7 +355,10 @@ export class Indexer {
       this.inscriptions.delete(id);
       this.nextNumber -= 1;
     }
+    const created = new Set(entry.created);
     for (const row of entry.prior) {
+      // A store still has the row of a created one here, so `get` would bring it back.
+      if (created.has(row.id)) continue;
       const item = this.get(row.id);
       if (!item) continue;
       if (item.location.state === "located") this.removeHeld(item.location, row.id);

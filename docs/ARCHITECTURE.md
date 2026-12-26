@@ -25,7 +25,7 @@ The read side is the indexer, and everything on top of it reads its API:
 
 ```mermaid
 flowchart LR
-  node[("Qbit Core<br/>node")] -->|"getblock"| chain["chain.ts<br/>block to facts"] --> rules["pins.ts<br/>the rules engine"] --> store[("store.ts<br/>SQLite, undo log")] --> api["api.ts<br/>read-only HTTP"]
+  node[("Qbit Core<br/>node")] -->|"getblock"| chain["chain.ts<br/>block to facts"] --> rules["pins.ts<br/>the rules engine"] --> store[("store.ts<br/>SQLite, undo log")] -->|"committed tips"| api["api.ts<br/>read-only HTTP"]
   rules --> hash["hash.ts<br/>stateHash"]
   store --> view["collection.ts<br/>authenticity, reserve,<br/>sale, price"] --> api
   api --> explorer["explorer/"]
@@ -54,7 +54,8 @@ This is the code that decides every result on the chain. The `stateHash` depends
 5. **`collection.ts`.** Derived views over the numbered P2MR Inscriptions: the genesis, the leaf list, authenticity against the Merkle root (PINS-5), the reserve, the sale order and the price. They are not part of the digest.
 6. **`store.ts`.** SQLite through `node:sqlite`. Tables: `meta` (network, marker, schema, activation, genesis, and the rules its leaf issuers and state hashes were stored with), `blocks` (height, hash, previous hash and the `stateHash` of each block), `undo` (the last 1,000 blocks), `outputs` and `inscriptions`. A deeper reorg than the undo log throws.
 7. **`hash.ts`.** The state hash of PINS-2 §4.4: one line for the tip block and one line per P2MR Inscription.
-8. **`api.ts`, `tip-cache.ts`, `paging.ts`.** The read-only HTTP API on `127.0.0.1`, the cache that lasts until the tip changes, and the `offset` and `limit` rule of the lists ([API](indexer/API.md)).
+8. **`api.ts`, `tip-cache.ts`, `paging.ts`.** The read-only HTTP API on `127.0.0.1`, the cache that lasts until the tip changes, and the `offset` and `limit` rule of the lists ([API](indexer/API.md)). Every answer is made in one read transaction of a read-only store.
+9. **`service.ts`, `sync-worker.ts`, `collection-worker.ts`.** The process: one thread writes, one answers the routes that need the collection view, and the main one listens and answers the rest. They share the database file and nothing else, so a tip is visible only once it is committed ([API](indexer/API.md#reads-while-a-block-is-indexed)). These files are for Node only, and nothing of the rules is in them.
 
 `packages/protocol/{merkle,reserve,profile}.mjs`, `packages/collection/canonical.mjs` and `scripts/vectors.ts` are also in the path. [CONTRIBUTING.md](../CONTRIBUTING.md#changing-the-indexing-path) lists the files.
 

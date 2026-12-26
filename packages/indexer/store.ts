@@ -15,6 +15,11 @@
  * from 1.5.0).
  * A database that is opened with other values is refused, because its rows
  * would be read under rules they were not built under.
+ *
+ * One store writes: it holds the only read-write connection. Any number of read-only stores (`readOnly: true`) may be
+ * open on the same file, in the same process or thread or in others. The file is in WAL mode, so a reader sees the last
+ * commit made before its transaction began, and neither waits for the writer nor makes it wait. An open batch is
+ * private to the connection that writes it: no reader can see a block of it before its COMMIT.
  */
 import { existsSync, statSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
@@ -41,6 +46,22 @@ export const LEAF_ISSUER_RULE_ERROR = "this database was written by indexer 1.2.
 export const STATE_HASH_RULE = "pins-1.5.0";
 export const STATE_HASH_RULE_ERROR = "this database is not marked as written by indexer 1.5.0 or later. Indexer 1.4.0 or earlier could store a wrong stateHash after a reorg during a catch-up, so its stored state hashes cannot be trusted. Index again into a new database file (--db <new file>), from the activation height. Keep the old file; it is not changed.";
 export const INCOMPLETE_DATABASE_ERROR = "this file is not a complete indexer database: it lacks tables that every indexer database has. Index again into a new database file (--db <new file>). Keep this file; it is not changed.";
+
+/**
+ * How long a start, and later a store that writes, waits for a lock of another connection before it fails with
+ * "database is locked". Two starts on one file hold a lock for moments, so this only ends a wait that would not end.
+ */
+const BUSY_TIMEOUT_MS = 30_000;
+/**
+ * The same for a read-only store that is open, which answers requests. In WAL mode a reader meets a lock only for the
+ * moment in which another connection recovers or resets the log.
+ */
+const READER_BUSY_TIMEOUT_MS = 1_000;
+const SQLITE_BUSY = 5;
+export const OTHER_WRITER_ERROR = "another process has written to this database since this indexer last did. Run one indexer on a database file: stop the others, then start one again.";
+export const READ_ONLY_ERROR = "this store is read-only";
+export const UNPREPARED_DATABASE_ERROR = "a read-only store needs a database that the indexer has already opened for writing";
+export const ROLLBACK_FAILED_ERROR = "a failed write to the index could not be rolled back, so this store is closed for good. Start the indexer again: it goes on from the last written block.";
 
 /** Blocks written in one SQLite transaction during catch-up. */
 export const DEFAULT_COMMIT_BATCH = 64;
@@ -225,14 +246,55 @@ function checkDatabase(db: DatabaseSync): "new" | "unmarked" | "marked" {
  * Check a file before it is opened for writing, so a file that is refused keeps every byte. A plain read-only
  * connection leaves `-wal` and `-shm` files beside a WAL database. Without a WAL to read, `immutable` avoids them.
  */
-function checkFile(path: string): void {
-  if (!existsSync(path)) return;
-  const pending = ["-wal", "-journal"].some((end) => (statSync(path + end, { throwIfNoEntry: false })?.size ?? 0) > 0);
-  const db = pending ? new DatabaseSync(path, { readOnly: true }) : openQuiet(path);
-  try {
-    checkDatabase(db);
-  } finally {
-    db.close();
+function checkFile(path: string): "new" | "unmarked" | "marked" {
+  const deadline = Date.now() + BUSY_TIMEOUT_MS;
+  for (;;) {
+    const before = fileState(path);
+    if (before === null) return "new";
+    try {
+      const db = before.pending ? waiting(new DatabaseSync(path, { readOnly: true })) : openQuiet(path);
+      try {
+        return checkDatabase(db);
+      } finally {
+        db.close();
+      }
+    } catch (error) {
+      // `immutable` takes no lock. If another start wrote to the file during the read, the read may have mixed old and
+      // new pages, so it says nothing about the file. A file that nobody writes to is refused at once.
+      if (fileState(path)?.stamp === before.stamp || Date.now() >= deadline) throw error;
+    }
+  }
+}
+
+/** The size and the times of a database and of its logs, and whether a log holds anything. Null without a file. */
+function fileState(path: string): { stamp: string; pending: boolean } | null {
+  const [main, ...logs] = ["", "-wal", "-journal"].map((end) => statSync(path + end, { bigint: true, throwIfNoEntry: false }));
+  if (!main) return null;
+  const stamp = [main, ...logs].map((stat) => stat ? `${stat.ino} ${stat.size} ${stat.mtimeNs}` : "none").join(", ");
+  return { stamp, pending: logs.some((stat) => stat !== undefined && stat.size > 0n) };
+}
+
+/** Let a connection wait for a lock during a start. */
+function waiting(db: DatabaseSync): DatabaseSync {
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+  return db;
+}
+
+/**
+ * Switch to WAL mode. SQLite does not apply `busy_timeout` here: the switch reads the file first, and a connection
+ * that already reads gets "database is locked" at once when it asks for the write lock. So the wait is made here.
+ */
+function useWal(db: DatabaseSync): void {
+  const deadline = Date.now() + BUSY_TIMEOUT_MS;
+  for (;;) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL");
+      return;
+    } catch (error) {
+      const code = (error as { errcode?: number }).errcode ?? 0;
+      if ((code & 0xff) !== SQLITE_BUSY || Date.now() >= deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
   }
 }
 
@@ -243,16 +305,21 @@ function openQuiet(path: string): DatabaseSync {
   } catch {
     // Node before 22.15 takes no file URI. A connection that may write removes its side files when it closes, and
     // with no WAL there is nothing for it to move into the database. `query_only` refuses every change.
-    const db = new DatabaseSync(path);
+    const db = waiting(new DatabaseSync(path));
     db.exec("PRAGMA query_only = ON");
     return db;
   }
 }
 
+/** A block and the state hash after it. */
+export type Tip = { height: number; hash: string; stateHash: string };
+
 export class Store {
   readonly indexer: Indexer;
   readonly undoDepth: number;
   readonly profile: CollectionProfile | null;
+  /** True for a store that only reads what another store has committed. */
+  readonly readOnly: boolean;
   private readonly db: DatabaseSync;
   /** Prepared statements by SQL text. A statement is prepared once per store and reused (see `sql`). */
   private readonly statements = new Map<string, StatementSync>();
@@ -260,49 +327,118 @@ export class Store {
   private batchLimit = 1;
   private batchOpen = false;
   private closed = false;
+  /** Why the store is closed for good: the error of the ROLLBACK. */
+  private rollbackError: unknown = null;
   private staged: { height: number; hash: string; stateHash: string; created: readonly string[] }[] = [];
+  /** The last written block that the memory state is of. The one in the database differs only when another process wrote. */
+  private written: Tip | null = null;
   private readonly primeHashLines: boolean;
   private hashLinesReady = false;
+  /** The snapshot of a read-only store that was asked for last. The next one waits for it: a connection has one transaction. */
+  private lastSnapshot: Promise<unknown> = Promise.resolve();
 
-  constructor(path: string, options: { undoDepth?: number; network?: "regtest" | "testnet4" | "mainnet"; marker?: Uint8Array; schema?: string; profile?: CollectionProfile | null; genesisId?: string | null; primeHashLines?: boolean } = {}) {
+  constructor(path: string, options: { undoDepth?: number; network?: "regtest" | "testnet4" | "mainnet"; marker?: Uint8Array; schema?: string; profile?: CollectionProfile | null; genesisId?: string | null; primeHashLines?: boolean; readOnly?: boolean } = {}) {
     this.indexer = new Indexer(options.network ?? "regtest", { marker: options.marker, schema: options.schema, genesisId: options.genesisId });
     this.profile = options.profile ?? null;
     this.primeHashLines = options.primeHashLines !== false;
     this.undoDepth = options.undoDepth ?? DEFAULT_UNDO_DEPTH;
     if (!Number.isInteger(this.undoDepth) || this.undoDepth < 1) throw new Error("undo depth must be a positive integer");
-    checkFile(path);
-    this.db = new DatabaseSync(path);
+    this.readOnly = options.readOnly === true;
+    // While another connection has the file open in WAL mode, its `-wal` file exists. The file may then change at any
+    // moment, so a reader checks it only on its own connection, in the state that this one sees.
+    if (!this.readOnly) checkFile(path);
+    else if (existsSync(path) && !existsSync(`${path}-wal`) && checkFile(path) !== "marked") throw new Error(UNPREPARED_DATABASE_ERROR);
+    this.db = new DatabaseSync(path, { readOnly: this.readOnly });
     try {
+      waiting(this.db);
+      if (this.readOnly) {
+        // The same refusals as below. What is left is a file that only a writing store may create or mark.
+        if (checkDatabase(this.db) !== "marked") throw new Error(UNPREPARED_DATABASE_ERROR);
+        this.bindConfig(options.genesisId ?? null);
+        this.connectIndexer();
+        this.db.exec(`PRAGMA busy_timeout = ${READER_BUSY_TIMEOUT_MS}`);
+        return;
+      }
       // Again on this connection: another process may have written since, and before the first write of this one.
       checkDatabase(this.db);
-      this.db.exec("PRAGMA journal_mode = WAL");
-      if (checkDatabase(this.db) !== "marked") this.markDatabase();
-      // A database without the output-type column gets it. Those rows stay NULL: unknown.
-      const columns = this.db.prepare("PRAGMA table_info(outputs)").all() as { name: string }[];
-      if (!columns.some((column) => column.name === "p2mr")) this.db.exec("ALTER TABLE outputs ADD COLUMN p2mr INTEGER");
-      // A database without the spend column gets it. Its existing outputs stay NULL: unspent, as far as is known, and never pruned.
-      if (!columns.some((column) => column.name === "spent_height")) this.db.exec("ALTER TABLE outputs ADD COLUMN spent_height INTEGER");
-      this.db.exec("CREATE INDEX IF NOT EXISTS outputs_spent ON outputs (spent_height)");
-      this.migrateInscriptionIndex();
-      this.bindConfig(options.genesisId ?? null);
+      useWal(this.db);
+      this.prepare(options.genesisId ?? null);
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-      this.indexer.setItemSource(
-        (id) => this.readInscription(id),
-        (query) => this.selectInscriptions(query),
-        () => this.inscriptionCount(),
-        (txid, vout) => this.heldAt(txid, vout),
-      );
-      this.indexer.setBodyLoader((id) => this.readBody(id));
+      this.connectIndexer();
       this.loadWritten();
     } catch (error) {
       this.statements.clear();
-      this.db.close();
+      if (!this.closed) this.db.close();
       throw error;
     }
   }
 
+  /** The indexer reads the rows it does not hold in memory from this store. */
+  private connectIndexer(): void {
+    this.indexer.setItemSource(
+      (id) => this.readInscription(id),
+      (query) => this.selectInscriptions(query),
+      () => this.inscriptionCount(),
+      (txid, vout) => this.heldAt(txid, vout),
+    );
+    this.indexer.setBodyLoader((id) => this.readBody(id));
+  }
+
+  private requireWritable(): void {
+    if (this.readOnly) throw new Error(READ_ONLY_ERROR);
+    this.requireRolledBack();
+  }
+
+  private requireRolledBack(): void {
+    if (this.rollbackError === null) return;
+    const reason = this.rollbackError instanceof Error ? this.rollbackError.message : String(this.rollbackError);
+    throw new Error(`${ROLLBACK_FAILED_ERROR} The reason: ${reason}`, { cause: this.rollbackError });
+  }
+
+  /**
+   * End a write transaction that failed. When SQLite cannot, the unfinished blocks are still in the open transaction,
+   * and any later COMMIT would write them. The connection is then closed at once, which drops the transaction as a
+   * process kill does, and the store refuses everything from there on.
+   */
+  private rollBack(): void {
+    try {
+      this.db.exec("ROLLBACK");
+    } catch (error) {
+      // On some errors (a full disk, an I/O error) SQLite has already rolled the transaction back by itself.
+      if (error instanceof Error && error.message.includes("no transaction is active")) return;
+      this.rollbackError = error;
+      this.abandon();
+      this.requireRolledBack();
+    }
+  }
+
+  /**
+   * Run `read` in one read transaction of a read-only store. Every row it reads, the tip included, comes from the same
+   * committed state, whatever another connection commits before it ends. Snapshots of one store run one after another.
+   * Nothing is kept in memory from one to the next, so a row of an earlier tip cannot show in a later one.
+   *
+   * On a writing store, `read` simply runs: it shares the connection of the writer, and sees an open batch.
+   */
+  snapshot<T>(read: () => T | Promise<T>): Promise<T> {
+    if (!this.readOnly) return Promise.resolve().then(read);
+    const run = async (): Promise<T> => {
+      this.db.exec("BEGIN");
+      try {
+        return await read();
+      } finally {
+        this.indexer.inscriptions.clear();
+        this.indexer.clearHeldCache();
+        this.db.exec("ROLLBACK");
+      }
+    };
+    const result = this.lastSnapshot.then(run);
+    this.lastSnapshot = result.catch(() => undefined);
+    return result;
+  }
+
   /** The prepared statement for `text`, prepared on first use. Every query of the store goes through here. */
   private sql(text: string): StatementSync {
+    this.requireRolledBack();
     let statement = this.statements.get(text);
     if (!statement) {
       statement = this.db.prepare(text);
@@ -345,14 +481,8 @@ export class Store {
         : `this database was built with --genesis ${storedGenesis}${genesis ? `, not ${genesis}` : ""}. Start with the original option, or use a new database file.`);
     }
     if (writes.length === 0) return;
-    this.db.exec("BEGIN");
-    try {
-      for (const [key, value] of writes) this.setMeta(key, value);
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    this.requireWritable();
+    for (const [key, value] of writes) this.setMeta(key, value);
   }
 
   /**
@@ -362,6 +492,7 @@ export class Store {
    * is adopted. An empty database takes the new height.
    */
   bindActivation(height: number): void {
+    this.requireWritable();
     const stored = this.meta("activation_height");
     if (stored === String(height)) return;
     if (stored !== null && this.tip() !== null) {
@@ -378,8 +509,10 @@ export class Store {
 
   close(): void {
     if (this.closed) return;
-    this.endCommitBatch();
-    this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    if (!this.readOnly) {
+      this.endCommitBatch();
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
     this.statements.clear();
     this.db.close();
     this.closed = true;
@@ -405,9 +538,13 @@ export class Store {
     this.closed = true;
   }
 
-  tip(): { height: number; hash: string; stateHash: string } | null {
+  tip(): Tip | null {
     const last = this.staged.at(-1);
     if (last) return { height: last.height, hash: last.hash, stateHash: last.stateHash };
+    return this.writtenTip();
+  }
+
+  private writtenTip(): Tip | null {
     const row = this.sql("SELECT height, hash, state_hash FROM blocks ORDER BY height DESC LIMIT 1").get() as
       | { height: number; hash: string; state_hash: string }
       | undefined;
@@ -421,8 +558,27 @@ export class Store {
     return row?.hash ?? null;
   }
 
+  /**
+   * Whether every P2MR Inscription is as it was at `then`: that block is still in the chain, with the same state hash, and
+   * no block after it created or moved one. The undo entry of a block names each row that the block wrote, so an empty
+   * entry is a block that wrote none. False when an entry is no longer kept, so the answer never rests on a guess.
+   */
+  sameInscriptionsSince(then: Tip): boolean {
+    const now = this.tip();
+    if (!now) return false;
+    const block = this.sql("SELECT hash, state_hash FROM blocks WHERE height = ?").get(then.height) as { hash: string; state_hash: string } | undefined;
+    if (block?.hash !== then.hash || block.state_hash !== then.stateHash) return false;
+    const later = this.sql("SELECT payload FROM undo WHERE height > ?").all(then.height) as { payload: string }[];
+    if (later.length !== now.height - then.height) return false;
+    return later.every((row) => {
+      const { created, prior } = JSON.parse(row.payload) as StoredUndo;
+      return created.length === 0 && prior.length === 0;
+    });
+  }
+
   /** Start grouping commits into one SQLite transaction of up to `limit` blocks. */
   startCommitBatch(limit: number = DEFAULT_COMMIT_BATCH): void {
+    this.requireWritable();
     this.flushCommitBatch();
     if (!Number.isInteger(limit) || limit < 1) throw new Error("commit batch must be a positive integer");
     this.batchLimit = limit;
@@ -436,10 +592,12 @@ export class Store {
 
   /** Commit the open batch, keep the same batch size for the next blocks. */
   flushCommitBatch(): void {
+    this.requireRolledBack();
     if (this.closed || !this.batchOpen) return;
     this.db.exec("COMMIT");
     // From here the blocks are written: an error below must not be answered with a ROLLBACK.
     const written = this.staged;
+    this.written = this.tip();
     this.batchOpen = false;
     this.staged = [];
     for (const item of written) {
@@ -461,28 +619,58 @@ export class Store {
    * them, and the state hash lines of the P2MR Inscriptions they created would stay.
    */
   private restoreWritten(): void {
-    if (this.batchOpen) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch (error) {
-        // On some errors (a full disk, an I/O error) SQLite has already rolled the transaction back by itself.
-        if (!(error instanceof Error && error.message.includes("no transaction is active"))) throw error;
-      }
-    }
+    if (this.batchOpen) this.rollBack();
     this.batchOpen = false;
     this.staged = [];
     this.loadWritten();
   }
 
-  /** Load the memory state from the database: the next number, the undo entries and the state hash lines. */
+  /**
+   * Load the memory state from the database: the tip, the next number, the undo entries and the state hash lines. One
+   * read transaction, so that all of it is of one tip even if another process writes meanwhile.
+   */
   private loadWritten(): void {
     this.hashLinesReady = false;
-    this.loadIndex();
-    this.indexer.installUndo(this.readUndo());
+    this.db.exec("BEGIN");
+    try {
+      this.written = this.writtenTip();
+      this.loadIndex();
+      this.indexer.installUndo(this.readUndo());
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.rollBack();
+      throw error;
+    }
+  }
+
+  /**
+   * Open the transaction that changes the chain data. The numbers and the state hash lines come from the memory of this
+   * process, so they are right only on the block that it wrote last. The write lock is taken before the tip is read:
+   * nobody can write between this check and the COMMIT. When another process has written, this throws, and so does every
+   * later call: the memory state is of a chain that the file no longer holds.
+   */
+  private beginWrite(): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    this.batchOpen = true;
+    try {
+      const found = this.writtenTip();
+      const same = found?.height === this.written?.height && found?.hash === this.written?.hash && found?.stateHash === this.written?.stateHash;
+      if (!same) throw new Error(OTHER_WRITER_ERROR);
+    } catch (error) {
+      this.dropWrite();
+      throw error;
+    }
+  }
+
+  /** End a transaction in which nothing has changed yet, neither in the database nor in memory. */
+  private dropWrite(): void {
+    this.rollBack();
+    this.batchOpen = false;
   }
 
   /** Remember an output that was created before the activation height. Its spend is recorded when the block that spends it is committed. */
   saveOutput(txid: string, vout: number, value: bigint, p2mr?: boolean): void {
+    this.requireWritable();
     this.sql("INSERT OR IGNORE INTO outputs (txid, vout, value, height, p2mr) VALUES (?, ?, ?, -1, ?)").run(txid, vout, value.toString(), p2mr === undefined ? null : Number(p2mr));
   }
 
@@ -510,19 +698,23 @@ export class Store {
 
   /** Apply one block that the caller already checked is the next height. */
   commit(block: ChainBlock): string {
+    this.requireWritable();
+    const first = !this.batchOpen;
+    if (first) this.beginWrite();
     const tip = this.tip();
-    if (tip && block.height !== tip.height + 1) throw new Error(`refusing block ${block.height}; tip is ${tip.height}`);
-    this.indexer.applyBlock(block);
+    try {
+      if (tip && block.height !== tip.height + 1) throw new Error(`refusing block ${block.height}; tip is ${tip.height}`);
+      this.indexer.applyBlock(block);
+    } catch (error) {
+      if (first) this.dropWrite();
+      throw error;
+    }
     let digest: string;
     try {
       const undo = this.indexer.lastUndo();
       if (!undo) throw new Error("applyBlock did not record undo");
       this.ensureHashLines();
       digest = stateHash(this.indexer, block);
-      if (!this.batchOpen) {
-        this.db.exec("BEGIN");
-        this.batchOpen = true;
-      }
       this.sql("INSERT INTO blocks (height, hash, prev_hash, state_hash) VALUES (?, ?, ?, ?)").run(
         block.height,
         block.hash,
@@ -558,27 +750,30 @@ export class Store {
 
   /**
    * Drop the tip block and restore the P2MR Inscriptions it changed.
+   * When the write fails, the block stays the tip, in memory as in the database.
    * Throws when the tip is older than the retained undo. Call `resync()` and
    * follow again from the activation height.
    */
   disconnect(): void {
+    this.requireWritable();
     // An uncommitted batch is one atomic unit. A reorg drops the whole batch and starts again from the last written tip.
     if (this.staged.length > 0) {
       this.abortCommitBatch();
       return;
     }
-    const tip = this.tip();
-    if (!tip) throw new Error("no tip to disconnect");
+    this.beginWrite();
+    const tip = this.written;
     const undo = this.indexer.lastUndo();
-    if (!undo || undo.hash !== tip.hash) {
+    if (!tip || !undo || undo.hash !== tip.hash) {
+      this.dropWrite();
+      if (!tip) throw new Error("no tip to disconnect");
       throw new Error(
         `reorg at height ${tip.height} (${tip.hash}) exceeds the undo depth of ${this.undoDepth} blocks. ` +
         `Resync with store.resync(), then follow() from the activation height.`,
       );
     }
-    this.indexer.disconnectTip(tip.hash);
-    this.db.exec("BEGIN");
     try {
+      this.indexer.disconnectTip(tip.hash);
       this.sql("DELETE FROM blocks WHERE height = ?").run(tip.height);
       this.sql("DELETE FROM undo WHERE height = ?").run(tip.height);
       this.sql("DELETE FROM outputs WHERE height = ?").run(tip.height);
@@ -589,9 +784,13 @@ export class Store {
         forgetStateLine(this.indexer, id);
       }
       this.writeInscriptions([], undo.prior.map((row) => row.id));
+      const below = this.writtenTip();
       this.db.exec("COMMIT");
+      this.batchOpen = false;
+      this.written = below;
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      // The block is still in the database, so it has to be in memory again.
+      this.restoreWritten();
       throw error;
     }
   }
@@ -603,34 +802,51 @@ export class Store {
     return row?.state_hash ?? null;
   }
 
-  /** Create the tables of a new file, or add the marks to a database without blocks, in one transaction. */
-  private markDatabase(): void {
+  /**
+   * Create the tables of a new file, add the marks to a database without blocks, and add what an older database lacks.
+   * One transaction, which takes the write lock before it reads: a second start waits here, then finds it all done.
+   */
+  private prepare(genesisId: string | null): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      if (checkDatabase(this.db) === "new") {
+      const found = checkDatabase(this.db);
+      if (found === "new") {
         this.db.exec(SCHEMA);
         this.setMeta("schema", "1");
       }
-      this.setMeta("leaf_issuer_rule", LEAF_ISSUER_RULE);
-      this.setMeta("state_hash_rule", STATE_HASH_RULE);
+      if (found !== "marked") {
+        this.setMeta("leaf_issuer_rule", LEAF_ISSUER_RULE);
+        this.setMeta("state_hash_rule", STATE_HASH_RULE);
+      }
+      // A database without the output-type column gets it. Those rows stay NULL: unknown.
+      const columns = this.db.prepare("PRAGMA table_info(outputs)").all() as { name: string }[];
+      if (!columns.some((column) => column.name === "p2mr")) this.db.exec("ALTER TABLE outputs ADD COLUMN p2mr INTEGER");
+      // A database without the spend column gets it. Its existing outputs stay NULL: unspent, as far as is known, and never pruned.
+      if (!columns.some((column) => column.name === "spent_height")) this.db.exec("ALTER TABLE outputs ADD COLUMN spent_height INTEGER");
+      this.db.exec("CREATE INDEX IF NOT EXISTS outputs_spent ON outputs (spent_height)");
+      this.migrateInscriptionIndex();
+      this.bindConfig(genesisId);
       this.db.exec("COMMIT");
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      this.rollBack();
       throw error;
     }
   }
 
   /** Forget chain data so follow() can rebuild from the activation height. */
   resync(): void {
+    this.requireWritable();
     this.abortCommitBatch();
-    this.db.exec("BEGIN");
+    this.beginWrite();
     try {
       this.db.exec("DELETE FROM inscriptions; DELETE FROM outputs; DELETE FROM undo; DELETE FROM blocks; DELETE FROM meta WHERE key = 'activation_height';");
       this.db.exec("COMMIT");
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      this.dropWrite();
       throw error;
     }
+    this.batchOpen = false;
+    this.written = null;
     this.indexer.adopt([]);
     this.indexer.installUndo([]);
     this.indexer.clearHeldCache();
@@ -734,25 +950,18 @@ export class Store {
       WHERE id = ?
     `);
     const batch = this.sql("SELECT id, payload, metadata FROM inscriptions WHERE state_line IS NULL LIMIT 1000");
-    this.db.exec("BEGIN");
-    try {
-      for (;;) {
-        const rows = batch.all() as { id: string; payload: string; metadata: Uint8Array | null }[];
-        if (rows.length === 0) break;
-        for (const row of rows) {
-          const item = thaw(JSON.parse(row.payload) as Payload, row.metadata ? new Uint8Array(row.metadata) : null);
-          const idx = indexFields(item);
-          update.run(
-            idx.owner_address, idx.loc_state, idx.loc_txid, idx.loc_vout, idx.loc_offset,
-            idx.leaf_issuer, idx.content_type, idx.created_height, idx.created_index, idx.n, idx.state_line,
-            item.id,
-          );
-        }
+    for (;;) {
+      const rows = batch.all() as { id: string; payload: string; metadata: Uint8Array | null }[];
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        const item = thaw(JSON.parse(row.payload) as Payload, row.metadata ? new Uint8Array(row.metadata) : null);
+        const idx = indexFields(item);
+        update.run(
+          idx.owner_address, idx.loc_state, idx.loc_txid, idx.loc_vout, idx.loc_offset,
+          idx.leaf_issuer, idx.content_type, idx.created_height, idx.created_index, idx.n, idx.state_line,
+          item.id,
+        );
       }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
     }
   }
 

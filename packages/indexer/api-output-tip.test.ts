@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { itemsLeaf } from "../inscriber/reveal.ts";
-import { startApi } from "./api.ts";
+import { createAnswerer, startApi } from "./api.ts";
 import type { ChainBlock, ChainTx } from "./pins.ts";
 import { Store } from "./store.ts";
 
@@ -176,5 +176,33 @@ test("every route whose answer is kept gives, at each tip, the answer a server t
         }
       }
     });
+  }
+});
+
+test("the number of kept answers of one tip has a limit, and the collection view is not one of them", { timeout: 120_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "api-output-tip-"));
+  const store = new Store(join(dir, "a.sqlite"), { network: "regtest" });
+  try {
+    store.commit(block("a", 1, reveal));
+    const { answer, cacheStats } = createAnswerer(store, "regtest");
+    const output = (n: number) => answer({ method: "GET", url: `/output/${T(`nothing ${n}`)}:0` });
+    const first = await answer({ method: "GET", url: `/output/${OUTPUT}` });
+    await answer({ method: "GET", url: "/collection" });
+    for (let n = 1; n < 1_000; n += 1) assert.equal((await output(n)).status, 200);
+    assert.deepEqual(cacheStats(), { hits: 0, misses: 1_001 }, "999 outputs, the first one and the collection view");
+    // 1,000 answers are kept: the first one is still there. It is now the one used last.
+    assert.deepEqual(await answer({ method: "GET", url: `/output/${OUTPUT}` }), first);
+    assert.deepEqual(cacheStats(), { hits: 1, misses: 1_001 });
+    // One more drops the one used least recently, output 1. It is computed again, with the same answer.
+    await output(1_000);
+    await answer({ method: "GET", url: `/output/${OUTPUT}` });
+    assert.deepEqual(cacheStats(), { hits: 2, misses: 1_002 });
+    assert.equal(JSON.parse(String((await output(1)).body)).total, 0);
+    assert.deepEqual(cacheStats(), { hits: 2, misses: 1_003 });
+    await answer({ method: "GET", url: "/collection" });
+    assert.deepEqual(cacheStats(), { hits: 3, misses: 1_003 });
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -27,6 +27,7 @@ import { pathToFileURL } from "node:url";
 import { isP2mr } from "./address.ts";
 import type { CollectionProfile } from "./collection.ts";
 import { forgetStateLine, inscriptionLine, primeStateLines, resetStateLines, stateHash } from "./hash.ts";
+import { addressEvents, bulkEvents, historyState, insertActivity, inscriptionEvents, prepareActivity, type ActivityQuery, type Direction, type HistoryState } from "./activity.ts";
 import { Indexer, contentTypeText, type ChainBlock, type Inscription, type InscriptionQuery, type Location, type UndoEntry } from "./pins.ts";
 
 /** PINS-2 §4.3: an indexer SHOULD keep at least 1,000 blocks of undo data. */
@@ -494,11 +495,56 @@ export class Store {
   bindActivation(height: number): void {
     this.requireWritable();
     const stored = this.meta("activation_height");
-    if (stored === String(height)) return;
+    if (stored === String(height)) {
+      this.recordActivityStart(height);
+      return;
+    }
     if (stored !== null && this.tip() !== null) {
       throw new Error(`this database started at activation height ${stored}, not ${height}. Start with the original option, or call store.resync() first.`);
     }
     this.setMeta("activation_height", String(height));
+    this.recordActivityStart(height);
+  }
+
+  /** A complete history of a file with no blocks starts at the activation height. */
+  private recordActivityStart(height: number): void {
+    if (this.meta("activity_complete") === "1" && this.writtenTip() === null) this.setMeta("activity_from", String(height));
+  }
+
+  /**
+   * Write the activity events of the block just applied, and the tip the history matches, in the transaction of the
+   * block. A partial history writes no row for a block below its first covered block.
+   */
+  private writeActivity(height: number, hash: string): void {
+    const from = this.meta("activity_from");
+    const covered = this.meta("activity_complete") === "1" || (from !== null && height >= Number(from));
+    if (covered) insertActivity((text) => this.sql(text), this.indexer.lastActivity());
+    this.setMeta("activity_tip", `${height}:${hash}`);
+  }
+
+  /** The coverage of the activity history at the tip of this store (of its snapshot, on a read-only store). */
+  history(): HistoryState {
+    return historyState(this.db, (text) => this.sql(text), (key) => this.meta(key), this.readOnly, this.tip());
+  }
+
+  /** One page of the activity of a P2MR Inscription, newest first. */
+  inscriptionActivity(id: string, query: ActivityQuery): { events: Record<string, unknown>[]; next: string | null; total: number } {
+    return inscriptionEvents((text) => this.sql(text), id, query, this.tip()?.height ?? -1);
+  }
+
+  /** One page of the activity of an address, newest first. */
+  addressActivity(address: string, direction: Direction, query: ActivityQuery): { events: Record<string, unknown>[]; next: string | null; total: number } {
+    return addressEvents((text) => this.sql(text), address, direction, query, this.tip()?.height ?? -1);
+  }
+
+  /** One page of the whole activity history, in chain order. */
+  bulkActivity(query: ActivityQuery): { events: Record<string, unknown>[]; next: string | null; total: number } {
+    return bulkEvents((text) => this.sql(text), query, this.tip()?.height ?? -1);
+  }
+
+  /** The rule this file's activity history was written with, or null when it has none. */
+  activityRule(): string | null {
+    return this.meta("activity_rule");
   }
 
   /** The height this database started from, or null before `follow` has recorded it. */
@@ -715,11 +761,13 @@ export class Store {
       if (!undo) throw new Error("applyBlock did not record undo");
       this.ensureHashLines();
       digest = stateHash(this.indexer, block);
-      this.sql("INSERT INTO blocks (height, hash, prev_hash, state_hash) VALUES (?, ?, ?, ?)").run(
+      this.sql("INSERT INTO blocks (height, hash, prev_hash, state_hash, time, tx_count) VALUES (?, ?, ?, ?, ?, ?)").run(
         block.height,
         block.hash,
         tip?.hash ?? null,
         digest,
+        block.time ?? null,
+        block.txs.length,
       );
       this.sql("INSERT INTO undo (height, payload) VALUES (?, ?)").run(block.height, JSON.stringify(freezeUndo(undo)));
       const output = this.sql("INSERT INTO outputs (txid, vout, value, height, p2mr) VALUES (?, ?, ?, ?, ?)");
@@ -734,6 +782,7 @@ export class Store {
         }
       }
       this.writeInscriptions(undo.created, undo.prior.map((row) => row.id));
+      this.writeActivity(block.height, block.hash);
       const oldest = block.height - this.undoDepth;
       if (oldest >= 0) {
         this.sql("DELETE FROM undo WHERE height <= ?").run(oldest);
@@ -775,6 +824,7 @@ export class Store {
     try {
       this.indexer.disconnectTip(tip.hash);
       this.sql("DELETE FROM blocks WHERE height = ?").run(tip.height);
+      this.sql("DELETE FROM activity WHERE height = ?").run(tip.height);
       this.sql("DELETE FROM undo WHERE height = ?").run(tip.height);
       this.sql("DELETE FROM outputs WHERE height = ?").run(tip.height);
       this.sql("UPDATE outputs SET spent_height = NULL WHERE spent_height = ?").run(tip.height);
@@ -785,6 +835,7 @@ export class Store {
       }
       this.writeInscriptions([], undo.prior.map((row) => row.id));
       const below = this.writtenTip();
+      this.setMeta("activity_tip", below ? `${below.height}:${below.hash}` : "none");
       this.db.exec("COMMIT");
       this.batchOpen = false;
       this.written = below;
@@ -825,6 +876,7 @@ export class Store {
       if (!columns.some((column) => column.name === "spent_height")) this.db.exec("ALTER TABLE outputs ADD COLUMN spent_height INTEGER");
       this.db.exec("CREATE INDEX IF NOT EXISTS outputs_spent ON outputs (spent_height)");
       this.migrateInscriptionIndex();
+      prepareActivity(this.db, (key) => this.meta(key), (key, value) => this.setMeta(key, value));
       this.bindConfig(genesisId);
       this.db.exec("COMMIT");
     } catch (error) {
@@ -839,7 +891,9 @@ export class Store {
     this.abortCommitBatch();
     this.beginWrite();
     try {
-      this.db.exec("DELETE FROM inscriptions; DELETE FROM outputs; DELETE FROM undo; DELETE FROM blocks; DELETE FROM meta WHERE key = 'activation_height';");
+      this.db.exec("DELETE FROM inscriptions; DELETE FROM outputs; DELETE FROM undo; DELETE FROM blocks; DELETE FROM activity; DELETE FROM meta WHERE key IN ('activation_height', 'activity_from');");
+      this.setMeta("activity_complete", "1");
+      this.setMeta("activity_tip", "none");
       this.db.exec("COMMIT");
     } catch (error) {
       this.dropWrite();

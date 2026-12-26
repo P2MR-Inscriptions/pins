@@ -81,6 +81,8 @@ export type ChainBlock = {
   height: number;
   /** Block subsidy in bits, before fees. Coinbase placement uses it. */
   subsidy: bigint;
+  /** Header time in seconds, or null when the source does not give it. Not part of the state hash. */
+  time?: number | null;
   txs: ChainTx[];
 };
 
@@ -120,6 +122,73 @@ export function contentTypeText(fields: readonly { tag: number; value: string }[
 }
 
 const OP_RETURN = 0x6a;
+
+/** One side of an activity event: where a P2MR Inscription was, or where it went. */
+export type ActivityPlace = {
+  state: "located" | "burned" | "lost" | "unbound";
+  txid: string | null;
+  vout: number | null;
+  offset: string | null;
+  /** bech32m or `script:<hex>` for a located holder; empty otherwise. */
+  address: string;
+  /** Hex of the output script when located or burned; empty otherwise. */
+  script: string;
+};
+
+/**
+ * One displayed event of the activity history: a reveal, or a move of an existing P2MR Inscription.
+ * A bit paid as a fee and placed by the coinbase of the same block is one event, with `viaFee`.
+ */
+export type ActivityEvent = {
+  height: number;
+  eventIndex: number;
+  inscriptionId: string;
+  number: number;
+  kind: "inscribed" | "moved";
+  txid: string;
+  txIndex: number;
+  vin: number | null;
+  from: ActivityPlace | null;
+  to: ActivityPlace;
+  viaFee: boolean;
+  coinbaseTxid: string | null;
+  txFeeOffset: string | null;
+  coinbaseOffset: string | null;
+};
+
+/** An event while its block is applied, with the keys that order it inside the block. */
+type DraftEvent = Omit<ActivityEvent, "eventIndex"> & {
+  /** 0 for moves and reveals, 1 for events completed by the coinbase. */
+  group: 0 | 1;
+  /** 0 for a move, 1 for a reveal, inside its transaction. */
+  phase: 0 | 1;
+  inputIndex: number;
+  /** Offset in the spent output (move), or envelope index in the transaction (reveal). */
+  tie: bigint;
+  pending: boolean;
+};
+
+function noPlace(state: "burned" | "lost" | "unbound"): ActivityPlace {
+  return { state, txid: null, vout: null, offset: null, address: "", script: "" };
+}
+
+/**
+ * Order the events of one block and number them from 0: transactions in block order; inside a transaction, moves
+ * before reveals; moves by input index, offset in the spent output and number; reveals by input order and envelope
+ * order; then the events completed by the coinbase, by paying transaction, then the same keys.
+ */
+function orderEvents(drafts: DraftEvent[]): ActivityEvent[] {
+  if (drafts.some((draft) => draft.pending)) throw new Error("an activity event paid as a fee was not placed by the coinbase");
+  const compare = (a: bigint | number, b: bigint | number) => (a < b ? -1 : a > b ? 1 : 0);
+  const sorted = [...drafts].sort((a, b) =>
+    compare(a.group, b.group) || compare(a.txIndex, b.txIndex) || compare(a.phase, b.phase) ||
+    compare(a.inputIndex, b.inputIndex) || compare(a.tie, b.tie) || compare(a.number, b.number));
+  return sorted.map((draft, eventIndex) => {
+    const { group, phase, inputIndex, tie, pending, ...event } = draft;
+    void group; void phase; void inputIndex; void tie; void pending;
+    return { ...event, eventIndex };
+  });
+}
 
 function outpoint(txid: string, vout: number): string {
   return `${txid}:${vout}`;
@@ -175,6 +244,8 @@ export class Indexer {
   private nextNumber = 0;
   private height = 0;
   private readonly undo: UndoEntry[] = [];
+  /** The activity events of the last block applied, in block order. */
+  private activity: ActivityEvent[] = [];
   private bodyLoader: ((id: string) => Uint8Array | undefined) | null = null;
   private itemLoader: ((id: string) => Inscription | undefined) | null = null;
   private itemSelect: ((query: InscriptionQuery) => Inscription[]) | null = null;
@@ -316,24 +387,32 @@ export class Indexer {
         flags: [...item.flags],
       });
     };
+    const drafts: DraftEvent[] = [];
     try {
       const fees: { ids: string[]; fee: bigint }[] = [];
       block.txs.slice(1).forEach((tx, index) => {
         const first = created.length;
-        fees.push(this.applyTx(tx, created, remember));
+        fees.push(this.applyTx(tx, created, remember, drafts, index + 1, block.height));
         for (const id of created.slice(first)) {
           const item = this.inscriptions.get(id);
           if (item) item.createdIndex = index + 1;
         }
       });
-      this.applyCoinbase(block, fees, remember);
+      this.applyCoinbase(block, fees, remember, drafts);
+      this.activity = orderEvents(drafts);
     } catch (error) {
       this.restore({ created, prior });
       this.height = before.height;
       this.nextNumber = before.nextNumber;
+      this.activity = [];
       throw error;
     }
     this.undo.push({ hash: block.hash, created, prior });
+  }
+
+  /** The activity events of the last block applied, numbered inside the block. */
+  lastActivity(): readonly ActivityEvent[] {
+    return this.activity;
   }
 
   /** Undo the tip block. Throws unless `hash` is the block of the last undo entry. */
@@ -416,7 +495,37 @@ export class Indexer {
     return this.nextNumber - 1;
   }
 
-  private applyTx(tx: ChainTx, created: string[], remember: (id: string) => void): { ids: string[]; fee: bigint } {
+  /** Where a P2MR Inscription is now, as an activity side. A burn keeps the OP_RETURN output it landed in. */
+  private sideOf(item: Inscription, burn: { txid: string; vout: number; offset: bigint } | null): ActivityPlace {
+    const location = item.location;
+    if (location.state === "located") {
+      return {
+        state: "located",
+        txid: location.txid,
+        vout: location.vout,
+        offset: location.offset.toString(),
+        address: item.ownerAddress,
+        script: item.ownerScript,
+      };
+    }
+    if (location.state === "burned" && burn) {
+      return { state: "burned", txid: burn.txid, vout: burn.vout, offset: burn.offset.toString(), address: "", script: item.ownerScript };
+    }
+    return noPlace(location.state);
+  }
+
+  /** The output of `tx` that covers position `x` of its input space, when `x` is inside the outputs. */
+  private static covering(tx: ChainTx, x: bigint): { txid: string; vout: number; offset: bigint } | null {
+    let covered = 0n;
+    for (let vout = 0; vout < tx.outputs.length; vout += 1) {
+      const output = tx.outputs[vout];
+      if (x < covered + output.value) return { txid: tx.txid, vout, offset: x - covered };
+      covered += output.value;
+    }
+    return null;
+  }
+
+  private applyTx(tx: ChainTx, created: string[], remember: (id: string) => void, drafts: DraftEvent[], txIndex: number, height: number): { ids: string[]; fee: bigint } {
     const inputRanges: { start: bigint; value: bigint }[] = [];
     let cursor = 0n;
     for (const input of tx.inputs) {
@@ -425,21 +534,37 @@ export class Indexer {
     }
     const inputTotal = cursor;
     const outputTotal = tx.outputs.reduce((sum, output) => sum + output.value, 0n);
-    const moving: { id: string; x: bigint }[] = [];
+    const moving: { id: string; x: bigint; inputIndex: number; offset: bigint }[] = [];
     tx.inputs.forEach((input, index) => {
       if (input.coinbase || !input.prevTxid || input.prevVout === undefined) return;
       const slot = this.heldSlot(input.prevTxid, input.prevVout);
-      for (const held of slot) moving.push({ id: held.id, x: inputRanges[index].start + held.offset });
+      for (const held of slot) moving.push({ id: held.id, x: inputRanges[index].start + held.offset, inputIndex: index, offset: held.offset });
     });
     const feeIds: string[] = [];
     const fresh = this.freshInscriptions(tx, created);
     for (const move of moving) {
       remember(move.id);
-      if (this.place(this.get(move.id)!, move.x, tx, inputTotal, outputTotal, false) === "fee") feeIds.push(move.id);
+      const item = this.get(move.id)!;
+      const from = this.sideOf(item, null);
+      const fee = this.place(item, move.x, tx, inputTotal, outputTotal, false) === "fee";
+      if (fee) feeIds.push(move.id);
+      drafts.push({
+        height, inscriptionId: item.id, number: item.number, kind: "moved", txid: tx.txid, txIndex, vin: move.inputIndex,
+        from, to: fee ? noPlace("lost") : this.sideOf(item, Indexer.covering(tx, move.x)),
+        viaFee: false, coinbaseTxid: null, txFeeOffset: null, coinbaseOffset: null,
+        group: fee ? 1 : 0, phase: 0, inputIndex: move.inputIndex, tie: move.offset, pending: fee,
+      });
     }
     for (const { item, inputIndex, pointer } of fresh) {
       const x = this.initialOffset(item, inputIndex, pointer, inputRanges, outputTotal);
-      if (this.place(item, x, tx, inputTotal, outputTotal, true) === "fee") feeIds.push(item.id);
+      const fee = this.place(item, x, tx, inputTotal, outputTotal, true) === "fee";
+      if (fee) feeIds.push(item.id);
+      drafts.push({
+        height, inscriptionId: item.id, number: item.number, kind: "inscribed", txid: tx.txid, txIndex, vin: inputIndex,
+        from: null, to: fee ? noPlace("lost") : this.sideOf(item, Indexer.covering(tx, x)),
+        viaFee: false, coinbaseTxid: null, txFeeOffset: null, coinbaseOffset: null,
+        group: fee ? 1 : 0, phase: 1, inputIndex, tie: BigInt(item.n), pending: fee,
+      });
     }
     return { ids: feeIds, fee: inputTotal > outputTotal ? inputTotal - outputTotal : 0n };
   }
@@ -546,7 +671,7 @@ export class Indexer {
     return "ok";
   }
 
-  private applyCoinbase(block: ChainBlock, fees: { ids: string[]; fee: bigint }[], remember: (id: string) => void): void {
+  private applyCoinbase(block: ChainBlock, fees: { ids: string[]; fee: bigint }[], remember: (id: string) => void, drafts: DraftEvent[]): void {
     const coinbase = block.txs[0];
     if (!coinbase) return;
     let claimed = 0n;
@@ -564,6 +689,15 @@ export class Indexer {
         item.flags = item.flags.filter((flag) => !flag.startsWith("fee:"));
         if (x >= claimed || x >= available) item.location = { state: "lost" };
         else this.place(item, x, coinbase, available, claimed, false);
+        const draft = drafts.find((entry) => entry.pending && entry.inscriptionId === id);
+        if (draft) {
+          draft.pending = false;
+          draft.viaFee = true;
+          draft.coinbaseTxid = coinbase.txid;
+          draft.txFeeOffset = feeOffset.toString();
+          draft.coinbaseOffset = x.toString();
+          draft.to = this.sideOf(item, Indexer.covering(coinbase, x));
+        }
       }
       feeStart += group.fee;
     }

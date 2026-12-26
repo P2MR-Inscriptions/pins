@@ -37,6 +37,8 @@ export type RpcBlock = {
   hash: string;
   height: number;
   previousblockhash?: string;
+  /** Header time in seconds, when the answer gives it. */
+  time?: number;
   tx: RpcTransaction[];
 };
 
@@ -181,6 +183,7 @@ export function toChainBlock(
     hash: block.hash,
     height: block.height,
     subsidy: subsidyAt(block.height, network),
+    time: typeof block.time === "number" && Number.isInteger(block.time) && block.time >= 0 && block.time <= 0xffffffff ? block.time : null,
     txs,
   };
 }
@@ -228,6 +231,7 @@ export function chainBlockFromRaw(
     hash,
     height,
     subsidy: subsidyAt(height, network),
+    time: raw.time,
     txs,
   };
 }
@@ -316,6 +320,8 @@ export type RawTx = {
 
 export type RawBlock = {
   previousblockhash: string;
+  /** Header time, seconds since the epoch (bytes 68 to 71 of the 80-byte header). */
+  time: number;
   txs: RawTx[];
 };
 
@@ -395,6 +401,7 @@ export function parseRawBlock(raw: Uint8Array, options?: { includeHex?: boolean 
   if (raw.length < 80) throw new Error("block is truncated");
   const includeHex = options?.includeHex ?? true;
   const previousblockhash = Buffer.from(raw.subarray(4, 36)).reverse().toString("hex");
+  const time = u32(raw, 68);
   let offset = 80;
   if (isAuxpowVersion(u32(raw, 0))) offset = skipAuxpow(raw, offset);
   const count = readCompactSize(raw, offset);
@@ -406,13 +413,14 @@ export function parseRawBlock(raw: Uint8Array, options?: { includeHex?: boolean 
     offset = tx.next;
   }
   if (offset !== raw.length) throw new Error("block has trailing bytes");
-  return { previousblockhash, txs };
+  return { previousblockhash, time, txs };
 }
 
 /** The hex a test RPC can return for getblock verbosity 0, from already-known transactions. */
-export function rawBlockHex(block: Pick<RpcBlock, "previousblockhash" | "tx">): string {
+export function rawBlockHex(block: Pick<RpcBlock, "previousblockhash" | "tx"> & { time?: number }): string {
   const header = Buffer.alloc(80);
   header.writeUInt32LE(1, 0);
+  if (block.time !== undefined) header.writeUInt32LE(block.time, 68);
   if (block.previousblockhash) Buffer.from(block.previousblockhash, "hex").reverse().copy(header, 4);
   const txs = block.tx.map((item) => Buffer.from(item.hex, "hex"));
   return Buffer.concat([header, writeCompactSize(txs.length), ...txs]).toString("hex");
@@ -424,6 +432,7 @@ export function rpcBlockFromRaw(raw: RawBlock, hash: string, height: number): Rp
     hash,
     height,
     previousblockhash: raw.previousblockhash,
+    time: raw.time,
     tx: raw.txs.map((tx) => ({
       txid: tx.txid,
       hex: tx.hex,

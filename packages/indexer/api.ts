@@ -12,6 +12,7 @@
  * (`service.ts`) gives the routes that need the collection view to an answerer in another thread.
  */
 import { createServer, type ServerResponse } from "node:http";
+import { activityAnswer } from "./activity-api.ts";
 import type { FollowNetwork } from "./chains.ts";
 import { CLOSE_SCHEMA, LEAFLIST_SCHEMA, SALE_REVEAL_SCHEMA, collectItems, piecePage, pieceByNumber, publicLocation, viewOfItems, type CollectedItems, type PieceView } from "./collection.ts";
 import { rpcChainName } from "./chains.ts";
@@ -269,6 +270,10 @@ async function answerFrom(store: Store, kept: Kept, request: ApiRequest, network
       inscriptions: store.indexer.size,
       undoBlocks: store.undoCount(),
       activationHeight: store.activationHeight(),
+      history: (() => {
+        const state = store.history();
+        return { available: state.available, complete: state.available && state.complete, coveredFrom: state.available ? state.coveredFrom : null };
+      })(),
       standards: STANDARDS.filter((standard) => INDEXER_STANDARD_IDS.includes(standard.id)).map((standard) => ({ id: standard.id, version: standard.version })),
       schemas: {
         collection: store.indexer.collectionSchema,
@@ -307,6 +312,8 @@ async function answerFrom(store: Store, kept: Kept, request: ApiRequest, network
     }, (text) => text.length);
     return { status: 200, headers, body };
   }
+  const activityRoute = activityAnswer(store, url, network, reply);
+  if (activityRoute) return activityRoute;
   if (url.pathname.startsWith("/inscription/")) {
     const id = decodePath(url.pathname.slice("/inscription/".length));
     if (id === null) return reply(400, { error: "bad escape in the path" });

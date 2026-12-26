@@ -112,6 +112,8 @@ test("a reveal and a transfer are two events, newest first, with block time and 
     assert.equal(all.length, 2);
     assert.equal(all[0].kind, "inscribed");
     assert.equal(all[0].to_address, addr(A));
+    assert.equal(all[0].from_direction, null);
+    assert.equal(all[0].to_direction, "inscribed");
     assert.equal(all[1].kind, "moved");
     assert.equal(all[1].from_address, addr(A));
     assert.equal(all[1].to_address, addr(B));

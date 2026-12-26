@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { itemsLeaf } from "../inscriber/reveal.ts";
 import { startApi } from "./api.ts";
+import { parseRawBlock, rawBlockHex, rpcBlockFromRaw } from "./chain.ts";
 import { addressOf } from "./address.ts";
 import type { ChainBlock, ChainTx } from "./pins.ts";
 import { Store } from "./store.ts";
@@ -854,3 +855,83 @@ test("a kill during a batch drops its uncommitted activity rows", () => {
   }
 });
 
+
+test("the header time of a raw block is read from bytes 68 to 71", () => {
+  const hexText = rawBlockHex({ previousblockhash: undefined, tx: [{ txid: "00", hex: coinbaseHexForTime(), vin: [], vout: [] }], time: 1_798_188_250 });
+  const raw = parseRawBlock(Buffer.from(hexText, "hex"));
+  assert.equal(raw.time, 1_798_188_250);
+  assert.equal(rpcBlockFromRaw(raw, "00", 1).time, 1_798_188_250);
+});
+
+test("a move paid as a fee comes after the reveals of later transactions", () => {
+  const dir = tempDir();
+  try {
+    const path = join(dir, "i.sqlite");
+    const store = new Store(path, { network: "regtest" });
+    store.bindActivation(1);
+    store.commit(block(1, [reveal(R1, [{ body: 1 }], [{ value: 10_000n, script: A }])]));
+    // The move of the item is paid as a fee (no outputs), then a later transaction reveals another item.
+    store.commit(block(2, [
+      spend(T1, R1, 0, 10_000n, []),
+      reveal(txid("e"), [{ body: 2 }], [{ value: 5_000n, script: B }], 5_000n),
+    ], [{ value: 60n, script: C }]));
+    store.close();
+    const at2 = history(path).filter((row) => row.height === 2);
+    assert.deepEqual(at2.map((row) => [row.event_index, row.kind, row.via_fee]), [[0, "inscribed", 0], [1, "moved", 1]]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("moves of items held by one output are ordered by offset, then number, whatever order they arrived in", () => {
+  const dir = tempDir();
+  try {
+    const path = join(dir, "i.sqlite");
+    const store = new Store(path, { network: "regtest" });
+    store.bindActivation(1);
+    // Item 0 lands at offset 0 of R1:0, item 1 at offset 0 of R1:1.
+    store.commit(block(1, [reveal(R1, [{ body: 1 }, { body: 2, pointer: 10_000n }], [{ value: 10_000n, script: A }, { value: 10_000n, script: A }])]));
+    // The merge spends R1:1 first, so item 1 arrives first in the merged output, at offset 0; item 0 follows at 10,000.
+    const merge: ChainTx = {
+      txid: T1,
+      inputs: [{ prevTxid: R1, prevVout: 1, value: 10_000n }, { prevTxid: R1, prevVout: 0, value: 10_000n }],
+      outputs: [{ value: 20_000n, script: B }],
+    };
+    store.commit(block(2, [merge]));
+    store.close();
+    const merged = history(path).filter((row) => row.height === 2);
+    assert.deepEqual(merged.map((row) => [row.number, row.to_offset]), [[1, "0"], [0, "10000"]]);
+    const again = new Store(path, { network: "regtest" });
+    again.commit(block(3, [spend(txid("d"), T1, 0, 20_000n, [{ value: 20_000n, script: C }])]));
+    again.close();
+    const moved = history(path).filter((row) => row.height === 3);
+    assert.deepEqual(moved.map((row) => [row.event_index, row.number, row.from_address]), [[0, 1, addr(B)], [1, 0, addr(B)]]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a resync removes every activity row", () => {
+  const dir = tempDir();
+  try {
+    const path = join(dir, "i.sqlite");
+    simple(path);
+    const store = new Store(path, { network: "regtest" });
+    store.resync();
+    store.close();
+    assert.equal(history(path).length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function coinbaseHexForTime(): string {
+  const script = Buffer.from([0x03, 0x01, 0x00, 0x00]);
+  const value = Buffer.alloc(8);
+  value.writeBigUInt64LE(50n);
+  return Buffer.concat([
+    Buffer.from([0x01, 0x00, 0x00, 0x00]), Buffer.from([0x01]), Buffer.alloc(32), Buffer.from([0xff, 0xff, 0xff, 0xff]),
+    Buffer.from([script.length]), script, Buffer.from([0xff, 0xff, 0xff, 0xff]), Buffer.from([0x01]), value,
+    Buffer.from([0x01]), Buffer.from([0x51]), Buffer.alloc(4),
+  ]).toString("hex");
+}

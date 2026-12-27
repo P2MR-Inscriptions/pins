@@ -188,3 +188,32 @@ test("each of the nine broken implementations fails at least one vector", () => 
     assert.equal(failed, true, label);
   }
 });
+
+test("Hangul composition and decomposition stay inside the Unicode ranges at every boundary", () => {
+  const points = (list: number[]) => fromCodePoints(list);
+  const n = (list: number[]) => nfkc(list);
+  // U+AC00 is the first Hangul syllable: it decomposes to L U+1100 and V U+1161, and composes back.
+  assert.deepEqual(n([0xac00]), [0xac00]);
+  assert.deepEqual(n([0xac00, 0x11a8]), [0xac01]);
+  // One past the last L (U+1112), V (U+1175), LV syllable and T (U+11C2): no Hangul composition.
+  assert.deepEqual(n([0x1113, 0x1161]), [0x1113, 0x1161]);
+  assert.deepEqual(n([0x1100, 0x1176]), [0x1100, 0x1176]);
+  assert.deepEqual(n([0xd7a4, 0x11a8]), [0xd7a4, 0x11a8]);
+  assert.deepEqual(n([0xac00, 0x11c3]), [0xac00, 0x11c3]);
+  // U+11A7 is just before the first T (U+11A8): an LV syllable followed by it does not compose, and keeps it.
+  assert.deepEqual(n([0xac00, 0x11a7]), [0xac00, 0x11a7]);
+  // The last values inside each range still compose.
+  assert.deepEqual(n([0x1112, 0x1175]), [0xd788]);
+  assert.deepEqual(n([0xac00, 0x11c2]), [0xac1b]);
+  assert.deepEqual(n([0xd7a3]), [0xd7a3]);
+  assert.equal(points([0xac00]), "\uac00");
+});
+
+test("fromCodePoints joins sequences longer than one chunk", () => {
+  const seq = Array.from({ length: 2500 }, (_, i) => 0x61 + (i % 26));
+  const text = fromCodePoints(seq);
+  assert.equal(text.length, 2500);
+  assert.deepEqual(codePoints(text), seq);
+  assert.equal(fromCodePoints([]), "");
+  assert.equal(fromCodePoints(Array.from({ length: 1000 }, () => 0x62)).length, 1000);
+});

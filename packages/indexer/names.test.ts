@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { startApi } from "./api.ts";
+import { answerNames } from "./names-api.ts";
 import { keyHash, nameKey } from "./name-key.ts";
 import { buildRegistry, registryOf, validGenesis } from "./names.ts";
 import { mkdtempSync, rmSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -373,3 +375,178 @@ test("HTTP: finality needs 6 confirmations, and long names are cut in list answe
   assert.equal(nameKey("Young"), "young");
 });
 
+
+test("validity: supply 1 and first 0 are valid; a null reserve, a null group and a null field 5 are not, and do not throw", () => {
+  const reserve = (groups: Cbor): Cbor => ({ map: [["groups", groups], ["extra", 0]] });
+  const cases: { label: string; tx: ReturnType<typeof genesisTx>; valid: boolean }[] = [
+    { label: "supply 1", tx: genesisTx("b-s1", { entries: base({ supply: 1 }) }), valid: true },
+    { label: "first 0", tx: genesisTx("b-f0", { entries: base({ first: 0 }) }), valid: true },
+    { label: "reserve null", tx: genesisTx("b-rn", { entries: [...base(), ["reserve", { raw: Uint8Array.of(0xf6) }]] }), valid: false },
+    { label: "reserve group null", tx: genesisTx("b-gn", { entries: [...base(), ["reserve", reserve([{ map: [["trait_type", "a"], ["value", "b"], ["count", 1]] }, { raw: Uint8Array.of(0xf6) }])]] }), valid: false },
+    { label: "field 5 null", tx: genesisTx("b-mn", { rawMetadata: Uint8Array.of(0xf6) }), valid: false },
+    { label: "ok", tx: genesisTx("b-ok"), valid: true },
+  ];
+  const store = new Store(":memory:");
+  cases.forEach((c, i) => store.commit(block(i + 1, "a", [c.tx])));
+  const found = new Set(registryOf(store).geneses.map((g) => g.height));
+  assert.deepEqual(cases.map((c, i) => `${c.label}=${found.has(i + 1)}`), cases.map((c) => `${c.label}=${c.valid}`));
+  store.close();
+});
+
+test("chain order compares the height first, then the transaction position, then the envelope index", () => {
+  const plain = (n: number) => ({
+    txid: T(`plain ${n}`),
+    inputs: [{ prevTxid: T(`plain funding ${n}`), prevVout: 0, value: 1000n }],
+    outputs: [{ value: 1000n, script: Uint8Array.of(0x51) }],
+  });
+  // Height decides even when the earlier block has the higher transaction position.
+  const store = new Store(":memory:");
+  store.commit(block(1, "a", [plain(1), genesisTx("o1", { name: "Ord" })]));
+  store.commit(block(2, "a", [genesisTx("o2", { name: "ord" })]));
+  store.commit(block(3, "a", [plain(3), genesisTx("o3", { name: "ORD" })]));
+  assert.deepEqual(registryOf(store).geneses.map((g) => `${g.height}/${g.txIndex}`), ["1/2", "2/1", "3/2"]);
+  assert.equal(registryOf(store).byKey.get("ord")?.[0]?.genesisId, `${T("o1")}i0`);
+  store.close();
+
+  // In one block, the transaction position decides even when the earlier transaction has the higher envelope index.
+  const same = new Store(":memory:");
+  same.commit(block(1, "a", [multiGenesisTx("m1", [{ name: "Pos" }, { name: "other" }]), genesisTx("m2", { name: "pos" })]));
+  const list = registryOf(same).geneses;
+  assert.deepEqual(list.map((g) => `${g.txIndex}/${g.inscriptionIndex}`), ["1/0", "1/1", "2/0"]);
+  assert.equal(registryOf(same).byKey.get("pos")?.[0]?.genesisId, `${T("m1")}i0`);
+  same.close();
+});
+
+/** A raw HTTP/1.1 GET over a socket, so that bytes that fetch or node:http would refuse or encode are sent as they are. */
+async function rawGet(base: string, path: string): Promise<{ status: number; body: any }> {
+  const url = new URL(base);
+  return new Promise((resolve, reject) => {
+    const socket = connect(Number(url.port), url.hostname, () => {
+      socket.write(Buffer.from(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`, "latin1"));
+    });
+    const chunks: Buffer[] = [];
+    socket.on("data", (chunk: Buffer) => chunks.push(chunk));
+    socket.on("error", reject);
+    socket.on("close", () => {
+      const raw = Buffer.concat(chunks);
+      const split = raw.indexOf("\r\n\r\n");
+      const headers = raw.subarray(0, split).toString("latin1");
+      let body = raw.subarray(split + 4);
+      if (/transfer-encoding:\s*chunked/i.test(headers)) {
+        const parts: Buffer[] = [];
+        let at = 0;
+        for (;;) {
+          const end = body.indexOf("\r\n", at);
+          const size = parseInt(body.subarray(at, end).toString("latin1"), 16);
+          if (!size) break;
+          parts.push(body.subarray(end + 2, end + 2 + size));
+          at = end + 2 + size + 2;
+        }
+        body = Buffer.concat(parts);
+      }
+      const text = body.toString("utf8");
+      resolve({ status: Number(headers.split(" ")[1]), body: text ? JSON.parse(text) : null });
+    });
+  });
+}
+
+test("HTTP: boundaries of finality, cutting, limits, target size, and the accepted ASCII bytes", async () => {
+  const exact = "E".repeat(64);
+  const over = "F".repeat(65);
+  // Height 1 holds the genesis, so at tip height h it has h confirmations.
+  const store = chain([[genesisTx("c1", { name: "Six" })], [genesisTx("c2", { name: exact })], [genesisTx("c3", { name: over })], [], []]);
+  const { api, get } = await serve(store);
+  try {
+    const five = await get("/names?name=six");
+    assert.equal(five.body.firstClaimant.confirmations, 5);
+    assert.equal(five.body.firstClaimant.final, false);
+    store.commit(block(6, "a", []));
+    const six = await get("/names?name=six");
+    assert.equal(six.body.firstClaimant.confirmations, 6);
+    assert.equal(six.body.firstClaimant.final, true);
+
+    const list = await get("/names");
+    const rowE = list.body.names.find((n: { key: string }) => n.key === exact.toLowerCase());
+    assert.equal(rowE.firstClaimant.name.length, 64);
+    assert.equal(rowE.firstClaimant.nameCut, false);
+    assert.equal(rowE.keyCut, false);
+    const rowF = list.body.names.find((n: { key: string }) => n.key === over.toLowerCase().slice(0, 64));
+    assert.equal(rowF.firstClaimant.name.length, 64);
+    assert.equal(rowF.firstClaimant.nameCut, true);
+
+    assert.equal((await get("/names?limit=500")).status, 200);
+    assert.equal((await get("/names?limit=1")).status, 200);
+    assert.equal((await get("/names?name=six&laterLimit=500")).status, 200);
+    assert.equal((await get("/names?name=six&laterLimit=501")).status, 400);
+
+    // "!" (0x21) and "~" (0x7E) are printable ASCII and are accepted as they are.
+    for (const path of ["/names?name=!", "/names?name=~", "/names?name=a!b~c"]) {
+      const answer = await rawGet(api.url, path);
+      assert.equal(answer.status, 200, path);
+    }
+    // A space (0x20), DEL (0x7F) and a raw non-ASCII byte are refused.
+    for (const path of ["/names?name=a b", "/names?name=a\x7fb", "/names?name=\xe9"]) {
+      const answer = await rawGet(api.url, path);
+      assert.equal(answer.status, 400, JSON.stringify(path));
+    }
+
+    // The request target may be exactly 8,192 bytes, and not one more.
+    // A target of exactly 8,192 bytes is not refused for its size: an unknown parameter of that length is named as unknown.
+    const unknownAt = (bytes: number) => `/names?${"z".repeat(bytes - "/names?".length)}`;
+    const atLimit = await get(unknownAt(8192));
+    assert.equal(atLimit.status, 400);
+    assert.match(atLimit.body.error, /^unknown query parameter/);
+    const prefix = "/names?name=";
+    const tooLong = await get(prefix + "a".repeat(8193 - prefix.length));
+    assert.equal(tooLong.status, 400);
+    assert.match(tooLong.body.error, /keyHash/);
+
+    // Only the path /names is the names route.
+    assert.equal((await get("/namesx")).status, 404);
+    assert.equal((await get("/names/")).status, 404);
+
+    // A genesis that is the first claimant names itself; an unkeyed genesis names no first claimant.
+    const first = await get(`/names?genesis=${T("c1")}i0`);
+    assert.equal(first.body.status, "first");
+  } finally {
+    await api.close();
+    store.close();
+  }
+});
+
+test("HTTP: firstClaimant of a genesis is itself when first, the first claimant when later, and null when unkeyed", async () => {
+  const store = chain([
+    [genesisTx("p1", { name: "Peer" })],
+    [genesisTx("p2", { name: "peer", v2: true })],
+    [genesisTx("p3", { name: " " })],
+  ]);
+  const { api, get } = await serve(store);
+  try {
+    const first = await get(`/names?genesis=${T("p1")}i0`);
+    assert.equal(first.body.status, "first");
+    assert.equal(first.body.firstClaimant.genesisId, `${T("p1")}i0`);
+    const later = await get(`/names?genesis=${T("p2")}i0`);
+    assert.equal(later.body.status, "later");
+    assert.equal(later.body.firstClaimant.genesisId, `${T("p1")}i0`);
+    const blank = await get(`/names?genesis=${T("p3")}i0`);
+    assert.equal(blank.body.status, "unkeyed");
+    assert.equal(blank.body.firstClaimant, null);
+  } finally {
+    await api.close();
+    store.close();
+  }
+});
+
+test("a request target with a raw space, DEL or non-ASCII byte is refused with 400 by the names route itself", () => {
+  const store = chain([[genesisTx("raw1", { name: "Raw" })]]);
+  try {
+    assert.equal(answerNames(store, "/names?name=!").status, 200);
+    assert.equal(answerNames(store, "/names?name=~").status, 200);
+    for (const target of ["/names?name=a b", "/names?name=a\x7fb", "/names?name=\xe9", "/names?name=a\tb"]) {
+      const answer = answerNames(store, target);
+      assert.equal(answer.status, 400, JSON.stringify(target));
+    }
+  } finally {
+    store.close();
+  }
+});

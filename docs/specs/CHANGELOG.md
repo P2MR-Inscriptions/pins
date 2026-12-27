@@ -1,6 +1,13 @@
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 # Specification changelog
 
+## 1.4.0 - Unreleased
+
+This is version 1.4.0 of the specifications, not of the tools. PINS-5 is 1.4.0. PINS-6 stays 1.2.0, PINS-1 and PINS-4 stay 1.1.0, and PINS-2 and PINS-3 stay 1.0.0.
+
+- PINS-5 §13, Collection names (derived view): first-come, first-served collection names (`pins-name-fcfs/1`). It defines the valid collection genesis for this view, the name key `pins-name-key/1` with its pinned Unicode 17.0.0 tables and their SHA-256 hashes, chain order, the first claimant and the name status words `first`, `later` and `unkeyed`, activation at block 161,948 on mainnet and 0 on testnet4 and regtest, reorgs and finality, and display. The view changes no P2MR Inscription, no number and no state hash. The Requires line of PINS-5 adds PINS-2.
+- Test vectors: `vectors/name-key.json` and `vectors/regtest/name-claims.json`. `STANDARDS` reports PINS-5 1.4.0.
+
 ## 1.3.0 - 2026-12-22
 
 This is version 1.3.0 of the specifications, not of the tools. The tools have their own numbers in the root `CHANGELOG.md`: tools 1.3.0 shipped specifications 1.2.0, and these specifications ship with tools 1.4.0.

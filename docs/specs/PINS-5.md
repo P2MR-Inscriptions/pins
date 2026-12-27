@@ -5,10 +5,10 @@
 |---|---|
 | Standard | PINS-5 |
 | Title | Collections and Provenance |
-| Version | 1.3.0. The construction below is the format. A collection's root, supply, and reserve groups are inputs, not constants of this document. |
+| Version | 1.4.0. The construction below is the format. A collection's root, supply, and reserve groups are inputs, not constants of this document. |
 | Type | Protocol, normative |
 | License | CC0-1.0 |
-| Requires | PINS-1, PINS-3, PINS-4 |
+| Requires | PINS-1, PINS-2, PINS-3, PINS-4 |
 
 > Independent protocol, not affiliated with Qbit or Qbit-Org. Conventions: PINS-1 §2.
 
@@ -524,3 +524,68 @@ vectors: TV5-9 and TV5-10.
 ## 12. Copyright
 
 This document is placed in the public domain under CC0-1.0.
+
+## 13. Collection names (derived view)
+
+This section defines a derived view. It does not change which P2MR Inscriptions are valid, their numbers, locations, owners or flags, or the state hash of PINS-2 §4.4.
+
+**13.1 Valid genesis.** For this section, a P2MR Inscription is a valid collection genesis if and only if all of these hold:
+
+1. Its content type is exactly `application/json`.
+2. It has no `reinscription` flag and no `opaque` flag, and it has a field 5.
+3. Field 5 is canonical CBOR (PINS-4 §2.1) and decodes to a map.
+4. The `schema` value is `pins-collection/1` or `pins-collection/2`, and the map has none of `price_bits`, `price_sources` and `price_time`.
+5. The keys are exactly the keys of that schema, in order: for `pins-collection/1`, `schema`, `name`, `supply`, `first`, `name_prefix`, `root`, `issuer`, `item_type`; for `pins-collection/2`, the same without `item_type`. `sale_commitment` MAY follow the last of those keys, and `reserve` MAY be last.
+6. `name` is text and not empty. `supply` is an integer from 1 to floor((2^53 - 1) / 32). `first` is an integer from 0 to 2^53 - 1. `name_prefix` is text. `item_type`, for `pins-collection/1`, is non-empty text. `root` and `issuer` are text of 64 lowercase hexadecimal characters. The reveal leaf binds `issuer` (PINS-1 §4.5). `sale_commitment`, when present, is text of 64 lowercase hexadecimal characters. `reserve`, when present, is a map whose `groups` is an array of maps with text `trait_type`, text `value` and integer `count`, and whose `extra` is an integer; each `count` and `extra` is from -2^53 to 2^53 - 1.
+
+The name is the `name` value of field 5. The body is not read. A repeated key takes its last value (PINS-4 §2.1 rule 8).
+
+**13.2 Name key.** The name key of a name is computed with the Unicode 17.0.0 tables published with this specification, as follows:
+
+1. NFKC;
+2. the lower case of each code point, with no context rule and no locale condition;
+3. NFKC;
+4. remove every code point with the property White_Space;
+5. NFKC;
+6. replace every U+03C2 by U+03C3.
+
+Two names have the same key if and only if the results are equal, code point by code point. An implementation MUST NOT use a platform normalization or case function. If the result is empty, the genesis has no name key.
+
+The tables are the exported values of `packages/indexer/name-key-tables.ts`, generated from the Unicode 17.0.0 Unicode Character Database. Each SHA-256 is over the UTF-8 bytes of the exported string; for `WHITE_SPACE`, over the decimal code points joined by commas, in table order.
+
+| Table | Content | SHA-256 of the shipped table |
+|---|---|---|
+| `DECOMPOSITIONS` | decomposition mappings, compatibility and canonical | `5d6f18ddefc399500d371c611a05b5c55fe56176232316b5202160b2303ef71d` |
+| `COMBINING_CLASSES` | canonical combining classes other than 0 | `c39751d302f7e7a85ee38805a2101ac3dbf25c75c77bde986bab049e4e991558` |
+| `COMPOSITIONS` | primary composites | `3e5962bc0a87ffdcd25f6bfc4088d1575869e8b1ba725dfd0957fbd4b99f5735` |
+| `LOWER_CASE` | lower case of each code point | `ebbd56bb8fcf440846b022f492be962d3d6687dde367440a5f0f2928294f780a` |
+| `WHITE_SPACE` | the 25 White_Space code points | `221eaeff21a4eaa35eadfcb61bbd422273d82e6d52ff0a31f49f9759ca8edeff` |
+
+The source files they were generated from:
+
+| Unicode 17.0.0 source file | SHA-256 |
+|---|---|
+| `UnicodeData.txt` | `2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c` |
+| `SpecialCasing.txt` | `efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588` |
+| `PropList.txt` | `130dcddcaadaf071008bdfce1e7743e04fdfbc910886f017d9f9ac931d8c64dd` |
+| `DerivedNormalizationProps.txt` | `71fd6a206a2c0cdd41feb6b7f656aa31091db45e9cedc926985d718397f9e488` |
+
+Hangul syllables use the formulas of UAX #15.
+
+**13.3 Order.** Chain order is the order of PINS-2 §4.1.
+
+**13.4 First claimant.** At a tip, for a non-empty key K, the first claimant of K is the valid collection genesis, in a block of the active chain at or after the activation height, whose name key is K and that is first in chain order among all such geneses. That genesis has name status "first". Every other valid collection genesis with name key K has name status "later". A valid collection genesis with no name key has name status "unkeyed".
+
+**13.5 Activation.** The activation height of this section is 161,948 on mainnet and 0 on testnet4 and regtest.
+
+**13.6 Changes of the chain.** The view is computed from the active chain. After a reorg it MUST equal the view computed from scratch on the new active chain. Applications MUST NOT present a name status as final before CONFIRMATIONS_FINAL confirmations (PINS-2 §4.3).
+
+**13.7 Unchanged status.** Closing, burning, losing or transferring a genesis, and the absence of items, MUST NOT change its name status while it is on the active chain. A transfer does not change it, because the status follows the genesis ID.
+
+**13.8 Prefix.** name_prefix is not a name key and is not claimed.
+
+**13.9 Display.** A reader that shows a name status MUST show or link the full genesis ID of the genesis and of the first claimant, and MUST show the name as plain text, isolated from the surrounding text direction, with every invisible character shown as a code.
+
+**13.10 Version.** The key version is pins-name-key/1. A later key version is a new rule with its own activation height.
+
+The key vectors are in [`vectors/name-key.json`](vectors/name-key.json), and the chain vectors in [`vectors/regtest/name-claims.json`](vectors/regtest/name-claims.json).

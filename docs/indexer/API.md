@@ -246,6 +246,33 @@ GET /output/<txid>:0?limit=1000
 - **`offset` and `limit`** take the rule of [Reading lists](#reading-lists). A page that starts after the first row, or that is shorter than `total`, is not the whole list: read all of it (`limit=1000` covers 1000 rows).
 - **An answer without `known`** is not an `/output` answer. The library of `packages/sale` refuses it, so it is never read as "nothing here".
 
+## Collection names
+
+`GET /names` answers the first-come, first-served collection names (`pins-name-fcfs/1`). It is a derived view: it changes no P2MR Inscription, no number and no state hash. Among the valid collection geneses of the active chain at or after the activation height (161,948 on mainnet, 0 on testnet4 and regtest), the first one in chain order (block height, transaction position, envelope index) whose name key equals a key is the first claimant of that key. Both collection schemas, `pins-collection/1` and `pins-collection/2`, share one name space. A later valid genesis with the same key stays a valid collection and is addressed by its genesis ID. The mempool is not included. The registry is kept per tip, named by the height, the block hash and the state hash, and computed again when the tip changes, including a reorg to another branch of the same height. Every query parameter is checked before the registry is read. The view is computed from the stored P2MR Inscriptions, so after a reorg it equals the view of the new active chain. It adds no table to the database.
+
+The name key is `pins-name-key/1`, computed from tables pinned to Unicode 17.0.0: NFKC, the lower case of each code point with no context rule, NFKC, remove every White_Space code point, NFKC, then replace U+03C2 by U+03C3. Look-alike characters are not folded: a Cyrillic "а" in "Flаtbits" gives a different key from "flatbits", and both names can have a first claimant. Invisible characters stay in the key. Names are untrusted on-chain text: a client shows them as plain text, isolated from the surrounding text direction, with invisible characters shown as codes, and shows the genesis ID next to the name.
+
+| Request | Answer |
+|---|---|
+| `/names?name=<percent-encoded UTF-8>` | The status of the name. The server computes the key. |
+| `/names?key=<percent-encoded UTF-8 key>` | The status of a key. The key must be canonical (its own key); otherwise `400`. |
+| `/names?keyHash=<64 lowercase hex>` | The status of a key hash: SHA-256 of `pins-name-key/1`, one zero byte, and the key in UTF-8. The key `flatbits` has key hash `4f2a5faf0bf7fdfa79ea88923ba9330011e69918af8c97cb7644227fd7ecd5d8`. |
+| `/names?genesis=<id>` | The name status of one genesis: `first`, `later` or `unkeyed`. For `later`, `firstClaimant` is the first claimant of the same key. The full name and key are returned. |
+| `/names`, `/names?offset=&limit=` | The first claimants, in chain order, paged. |
+
+`GET /names` lists keyed first claimants only: one row per key, the first valid genesis in chain order with that key. It does not list later geneses except as the `later` page of one lookup, and it does not list unkeyed geneses. A published list of every valid genesis, such as the static export of a collection site, is built from `registryOf` directly (`packages/indexer/names.ts`), whose `geneses` holds every valid genesis at or after the activation height, later and unkeyed ones included, in chain order.
+
+Exactly one of `name`, `key`, `keyHash`, `genesis`, or none, is given. `laterOffset` and `laterLimit` page the later geneses of one key and work with `name`, `key` and `keyHash`, so the later geneses of a very long name can be paged by its key hash. `offset` and `limit` are only for the list.
+
+- `name` and `key`: at most 2,048 UTF-8 bytes after decoding, and the whole request target at most 8,192 bytes; otherwise `400`, "name too long for this route; use keyHash".
+- `limit` and `laterLimit`: default 100, from 1 to 500. `offset` and `laterOffset`: from 0. Outside the range: `400`.
+- A bad percent escape, invalid UTF-8, an unknown or repeated parameter, a parameter without `=`, or a bad `keyHash` or `genesis`: `400`. A `genesis` that is unknown, not a valid genesis, or below the activation height: `404`.
+- In list answers and lookups, a name or key longer than 64 code points is cut at 64 code points and marked `nameCut` or `keyCut`. `GET /names?genesis=<id>` returns the full name and key.
+
+Status words: for a name, `claimed`, `unclaimed`, or `unkeyed` (the query has an empty key). For a genesis, `first`, `later`, or `unkeyed`. Each genesis carries `confirmations` and `final`: `final` is `true` from 6 confirmations. A name status is not final before 6 confirmations.
+
+A lookup by `name`, `key` or `keyHash` returns the input as given in `query`, beside the computed `key`. Every answer carries `rule`, `keyVersion`, `unicodeVersion` and `tip` (`height` and `hash`). A client treats an answer with a missing or different `rule` or `keyVersion` as "not checked", never as "unclaimed". Every response carries `Cache-Control: no-store`.
+
 ## Status
 
 `/status` answers:
@@ -258,6 +285,7 @@ GET /output/<txid>:0?limit=1000
 | `inscriptions` | The number of P2MR Inscriptions indexed. |
 | `undoBlocks` | The blocks the undo log can still roll back. |
 | `activationHeight` | The height the database started from, or `null`. |
+| `history` | The activity history: `{ available, complete, coveredFrom }`. See [Activity history](#activity-history). |
 | `standards` | The standards of [docs/specs](../specs/README.md) this indexer implements. |
 | `schemas` | The `schema` texts of the records it reads from field 5. |
 
@@ -268,6 +296,73 @@ GET /output/<txid>:0?limit=1000
 
 - **`standards`** lists PINS-1 to PINS-5. PINS-6 (trades between wallets and marketplaces) is not listed, because the indexer reads no PSBT. `version` is the version line of the document. Every change to a document is recorded in [docs/specs/CHANGELOG.md](../specs/CHANGELOG.md). A client that depends on a standard should check that its id is in the list and read the changelog when the version changes. The list comes from `STANDARDS` in `packages/protocol/index.mjs`, and a test compares it with the index and the version line of every document.
 - **`schemas`** are the texts the indexer accepts. These carry a version (`/1`), which is how a record format would change. `collection` and `price` are the launch texts unless the indexer was started with a rehearsal `--schema`. `leafList`, `saleReveal` and `close` are fixed. A record with another schema text is ignored, as PINS-5 says.
+
+## Activity history
+
+The indexer records every reveal and every move of a P2MR Inscription, and serves that history on four routes. Only confirmed blocks are recorded: there are no unconfirmed events.
+
+```
+GET /inscription/{id}/activity?limit=25&before=<token>
+GET /address/{address}/activity?limit=25&before=<token>&direction=all|received|sent
+GET /address/activity?address=<address>&limit=25&before=<token>&direction=all|received|sent
+GET /activity?limit=1000&after=<token>
+```
+
+One event is one reveal (`kind: "inscribed"`) or one move (`kind: "moved"`). A bit paid as a fee and placed by the coinbase of the same block is one event, with `viaFee: true`.
+
+### Answers
+
+An answer of `/inscription/{id}/activity` has `id` and `number` at the top. An answer of an address route has `address` and `direction`. Every answer has:
+
+| Key | Meaning |
+|---|---|
+| `tip` | `{ height, hash }` of the tip of this answer, the same as `X-Indexed-Tip`. |
+| `history` | `{ complete, coveredFrom }`. `complete: true` means the history covers the activation height through `tip`. When it is `false`, `coveredFrom` is the first block covered, or `null` when that block is not known or is above the tip. |
+| `total` | The number of events for this request, or `null` when `history.complete` is `false`. |
+| `limit` | The limit used. |
+| `next` | The page token of the next page, or `null` on the last page. It is the token of the last event of this page. |
+| `events` | The events, newest first on the item and address routes, in chain order on `/activity`. |
+
+Each event has `height`, `eventIndex` (its place in the block, from 0), `event`, `kind`, `blockHash`, `time` (header time in seconds, or `null`), `confirmations`, `txid`, `txIndex`, `txCount` (`null` when not known), `vin`, `viaFee`, `endState`, `from` and `to`.
+
+- `event` is `inscribed` for a reveal, whatever its end. For a move it is `transferred`, `self` (same holder), `burned` or `lost`.
+- `endState` is `burned`, `lost` or `unbound` when `to` is not located, otherwise `null`.
+- `from` is `null` for a reveal. `to` is always present. A side is `{ state, txid, vout, offset, address, script }`. `address` is the holder, a bech32m address or `script:<hex>`, or `null` when there is none. A burn keeps the `OP_RETURN` output in `txid`, `vout` and `offset`.
+- When `viaFee` is `true`, the event also has `coinbaseTxid`, `txFeeOffset` and `coinbaseOffset`.
+- An event of an address or of `/activity` also has `id` and `number` of its P2MR Inscription.
+- An event of an address also has `direction` (`inscribed`, `received`, `sent` or `self`) and `otherAddress` (the other holder, or `null`).
+
+`direction=received` lists events that end at the address, reveals included, without self-moves. `direction=sent` lists events that leave the address, moves to burned or lost included, without self-moves. `all` lists both, and a self-move once. `total` follows the same filter.
+
+### Page tokens
+
+A page token is `<height>.<event_index>` of an event. The item and address routes read newest first, so `before` returns the events strictly older than the token. `/activity` reads in chain order, so `after` returns the events strictly newer than it. `(height, event_index)` is the same on every replay and in every rebuilt file, so a token stays valid after a restart, a reorg of newer blocks, or a switch to a rebuilt file.
+
+Events inside a block are ordered by transaction, moves before reveals, moves by input index, offset in the spent output and number, reveals by input and envelope order, and the events placed by the coinbase last, by paying transaction.
+
+### Inputs
+
+| Input | Rule |
+|---|---|
+| `id` | 64 lowercase hex digits, `i`, and a canonical decimal index of at most 10 digits. |
+| `address` | A bech32m P2MR address of the network (all uppercase accepted), or `script:` and lowercase hex of even length. `script:5220…` (a P2MR output, which has an address) and `script:6a…` (`OP_RETURN`, never a holder) are refused. |
+| `limit` | Digits, 1 to 100 on the item and address routes (default 25), 1 to 1000 on `/activity` (default 1000). |
+| `before`, `after` | A page token, each part 1 to 15 digits. |
+| `direction` | `all`, `received` or `sent`. |
+
+Any other value, an unknown parameter, a repeated parameter, and an address given both in the path and with `?address=` are answered `400`. An id that names no P2MR Inscription at the tip is `404`. A well-formed address that was never a holder is `200` with no events.
+
+### Empty, partial and unavailable
+
+- `200` with no events and `history.complete: true`: no activity, up to the index tip.
+- `history.complete: false`: some older activity is missing. This happens for a database written before the history existed, or written later by an older version (1.4.0, 1.5.0 or 1.6.0). Such a file records new blocks from a known height, and the history stays partial until the index is built again into a new database file.
+- `503` `history not available`: the file has no history, has an unknown history rule, or was written by another version and not opened for writing since.
+
+Every answer of these routes, errors included, has `Cache-Control: no-store`.
+
+### Bulk route
+
+`GET /activity` returns the whole history, up to 1000 events per request. It is for a local or internal static export that reads the indexer directly. Do not expose it through a public worker, proxy or website. It follows the same input checks, snapshot and `no-store` rules as the other history routes. An export that reads it in several requests should stop or start again if `X-Indexed-Tip` changes between requests.
 
 ## Caching
 

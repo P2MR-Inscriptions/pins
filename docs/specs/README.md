@@ -16,7 +16,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 | Output type | P2MR, witness v2, leaf version `0xc0` |
 | Signatures | SLH-DSA-SHA2-128s-bounded30 (`OP_CHECKSIGPQC`) |
 | Specification license | CC0-1.0 |
-| Version | 1.3.0 (the version of the specifications, not of the tools). PINS-1 through PINS-6 are one release: PINS-5 is 1.3.0, PINS-6 is 1.2.0, PINS-1 and PINS-4 are 1.1.0, PINS-2 and PINS-3 are 1.0.0. The verification record and the test vectors are listed below. |
+| Version | 1.4.0 (the version of the specifications, not of the tools). PINS-1 through PINS-6 are one release: PINS-5 is 1.4.0, PINS-6 is 1.2.0, PINS-1 and PINS-4 are 1.1.0, PINS-2 and PINS-3 are 1.0.0. The verification record and the test vectors are listed below. |
 | Verified against | Qbit Core v1.0.1 (`Qbit-Org/qbit`, `0439a7e5`), reviewed 15 November 2026; `@qbit-oss/protocol` 0.1.2 and `@qbit-oss/pqc` 0.1.1, the versions `package-lock.json` pins ([pinned versions](../PINNED_VERSIONS.md)) |
 
 ## Standards
@@ -27,7 +27,7 @@ transactions, bound to individual bits, tracked and transferred with ordinary Qb
 | [PINS-2](PINS-2.md) | Indexing | P2MR Inscription numbering, activation height, reorgs, witness-pruning requirements, optional bit-numbering overlay |
 | [PINS-3](PINS-3.md) | Transfer and Ownership | first-bit binding, FIFO, fees and coinbase, burns, wallet rules |
 | [PINS-4](PINS-4.md) | Metadata | CBOR in field 5, item schema, traits |
-| [PINS-5](PINS-5.md) | Collections and Provenance | issuer key, Merkle root, genesis (one content type, or one per item), leaf list, closing, authenticity, committed sale order |
+| [PINS-5](PINS-5.md) | Collections and Provenance | issuer key, Merkle root, genesis (one content type, or one per item), leaf list, closing, authenticity, committed sale order, collection names (derived view) |
 | [PINS-6](PINS-6.md) | PSBT Trades | atomic swap templates, signature types, the optional committed purchase of a primary sale |
 
 ## Test vectors

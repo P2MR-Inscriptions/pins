@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { buildVectors, VECTOR_DIR } from "../../scripts/vectors.ts";
@@ -43,9 +43,18 @@ function referenceProofHolds(leaf: Buffer, index: number, count: number, path: s
 
 test("every vector file is what the code of this repository produces", async () => {
   const built = await buildVectors();
+  const names = Object.keys(built);
+  // Top-level files are listed by the directory; a nested file, such as regtest/name-claims.json, is checked by its path.
+  const topLevel = names.filter((name) => !name.includes("/")).sort();
+  const nested = names.filter((name) => name.includes("/")).sort();
   const onDisk = readdirSync(VECTOR_DIR).filter((name) => name.endsWith(".json")).sort();
-  assert.deepEqual(onDisk, Object.keys(built).sort());
-  for (const [name, content] of Object.entries(built)) assert.equal(readFileSync(join(VECTOR_DIR, name), "utf8"), content, name);
+  assert.deepEqual(onDisk, topLevel);
+  for (const name of topLevel) assert.equal(readFileSync(join(VECTOR_DIR, name), "utf8"), built[name], name);
+  assert.ok(nested.includes("regtest/name-claims.json"), "regtest/name-claims.json is built");
+  for (const name of nested) {
+    assert.ok(existsSync(join(VECTOR_DIR, name)), `${name} is missing`);
+    assert.equal(readFileSync(join(VECTOR_DIR, name), "utf8"), built[name], name);
+  }
 });
 
 test("the leaf vectors agree with a separate reading of PINS-5 §5.1", () => {

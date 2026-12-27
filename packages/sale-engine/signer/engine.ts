@@ -76,6 +76,7 @@ import { FeedChanged, type FeedStore } from "./feed-store.ts";
 import { StoreLockLost } from "./store.ts";
 import type { Journal, JournalRecord } from "./journal.ts";
 import type { Signer } from "./pool.ts";
+import { CommitmentsIndex, commitmentsAnswer } from "./commitments.ts";
 
 /** One sale item: its outpoint at `S_item`, its item number, and its cold signature. The list is in §8.4 order. */
 export type Item = Outpoint & { number: number; cold: string };
@@ -217,6 +218,10 @@ export class Engine {
     { kind: "Cp" | "Cf" | "item"; commitment: string | null }
   >();
   private scanned: { height: number; hash: string } | null = null;
+  /** The lists the read-only `commitments` method reads, kept current as records are applied. */
+  private readonly listing: CommitmentsIndex;
+  /** Items held by a commitment and not yet delivered or withdrawn (a count only). */
+  private heldItems = 0;
   private scanStart: number;
   private haltReason: string | null = null;
   private haltScope: HaltScope | null = null;
@@ -245,6 +250,7 @@ export class Engine {
       this.watched.set(key(item), { kind: "item", commitment: null });
     }
     this.order = options.items.map((item) => item.number);
+    this.listing = new CommitmentsIndex(options.items);
     for (const entry of options.feed.state.templates.values()) this.addTemplate(entry.template);
     for (const record of options.records) this.apply(record);
   }
@@ -383,11 +389,49 @@ export class Engine {
     const touched = typeof r.txid === "string" ? r.txid : null;
     const [held0, queued0] = touched ? this.commitmentShare(this.commitments.get(touched)) : [0, 0];
     this.applyRecord(r);
+    this.indexRecord(r);
     if (touched) {
       const [held1, queued1] = this.commitmentShare(this.commitments.get(touched));
       this.heldByCommitments += held1 - held0;
       this.queuedSignatures += queued1 - queued0;
     }
+  }
+
+  /** Brings the lists of the `commitments` method up to date with a record that was just applied. */
+  private indexRecord(r: JournalRecord): void {
+    this.listing.onRecord();
+    const c = typeof r.txid === "string" ? this.commitments.get(r.txid) : undefined;
+    if (!c) return;
+    if (r.kind === "commitment") this.listing.onCommitment(c);
+    else if (r.kind === "refund-now" || r.kind === "assign" || r.kind === "outcome") this.listing.onStateChange(c);
+    if (r.kind === "assign") this.heldItems += c.items.length;
+    if (r.kind === "outcome") {
+      if (c.state === "delivered" || c.state === "dead") this.heldItems -= c.items.length;
+      this.listing.onOutcome(c, (o) => (this.byKey.get(key(o)) as Item).number);
+    }
+  }
+
+  /**
+   * The read-only `commitments` method (schema pins-sale-commitments/1): see commitments.ts. Reads memory only.
+   */
+  listCommitments(params: unknown): Record<string, unknown> {
+    const terms = this.o.feed.state.terms;
+    return commitmentsAnswer(
+      {
+        index: this.listing,
+        network: terms?.network ?? "",
+        scanned: this.scanned,
+        terms: this.terms,
+        templateOf: (templateId) => {
+          const built = this.built.get(templateId);
+          return built ? { q: built.template.q, receiveScript: toHex(built.template.R_r) } : null;
+        },
+        itemNumberOf: (o) => (this.byKey.get(key(o)) as Item).number,
+        outcomeOfItem: (txid) => this.commitments.get(txid)?.outcome ?? null,
+        heldItems: () => this.heldItems,
+      },
+      params,
+    );
   }
 
   private applyRecord(r: JournalRecord): void {

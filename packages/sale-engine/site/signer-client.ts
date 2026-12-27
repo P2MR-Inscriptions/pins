@@ -3,7 +3,8 @@
 /**
  * The site's side of the signer socket (<NAMESPACE>_SALE_SOCKET, signer/env.ts): one JSON request, one JSON answer. The site has no
  * key and no way to make the signer sign anything; it can ask for the status, the feed, a template, and the state
- * of a commitment.
+ * of a commitment. The signer also answers the read-only `commitments` method (pins-sale-commitments/1), which
+ * lists commitments, outcomes or items for an operator view; a caller may pass it as the method too.
  */
 import { createConnection } from "node:net";
 import { envName } from "../signer/env.ts";
@@ -17,7 +18,7 @@ export class SignerRefusal extends Error {
   }
 }
 
-export type SignerCall = <T>(method: "status" | "feed" | "template" | "commitment", params?: Record<string, unknown>) => Promise<T>;
+export type SignerCall = <T>(method: "status" | "feed" | "template" | "commitment" | "commitments", params?: Record<string, unknown>) => Promise<T>;
 
 const MAX_ANSWER = 64 * 1024 * 1024;
 

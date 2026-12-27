@@ -6,12 +6,15 @@
  *   feed {from?}             the public feed entries from index `from` (default 0), with its length and head
  *   template {q, R_r, R_b}   issue a template (scripts as hex); written to the feed before it is returned
  *   commitment {txid}        what happened to one commitment; also a hint to read the chain now
+ *   commitments {...}        read-only lists of commitments, outcomes or items (pins-sale-commitments/1); it
+ *                            writes nothing and does not wake the scan (commitments.ts)
  * There is no method that signs, and none that takes a transaction.
  *
  * A request is a JSON object with an `id` (a string of at most MAX_ID_LENGTH characters, a finite number or null), a
  * `method` and optional `params`; the answer echoes the id. A line that does not parse gets code `json`; any other
  * value, or an object without such an id, gets code `params` with id null. Neither closes the connection, and no
- * request, however malformed, can make the reply path throw.
+ * request, however malformed, can make the reply path throw. A line in which any object repeats a key also gets
+ * code `params` with id null, because JSON.parse would silently keep only the last of the repeated keys.
  *
  * Limits: a line over MAX_LINE (16 KiB, counted in bytes of its UTF-8 text without the newline) closes the connection,
  * whether it arrives whole or in pieces; at most MAX_CONNECTIONS connections at once, MAX_IN_FLIGHT requests per
@@ -56,6 +59,40 @@ const NOT_OBJECT = "A request is a JSON object, not an array, a string, a number
 const BAD_ID = "The id must be a string, a finite number or null.";
 const LONG_ID = `The id must be at most ${MAX_ID_LENGTH} characters.`;
 const INTERNAL = "The signer could not handle this request.";
+const DUPLICATE_KEY = "A request must not repeat a key in the same object.";
+
+/**
+ * True when some object of the JSON text `line` (which JSON.parse accepted) has the same key twice. JSON.parse
+ * keeps the last of repeated keys, so a repeated `method` or parameter would otherwise be read silently.
+ * One linear pass: strings are skipped as wholes, and each open object or array gets a frame of its keys.
+ */
+export function hasDuplicateKeys(line: string): boolean {
+  const stack: (Set<string> | null)[] = [];
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line.charCodeAt(i);
+    if (ch === 0x22) {
+      // a string: find its end, then see whether a ':' follows (a key) inside an object
+      const start = i + 1;
+      let j = start;
+      while (j < line.length && line.charCodeAt(j) !== 0x22) {
+        if (line.charCodeAt(j) === 0x5c) j += 1;
+        j += 1;
+      }
+      let k = j + 1;
+      while (k < line.length && (line[k] === " " || line[k] === "\t" || line[k] === "\n" || line[k] === "\r")) k += 1;
+      const frame = stack[stack.length - 1];
+      if (line[k] === ":" && frame) {
+        const key = JSON.parse(line.slice(i, j + 1)) as string;
+        if (frame.has(key)) return true;
+        frame.add(key);
+      }
+      i = j;
+    } else if (ch === 0x7b) stack.push(new Set());
+    else if (ch === 0x5b) stack.push(null);
+    else if (ch === 0x7d || ch === 0x5d) stack.pop();
+  }
+  return false;
+}
 
 /**
  * Parses one line into a request. A property is read only once the value is known to be a non-null, non-array object
@@ -71,6 +108,7 @@ export function parseRequest(line: string): Parsed {
   }
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return { ok: false, id: null, code: "params", error: NOT_OBJECT };
+  if (hasDuplicateKeys(line)) return { ok: false, id: null, code: "params", error: DUPLICATE_KEY };
   const id = (value as Request).id;
   if (id !== null && typeof id !== "string" && !(typeof id === "number" && Number.isFinite(id)))
     return { ok: false, id: null, code: "params", error: BAD_ID };
@@ -131,6 +169,9 @@ export async function handle(
         R_r: String(params.R_r ?? ""),
         R_b: String(params.R_b ?? ""),
       });
+    case "commitments":
+      // Strict: params must be absent or a plain object; commitments.ts checks every parameter.
+      return engine.listCommitments(request.params);
     case "commitment": {
       // The commitment's txid or its template id: both are 64 hex characters.
       const txid = String(params.txid ?? "").toLowerCase();

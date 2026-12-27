@@ -492,7 +492,7 @@ test("HTTP: boundaries of finality, cutting, limits, target size, and the accept
 
     // The request target may be exactly 8,192 bytes, and not one more.
     // A target of exactly 8,192 bytes is not refused for its size: an unknown parameter of that length is named as unknown.
-    const unknownAt = (bytes: number) => `/names?${"z".repeat(bytes - "/names?".length)}`;
+    const unknownAt = (bytes: number) => `/names?${"z".repeat(bytes - "/names?=".length)}=`;
     const atLimit = await get(unknownAt(8192));
     assert.equal(atLimit.status, 400);
     assert.match(atLimit.body.error, /^unknown query parameter/);
@@ -547,6 +547,29 @@ test("a request target with a raw space, DEL or non-ASCII byte is refused with 4
       assert.equal(answer.status, 400, JSON.stringify(target));
     }
   } finally {
+    store.close();
+  }
+});
+
+test("HTTP: a query parameter without = is refused with 400 and no-store", async () => {
+  const store = chain([[genesisTx("noeq", { name: "NoEquals" })]]);
+  const { api, get } = await serve(store);
+  try {
+    const bare = await get("/names?name");
+    assert.equal(bare.status, 400);
+    assert.equal(bare.headers.get("cache-control"), "no-store");
+    assert.match(bare.body.error, /without =/);
+    for (const path of ["/names?foo", "/names?limit", "/names?offset", "/names?key", "/names?keyHash", "/names?genesis", "/names?name&key=a", "/names?name=a&laterLimit"]) {
+      const answer = await get(path);
+      assert.equal(answer.status, 400, path);
+      assert.equal(answer.headers.get("cache-control"), "no-store", path);
+    }
+    // The same parameter with "=" and an empty value is a lookup of the empty name, not a missing "=".
+    const empty = await get("/names?name=");
+    assert.equal(empty.status, 200);
+    assert.equal(empty.body.status, "unkeyed");
+  } finally {
+    await api.close();
     store.close();
   }
 });

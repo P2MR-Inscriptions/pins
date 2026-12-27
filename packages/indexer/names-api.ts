@@ -64,8 +64,9 @@ function parseQuery(raw: string): Map<string, string> {
   for (const part of raw.split("&")) {
     if (part === "") bad("empty query parameter");
     const eq = part.indexOf("=");
-    const name = decodeComponent(eq < 0 ? part : part.slice(0, eq));
-    const value = eq < 0 ? "" : decodeComponent(part.slice(eq + 1));
+    if (eq < 0) bad("query parameter without =");
+    const name = decodeComponent(part.slice(0, eq));
+    const value = decodeComponent(part.slice(eq + 1));
     if (!KNOWN.includes(name)) bad(`unknown query parameter ${JSON.stringify(name)}`);
     if (out.has(name)) bad(`repeated query parameter ${name}`);
     out.set(name, value);

@@ -4,6 +4,10 @@
 
 This file records the reference tools and the repository layout. Specification edits are in [docs/specs/CHANGELOG.md](docs/specs/CHANGELOG.md).
 
+## Unreleased
+
+- Fixed: reading an envelope whose metadata (field 5) is split into many pushes now takes time in proportion to its size. Each further push copied the whole value read so far, so one envelope of 49,900 pushes (3.84 MB, 99,804 instructions), inside every limit, held the thread for tens of seconds. The pushes are now collected and joined once. The fields, bodies and flags read from every script are unchanged (`packages/inscriber/script.ts`).
+
 ## 1.6.0 - 2026-12-25
 
 Tools 1.6.0 run the indexer in three threads, so that a new block or the collection view no longer holds up every request, and fix faults of the indexer that show under reorgs, errors, floods of requests, and more than one indexer on a file. The specifications stay 1.3.0. Indexing rules, the definition of `stateHash`, the database format and the API answers do not change. A database that 1.5.0 built is used as it is: install 1.6.0 and restart the indexer. One from 1.4.0 or earlier needs a new file, as with 1.5.0. Check the memory limit of the service first.

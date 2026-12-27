@@ -257,6 +257,10 @@ function readFields(pushes: Uint8Array[]): ParsedEnvelope {
   }
   const fields: { tag: number; value: Uint8Array }[] = [];
   const seen = new Set<number>();
+  // PINS-1 §5.3: the repeats of field 5 are its chunks, in order. They are collected here and joined once
+  // at the end, so the work grows with the size of the field and not with the square of its chunk count.
+  let metadata: { tag: number; value: Uint8Array } | undefined;
+  const metadataChunks: Uint8Array[] = [];
   for (let i = 0; i < head.length; i += 2) {
     const tagBytes = head[i];
     const value = head[i + 1];
@@ -269,9 +273,17 @@ function readFields(pushes: Uint8Array[]): ParsedEnvelope {
     if (seen.has(tag) && tag !== 5) flags.push("duplicate_field");
     seen.add(tag);
     const existing = fields.find((field) => field.tag === tag);
-    if (existing && tag === 5) existing.value = concatBytes([existing.value, value]);
-    else if (!existing) fields.push({ tag, value });
+    if (existing && tag === 5) metadataChunks.push(value);
+    else if (!existing) {
+      const field = { tag, value };
+      fields.push(field);
+      if (tag === 5) {
+        metadata = field;
+        metadataChunks.push(value);
+      }
+    }
   }
+  if (metadata && metadataChunks.length > 1) metadata.value = concatBytes(metadataChunks);
   const bodyParts = pushes.slice(separator + 1);
   return { fields, body: concatBytes(bodyParts), flags };
 }

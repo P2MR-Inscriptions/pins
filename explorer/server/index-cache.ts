@@ -148,11 +148,11 @@ export class IndexCache {
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const chunks: Piece[][] = new Array(pages);
     chunks[0] = first.pieces;
-    let cursor = 1;
+    let nextPage = 1;
     const worker = async () => {
-      while (cursor < pages) {
-        const index = cursor;
-        cursor += 1;
+      while (nextPage < pages) {
+        const index = nextPage;
+        nextPage += 1;
         const page = await get<{ pieces: Piece[] }>(`/pieces?offset=${index * pageSize}&limit=${pageSize}`, signal);
         chunks[index] = page.pieces;
       }

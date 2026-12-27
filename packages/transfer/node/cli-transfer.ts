@@ -51,7 +51,7 @@ export function parseFlags(args: string[]): { command: string; flag: Flags } {
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i];
     if (!arg.startsWith("--")) {
-      // Never echo an argument that could hold a credential (such as -rpcpassword=...).
+      // Never echo an argument that could hold a credential (such as -rpcpassword followed by = and a value).
       if (/^-+rpc/i.test(arg) || arg.includes("=")) throw new Error("unexpected argument (not shown); RPC credentials are never taken on the command line");
       throw new Error(`unexpected argument ${arg}`);
     }

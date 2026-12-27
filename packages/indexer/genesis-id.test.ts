@@ -7,7 +7,7 @@ import { collectionView } from "./collection.ts";
 import { cloneIndexer, Indexer, bodyFacts, type Inscription } from "./pins.ts";
 
 const ISSUER = "ab".repeat(32);
-const cursor = { tipHeight: 20, blockHash: () => null };
+const chainTip = { tipHeight: 20, blockHash: () => null };
 
 function genesis(id: string, name: string, createdHeight: number): Inscription {
   return {
@@ -51,26 +51,26 @@ function indexerWith(genesisId?: string): Indexer {
 }
 
 test("without a genesis id the first valid genesis in chain order is used", async () => {
-  const view = await collectionView(indexerWith(), cursor);
+  const view = await collectionView(indexerWith(), chainTip);
   assert.equal(view.genesisId, FIRST);
   assert.equal(view.name, "First");
 });
 
 test("a genesis id selects that inscription, even when an earlier genesis is valid", async () => {
-  const view = await collectionView(indexerWith(SECOND), cursor);
+  const view = await collectionView(indexerWith(SECOND), chainTip);
   assert.equal(view.status, "present");
   assert.equal(view.genesisId, SECOND);
   assert.equal(view.name, "Second");
 });
 
 test("a genesis id that names no valid genesis gives an absent collection", async () => {
-  assert.equal((await collectionView(indexerWith(`${"33".repeat(32)}i0`), cursor)).status, "absent");
+  assert.equal((await collectionView(indexerWith(`${"33".repeat(32)}i0`), chainTip)).status, "absent");
 });
 
 test("a copy of an indexer keeps the genesis id", async () => {
   const copy = cloneIndexer(indexerWith(SECOND));
   assert.equal(copy.genesisId, SECOND);
-  assert.equal((await collectionView(copy, cursor)).genesisId, SECOND);
+  assert.equal((await collectionView(copy, chainTip)).genesisId, SECOND);
 });
 
 test("the indexer command refuses a genesis id that is not an inscription id", () => {

@@ -85,7 +85,7 @@ test("the first valid price inscription wins and a genesis needs no price", asyn
 });
 
 test("a genesis without a price is valid and one that carries a price is not", async () => {
-  const cursor = { tipHeight: 20, blockHash: () => null };
+  const chainTip = { tipHeight: 20, blockHash: () => null };
   const clean = new Indexer();
   clean.inscriptions.set("g", item({
     id: "g",
@@ -95,7 +95,7 @@ test("a genesis without a price is valid and one that carries a price is not", a
     createdHeight: 4,
     leafIssuer: ISSUER,
   }));
-  const pending = await collectionView(clean, cursor);
+  const pending = await collectionView(clean, chainTip);
   assert.equal(pending.status, "present");
   assert.equal(pending.name, "Example");
   assert.equal(pending.priceStatus, "pending");
@@ -109,12 +109,12 @@ test("a genesis without a price is valid and one that carries a price is not", a
     body: new TextEncoder().encode("{}"),
     createdHeight: 4,
   }));
-  assert.equal((await collectionView(priced, cursor)).status, "absent");
+  assert.equal((await collectionView(priced, chainTip)).status, "absent");
 
   const early = await encodePriceField({ genesis: "g", price: PRICE });
   clean.inscriptions.set("early", item({ id: "early", metadata: early, createdHeight: 3 }));
   clean.inscriptions.set("kept", item({ id: "kept", metadata: await encodePriceField({ genesis: "g", price: PRICE }), createdHeight: 9 }));
-  const ready = await collectionView(clean, cursor);
+  const ready = await collectionView(clean, chainTip);
   assert.equal(ready.priceStatus, "ready");
   assert.equal(ready.priceId, "kept");
   assert.equal(ready.priceBits, PRICE.price_bits);

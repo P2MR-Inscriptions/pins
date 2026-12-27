@@ -25,13 +25,13 @@ Security fixes go to the latest release and to `main`. Older lines get no backpo
 | `1.1.x` (tag `v1.1.0`): reference tools and explorer | No: affected by GHSA-7m6v-622m-vm78. Upgrade to 1.6.x |
 | `1.0.x` (tags `v1.0.0` and `v1.0.1`): reference tools and explorer | No: affected by GHSA-7m6v-622m-vm78. Upgrade to 1.6.x |
 
-The specifications PINS-1 to PINS-6 have their own version (1.0.0, 1.1.0, 1.2.0 or 1.3.0, in the table at the top of each document; the set as a whole is 1.3.0). A report about them is handled like any other report.
+The specifications PINS-1 to PINS-6 have their own version (1.0.0, 1.1.0, 1.2.0, 1.3.0 or 1.4.0, in the table at the top of each document; the set as a whole is 1.4.0). A report about them is handled like any other report.
 
 ## What this tree will not do
 
 - There is no rollback command. `broadcast` does not withdraw a transaction. A second run skips a transaction the node already considers confirmed.
 - The indexer undoes a block only when the node disconnects that block. The default undo depth is 1,000 blocks (PINS-2 §4.3). A deeper reorg throws. The process does not invent a chain and it does not broadcast.
-- `keygen`, `address`, `assign`, `sign`, and `price` refuse an RPC URL. The issuer keyfile stays on the offline machine. The passphrase is read from the terminal. Tests may set `PINS_KEY_PASSPHRASE`. Do not set that variable for a real key.
+- `keygen`, `address`, `root`, `assign`, `sign`, `price`, `unsold-address`, `sale-reveal`, `unsold-transfer` and `close` refuse an RPC URL. Only `utxo`, `broadcast` and `preflight` talk to a node. The issuer keyfile stays on the offline machine. The passphrase is read from the terminal. Tests may set `PINS_KEY_PASSPHRASE`. Do not set that variable for a real key.
 - The HTTP API binds to `127.0.0.1` only.
 - The reference indexer leaves a sale at `waiting_for_wallet`. It does not keep a sale key online.
 

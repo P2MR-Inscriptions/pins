@@ -18,8 +18,11 @@ license:
 repository-code: "https://github.com/P2MR-Inscriptions/pins"
 url: "https://github.com/P2MR-Inscriptions/pins"
 keywords:
+  - P2MR Inscriptions
+  - PINS
   - Qbit
+  - QBT
   - P2MR
-  - inscriptions
+  - post-quantum
   - indexer
   - protocol

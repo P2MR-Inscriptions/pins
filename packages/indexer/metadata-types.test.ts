@@ -8,7 +8,7 @@ import { Indexer, bodyFacts, type Inscription } from "./pins.ts";
 
 const ISSUER = "ab".repeat(32);
 const OTHER = "cd".repeat(32);
-const cursor = { tipHeight: 20, blockHash: () => null };
+const chainTip = { tipHeight: 20, blockHash: () => null };
 
 function item(partial: Partial<Inscription> & { id: string }): Inscription {
   return {
@@ -117,7 +117,7 @@ function assertOnlyGoodPiece(view: CollectionView): void {
 }
 
 test("a collection with one authentic item and no other inscriptions", async () => {
-  assertOnlyGoodPiece(await collectionView(collection(), cursor));
+  assertOnlyGoodPiece(await collectionView(collection(), chainTip));
 });
 
 for (const [label, metadata] of NOT_ITEMS) {
@@ -125,7 +125,7 @@ for (const [label, metadata] of NOT_ITEMS) {
     for (const [leafIssuer, id] of [[ISSUER, "bad-issuer"], [OTHER, "bad-other"]] as const) {
       const indexer = collection();
       indexer.inscriptions.set(id, item({ id, n: 3, createdHeight: 5, leafIssuer, metadata }));
-      assertOnlyGoodPiece(await collectionView(indexer, cursor));
+      assertOnlyGoodPiece(await collectionView(indexer, chainTip));
     }
   });
 }

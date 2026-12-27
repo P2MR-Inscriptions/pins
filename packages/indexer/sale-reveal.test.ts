@@ -18,7 +18,7 @@ const LEAVES = [1, 2, 3].map((n) => {
   return sha(Buffer.concat([number, sha(BODIES[n - 1]), sha(METAS[n - 1])]));
 });
 const ROOT = sha(Buffer.concat([sha(Buffer.concat([LEAVES[0], LEAVES[1]])), sha(Buffer.concat([LEAVES[2], LEAVES[2]]))]));
-const cursor = { tipHeight: 100, blockHash: () => "22".repeat(32) };
+const chainTip = { tipHeight: 100, blockHash: () => "22".repeat(32) };
 
 function item(partial: Partial<Inscription> & { id: string }): Inscription {
   return {
@@ -88,10 +88,10 @@ function addItems(indexer: Indexer, numbers: number[], createdHeight: number, cr
 const add = (indexer: Indexer, id: string, metadata: Buffer, over: Partial<Inscription> = {}) =>
   indexer.inscriptions.set(id, item({ id, contentType: "text/plain", metadata, createdHeight: 12, ...over }));
 
-const authentic = async (indexer: Indexer) => (await collectionView(indexer, cursor)).pieces?.filter((piece) => piece.authentic).map((piece) => piece.number);
+const authentic = async (indexer: Indexer) => (await collectionView(indexer, chainTip)).pieces?.filter((piece) => piece.authentic).map((piece) => piece.number);
 
 test("without a closing inscription every item of the leaf list is authentic", async () => {
-  const view = await collectionView(collection(), cursor);
+  const view = await collectionView(collection(), chainTip);
   assert.equal(view.closingId, undefined);
   assert.deepEqual(view.pieces?.map((piece) => piece.authentic), [true, true, true]);
 });
@@ -100,7 +100,7 @@ test("an item inscribed after the closing inscription is not authentic", async (
   const indexer = collection();
   addItems(indexer, [2, 3], 13);
   add(indexer, "close", closing());
-  const view = await collectionView(indexer, cursor);
+  const view = await collectionView(indexer, chainTip);
   assert.equal(view.closingId, "close");
   assert.deepEqual(view.pieces?.map((piece) => piece.authentic), [true, false, false]);
 });
@@ -113,7 +113,7 @@ test("the closing inscription orders by block, transaction position, and envelop
   addItems(indexer, [2], 12, 3);
   add(indexer, "later", closing(), { createdHeight: 12, createdIndex: 4 });
   assert.deepEqual(await authentic(indexer), [1]);
-  assert.equal((await collectionView(indexer, cursor)).closingId, "close");
+  assert.equal((await collectionView(indexer, chainTip)).closingId, "close");
 });
 
 test("a closing inscription must match the genesis and be signed by the issuer", async () => {
@@ -135,7 +135,7 @@ test("a closing inscription must match the genesis and be signed by the issuer",
   for (const [label, metadata, over] of bad) {
     const indexer = collection();
     add(indexer, "close", metadata, over);
-    const view = await collectionView(indexer, cursor);
+    const view = await collectionView(indexer, chainTip);
     assert.equal(view.closingId, undefined, label);
     assert.deepEqual(view.pieces?.map((piece) => piece.authentic), [true, true, true], label);
   }
@@ -144,7 +144,7 @@ test("a closing inscription must match the genesis and be signed by the issuer",
 test("a closing inscription in the transaction of the genesis closes the collection before any item", async () => {
   const indexer = collection();
   add(indexer, "close", closing(), { createdHeight: 10, n: 2 });
-  assert.equal((await collectionView(indexer, cursor)).closingId, "close");
+  assert.equal((await collectionView(indexer, chainTip)).closingId, "close");
   assert.deepEqual(await authentic(indexer), []);
 });
 
@@ -164,13 +164,13 @@ test("only a sale reveal signed by the issuer with the committed secret opens th
   for (const [label, metadata, over] of bad) {
     const indexer = collection();
     add(indexer, "reveal", metadata, over);
-    const view = await collectionView(indexer, cursor);
+    const view = await collectionView(indexer, chainTip);
     assert.equal(view.seedRevealed, false, label);
     assert.equal(view.orderStatus, "pending", label);
   }
   const indexer = collection();
   add(indexer, "reveal", reveal());
-  const view = await collectionView(indexer, cursor);
+  const view = await collectionView(indexer, chainTip);
   assert.equal(view.seedRevealed, true);
   assert.equal(view.orderStatus, "ready");
   assert.deepEqual([...(view.order ?? [])].sort(), [1, 2, 3]);
@@ -180,7 +180,7 @@ test("the bare secret as an inscription body does not reveal the sale order", as
   const indexer = collection();
   indexer.inscriptions.set("raw", item({ id: "raw", contentType: "application/octet-stream", body: SECRET, createdHeight: 12 }));
   add(indexer, "early", reveal(), { createdHeight: 9 });
-  const view = await collectionView(indexer, cursor);
+  const view = await collectionView(indexer, chainTip);
   assert.equal(view.seedRevealed, false);
   assert.equal(view.orderStatus, "pending");
   assert.equal(view.orderPendingReason, "sale secret is not revealed");
@@ -191,7 +191,7 @@ test("the first valid sale reveal in chain order is the one used", async () => {
   add(indexer, "late", reveal(), { createdHeight: 14 });
   add(indexer, "bad", reveal({ secret: Buffer.alloc(32, 0x12) }), { createdHeight: 12 });
   add(indexer, "first", reveal(), { createdHeight: 13 });
-  const view = await collectionView(indexer, cursor);
+  const view = await collectionView(indexer, chainTip);
   assert.equal(view.seedRevealed, true);
   assert.equal(view.orderStatus, "ready");
 });

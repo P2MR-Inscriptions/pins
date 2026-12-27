@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 # Specification changelog
 
-## 1.4.0 - Unreleased
+## 1.4.0 - 2026-12-27
 
 This is version 1.4.0 of the specifications, not of the tools. PINS-5 is 1.4.0. PINS-6 stays 1.2.0, PINS-1 and PINS-4 stay 1.1.0, and PINS-2 and PINS-3 stay 1.0.0.
 

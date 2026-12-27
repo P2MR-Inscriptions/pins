@@ -174,6 +174,128 @@ paths:
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
+  /names:
+    get:
+      summary: First-come, first-served collection names (pins-name-fcfs/1), a derived view. Exactly one of name, key, keyHash or genesis, or none for the list of first claimants.
+      parameters:
+        - in: query
+          name: name
+          schema: { type: string }
+          description: Optional. A name, percent-encoded UTF-8. The server computes its key. At most 2,048 UTF-8 bytes.
+        - in: query
+          name: key
+          schema: { type: string }
+          description: Optional. A canonical name key (pins-name-key/1), percent-encoded UTF-8. A key that is not canonical is 400. At most 2,048 UTF-8 bytes.
+        - in: query
+          name: keyHash
+          schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+          description: Optional. The key hash of a name key, 64 lowercase hex digits.
+        - in: query
+          name: genesis
+          schema: { type: string }
+          description: Optional. The id of a collection genesis, for its name status.
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0, default: 0 }
+          description: List only.
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+          description: List only.
+        - in: query
+          name: laterOffset
+          schema: { type: integer, minimum: 0, default: 0 }
+          description: With name, key or keyHash. Pages the later geneses of that key.
+        - in: query
+          name: laterLimit
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+          description: With name, key or keyHash. Pages the later geneses of that key.
+      responses:
+        "200": { description: "Name status, genesis name status, or a page of first claimants in chain order" }
+        "400": { description: "Bad percent escape, invalid UTF-8, an unknown or repeated parameter, a parameter without =, more than one of name, key, keyHash and genesis, a key that is not canonical, a bad keyHash or genesis, a name or key too long, or offset, limit, laterOffset or laterLimit outside its range" }
+        "404": { description: "A genesis that is unknown, not a valid collection genesis, or below the activation height" }
+  /inscription/{id}/activity:
+    get:
+      summary: Activity history of one P2MR Inscription, newest first
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - in: query
+          name: before
+          schema: { type: string }
+          description: Optional. A page token. Returns the events strictly older than it.
+      responses:
+        "200": { description: Page of events }
+        "400": { description: Bad percent escape in the path, a malformed id, limit or before, or an unknown or repeated parameter }
+        "404": { description: The id names no P2MR Inscription at the tip }
+        "503": { description: history not available }
+  /address/{address}/activity:
+    get:
+      summary: Activity history of one holder address, newest first
+      parameters:
+        - in: path
+          name: address
+          required: true
+          schema: { type: string }
+          description: "A bech32m P2MR address of the network, or script: and lowercase hex."
+        - in: query
+          name: address
+          schema: { type: string }
+          description: Refused with 400 when the address is also given in the path.
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - in: query
+          name: before
+          schema: { type: string }
+        - in: query
+          name: direction
+          schema: { type: string, enum: [all, received, sent], default: all }
+      responses:
+        "200": { description: "Page of events. A well-formed address that was never a holder has no events." }
+        "400": { description: Bad percent escape in the path, a malformed address, limit, before or direction, an unknown or repeated parameter, or an address given both in the path and with ?address= }
+        "503": { description: history not available }
+  /address/activity:
+    get:
+      summary: Activity history of one holder address given as a query parameter, newest first
+      parameters:
+        - in: query
+          name: address
+          required: true
+          schema: { type: string }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - in: query
+          name: before
+          schema: { type: string }
+        - in: query
+          name: direction
+          schema: { type: string, enum: [all, received, sent], default: all }
+      responses:
+        "200": { description: Page of events }
+        "400": { description: A missing or malformed address, limit, before or direction, or an unknown or repeated parameter }
+        "503": { description: history not available }
+  /activity:
+    get:
+      summary: The whole activity history in chain order, for a local or internal static export that reads the indexer directly. Not for a public worker, proxy or website.
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 1000 }
+        - in: query
+          name: after
+          schema: { type: string }
+          description: Optional. A page token. Returns the events strictly newer than it.
+      responses:
+        "200": { description: Page of events }
+        "400": { description: A malformed limit or after, or an unknown or repeated parameter }
+        "503": { description: history not available }
 ```
 
 ## Reading lists
@@ -290,7 +412,7 @@ A lookup by `name`, `key` or `keyHash` returns the input as given in `query`, be
 | `schemas` | The `schema` texts of the records it reads from field 5. |
 
 ```
-"standards": [ { "id": "PINS-1", "version": "1.1.0" }, { "id": "PINS-2", "version": "1.0.0" }, { "id": "PINS-3", "version": "1.0.0" }, { "id": "PINS-4", "version": "1.1.0" }, { "id": "PINS-5", "version": "1.3.0" } ],
+"standards": [ { "id": "PINS-1", "version": "1.1.0" }, { "id": "PINS-2", "version": "1.0.0" }, { "id": "PINS-3", "version": "1.0.0" }, { "id": "PINS-4", "version": "1.1.0" }, { "id": "PINS-5", "version": "1.4.0" } ],
 "schemas": { "collection": "pins-collection/1", "price": "pins-price/1", "leafList": "pins-leaflist/1", "saleReveal": "pins-sale-reveal/1", "close": "pins-close/1" }
 ```
 

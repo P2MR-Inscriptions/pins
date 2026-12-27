@@ -9,7 +9,7 @@ import { Indexer, bodyFacts, type Inscription } from "./pins.ts";
 
 const ISSUER = "ab".repeat(32);
 const ROOT = "cd".repeat(32);
-const cursor = { tipHeight: 20, blockHash: () => null };
+const chainTip = { tipHeight: 20, blockHash: () => null };
 
 function item(partial: Partial<Inscription> & { id: string }): Inscription {
   return {
@@ -61,7 +61,7 @@ test("an earlier JSON body cannot shadow a later field-5 genesis", async () => {
     metadata: launchField(),
     leafIssuer: ISSUER,
   }));
-  const view = await collectionView(indexer, cursor);
+  const view = await collectionView(indexer, chainTip);
   assert.equal(view.status, "present");
   assert.equal(view.genesisId, "real");
   assert.equal(view.name, "Example");
@@ -74,7 +74,7 @@ test("a field 5 whose issuer is not the reveal key is skipped", async () => {
     metadata: launchField({ issuer: "ff".repeat(32) }),
     leafIssuer: ISSUER,
   }));
-  assert.equal((await collectionView(indexer, cursor)).status, "absent");
+  assert.equal((await collectionView(indexer, chainTip)).status, "absent");
 });
 
 test("a genesis without a sale commitment is valid under the launch schema and a rehearsal schema", async () => {
@@ -90,7 +90,7 @@ test("a genesis without a sale commitment is valid under the launch schema and a
     item_type: "image/png",
   };
   indexer.inscriptions.set("short", item({ id: "short", metadata: encodeCbor(rest) }));
-  const launch = await collectionView(indexer, cursor);
+  const launch = await collectionView(indexer, chainTip);
   assert.equal(launch.status, "present");
   assert.equal(launch.genesisId, "short");
   assert.equal(launch.orderStatus, "none");
@@ -99,7 +99,7 @@ test("a genesis without a sale commitment is valid under the launch schema and a
     id: "ok",
     metadata: encodeCbor({ ...rest, schema: "c/1" }),
   }));
-  const view = await collectionView(rehearsal, cursor);
+  const view = await collectionView(rehearsal, chainTip);
   assert.equal(view.status, "present");
   assert.equal(view.name, "Example");
 });
@@ -120,7 +120,7 @@ test("a leaf list is authentic only when its leaves fold to the genesis root", a
     body: other,
     metadata: null,
   }));
-  const hidden = await collectionView(indexer, cursor);
+  const hidden = await collectionView(indexer, chainTip);
   assert.equal(hidden.leafListId, undefined);
   indexer.inscriptions.set("good", item({
     id: "good",
@@ -129,7 +129,7 @@ test("a leaf list is authentic only when its leaves fold to the genesis root", a
     body: leaf,
     metadata: null,
   }));
-  const shown = await collectionView(indexer, cursor);
+  const shown = await collectionView(indexer, chainTip);
   assert.equal(shown.leafListId, "good");
 });
 
@@ -147,7 +147,7 @@ test("a leaf list field 5 that is not pins-leaflist/1 is ignored", async () => {
     body: leaf,
     metadata: encodeCbor({ schema: "pins-other/1", root: leaf }),
   }));
-  assert.equal((await collectionView(indexer, cursor)).leafListId, undefined);
+  assert.equal((await collectionView(indexer, chainTip)).leafListId, undefined);
   indexer.inscriptions.set("plain", item({
     id: "plain",
     n: 2,
@@ -155,7 +155,7 @@ test("a leaf list field 5 that is not pins-leaflist/1 is ignored", async () => {
     body: leaf,
     metadata: null,
   }));
-  assert.equal((await collectionView(indexer, cursor)).leafListId, "plain");
+  assert.equal((await collectionView(indexer, chainTip)).leafListId, "plain");
 });
 
 test("encodeGenesisField output is recognized for a 10,000-item collection", async () => {
@@ -173,7 +173,7 @@ test("encodeGenesisField output is recognized for a 10,000-item collection", asy
   });
   const indexer = new Indexer("mainnet");
   indexer.inscriptions.set("g", item({ id: "g", metadata: field, leafIssuer: issuer }));
-  const view = await collectionView(indexer, cursor);
+  const view = await collectionView(indexer, chainTip);
   assert.equal(view.status, "present");
   assert.equal(view.supply, 10000);
   assert.equal(view.namePrefix, "Item#");

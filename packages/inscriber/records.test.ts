@@ -113,7 +113,7 @@ function launched(): Indexer {
   return indexer;
 }
 
-const cursor = { tipHeight: 100, blockHash: () => "22".repeat(32) };
+const chainTip = { tipHeight: 100, blockHash: () => "22".repeat(32) };
 
 test("the reference indexer reads the sale reveal and the closing the writers make", async () => {
   const indexer = launched();
@@ -121,7 +121,7 @@ test("the reference indexer reads the sale reveal and the closing the writers ma
   const closing = recordInscription({ kind: "close", root: ROOT, count: 3 });
   indexer.inscriptions.set("reveal", row({ id: "reveal", contentType: reveal.contentType, ...bodyFacts(reveal.body), metadata: reveal.metadata ?? null, createdHeight: 12 }));
   indexer.inscriptions.set("close", row({ id: "close", contentType: closing.contentType, ...bodyFacts(closing.body), metadata: closing.metadata ?? null, createdHeight: 13 }));
-  const view = await collectionView(indexer, cursor);
+  const view = await collectionView(indexer, chainTip);
   assert.equal(view.closingId, "close");
   assert.notEqual(view.orderStatus, "pending", "the sale reveal was not recognized");
   assert.equal(view.pieces?.filter((piece) => piece.authentic).length, 3);
@@ -133,7 +133,7 @@ test("the indexer does not read a closing with a count other than the supply, or
   const wrongSecret = recordInscription({ kind: "sale-reveal", root: ROOT, saleSecret: Buffer.alloc(32, 0x22) });
   indexer.inscriptions.set("close", row({ id: "close", contentType: "text/plain", ...bodyFacts(wrongCount.body), metadata: wrongCount.metadata ?? null, createdHeight: 12 }));
   indexer.inscriptions.set("reveal", row({ id: "reveal", contentType: "text/plain", ...bodyFacts(wrongSecret.body), metadata: wrongSecret.metadata ?? null, createdHeight: 12 }));
-  const view = await collectionView(indexer, cursor);
+  const view = await collectionView(indexer, chainTip);
   assert.equal(view.closingId, undefined);
   assert.equal(view.orderStatus, "pending");
 });

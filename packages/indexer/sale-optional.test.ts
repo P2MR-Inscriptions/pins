@@ -18,7 +18,7 @@ const LEAVES = [1, 2, 3].map((n) => {
   return sha(Buffer.concat([number, sha(BODIES[n - 1]), sha(METAS[n - 1])]));
 });
 const ROOT = sha(Buffer.concat([sha(Buffer.concat([LEAVES[0], LEAVES[1]])), sha(Buffer.concat([LEAVES[2], LEAVES[2]]))]));
-const cursor = { tipHeight: 100, blockHash: () => "22".repeat(32) };
+const chainTip = { tipHeight: 100, blockHash: () => "22".repeat(32) };
 const PRICE = { price_bits: 12_345_678, price_sources: ["Desk A 8.10 USD"], price_time: "2026-11-04T18:00:00Z" };
 
 function item(partial: Partial<Inscription> & { id: string }): Inscription {
@@ -84,7 +84,7 @@ async function addPriceAndReveal(indexer: Indexer): Promise<void> {
 }
 
 test("a genesis without a sale commitment is authentic and declares no sale", async () => {
-  const view = await collectionView(collection(BASE), cursor);
+  const view = await collectionView(collection(BASE), chainTip);
   assert.equal(view.status, "present");
   assert.equal(view.genesisId, "g");
   assert.equal(view.leafListId, "list");
@@ -100,10 +100,10 @@ test("a genesis without a sale commitment is authentic and declares no sale", as
 });
 
 test("a price inscription and a sale reveal are ignored when the genesis declares no sale", async () => {
-  const plain = await collectionView(collection(BASE), cursor);
+  const plain = await collectionView(collection(BASE), chainTip);
   const indexer = collection(BASE);
   await addPriceAndReveal(indexer);
-  const view = await collectionView(indexer, cursor);
+  const view = await collectionView(indexer, chainTip);
   assert.equal(view.seedRevealed, false);
   assert.equal(view.orderStatus, "none");
   assert.equal(view.order, null);
@@ -115,13 +115,13 @@ test("a price inscription and a sale reveal are ignored when the genesis declare
 
 test("a genesis with a sale commitment reads the reveal and the price", async () => {
   const declared = { ...BASE, sale_commitment: sha(SECRET).toString("hex") };
-  const before = await collectionView(collection(declared), cursor);
+  const before = await collectionView(collection(declared), chainTip);
   assert.equal(before.orderStatus, "pending");
   assert.equal(before.orderPendingReason, "sale secret is not revealed");
   assert.equal(before.priceStatus, "pending");
   const indexer = collection(declared);
   await addPriceAndReveal(indexer);
-  const view = await collectionView(indexer, cursor);
+  const view = await collectionView(indexer, chainTip);
   assert.equal(view.seedRevealed, true);
   assert.equal(view.orderStatus, "ready");
   assert.deepEqual([...(view.order ?? [])].sort(), [1, 2, 3]);
@@ -141,7 +141,7 @@ test("the optional keys are `sale_commitment` after `item_type`, then `reserve` 
     ["sale commitment and reserve", { ...BASE, sale_commitment: sale, reserve: RESERVE }],
   ];
   for (const [label, field] of accepted) {
-    assert.equal((await collectionView(collection(field), cursor)).status, "present", label);
+    assert.equal((await collectionView(collection(field), chainTip)).status, "present", label);
   }
   const { item_type: itemType, ...withoutType } = BASE;
   const rejected: [string, Record<string, unknown>][] = [
@@ -159,7 +159,7 @@ test("the optional keys are `sale_commitment` after `item_type`, then `reserve` 
     ["a missing base key", withoutType],
   ];
   for (const [label, field] of rejected) {
-    assert.equal((await collectionView(collection(field), cursor)).status, "absent", label);
+    assert.equal((await collectionView(collection(field), chainTip)).status, "absent", label);
   }
 });
 
@@ -168,15 +168,15 @@ test("a rehearsal schema accepts the same optional keys", async () => {
   for (const field of [{ ...BASE, schema: "c/1" }, { ...BASE, schema: "c/1", sale_commitment: sale }]) {
     const rehearsal = new Indexer("regtest", { schema: "c/1" });
     rehearsal.inscriptions.set("g", item({ id: "g", contentType: "application/json", metadata: encodeCbor(field) }));
-    assert.equal((await collectionView(rehearsal, cursor)).status, "present");
+    assert.equal((await collectionView(rehearsal, chainTip)).status, "present");
   }
 });
 
 test("a profile with no reserve groups configures no reserve", async () => {
   const profile = { name: "Example", namePrefix: "Item#", supply: 3, first: 1, itemType: "image/png", root: ROOT.toString("hex"), reserveGroups: [], reserveExtra: 0, reserveCount: 0 };
-  assert.equal((await collectionView(collection(BASE), cursor, profile)).reserveMode, "none");
+  assert.equal((await collectionView(collection(BASE), chainTip, profile)).reserveMode, "none");
   const withGroups = { ...profile, reserveGroups: [{ trait_type: "a", value: "b", count: 1 }], reserveCount: 1 };
   const declared = { ...BASE, sale_commitment: sha(SECRET).toString("hex") };
-  assert.equal((await collectionView(collection(declared), cursor, withGroups)).reserveMode, "configured");
-  assert.equal((await collectionView(collection(declared), cursor)).reserveMode, "none");
+  assert.equal((await collectionView(collection(declared), chainTip, withGroups)).reserveMode, "configured");
+  assert.equal((await collectionView(collection(declared), chainTip)).reserveMode, "none");
 });

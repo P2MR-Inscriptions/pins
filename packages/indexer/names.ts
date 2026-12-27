@@ -15,6 +15,7 @@ import { decodeCbor } from "./cbor.ts";
 import { keyHash, nameKey } from "./name-key.ts";
 import { hasContentType, type Inscription } from "./pins.ts";
 import type { Store } from "./store.ts";
+import { TipCache } from "./tip-cache.ts";
 
 export const COLLECTION_SCHEMA_1 = "pins-collection/1";
 export const COLLECTION_SCHEMA_2 = "pins-collection/2";
@@ -161,10 +162,43 @@ export function buildRegistry(items: Iterable<Inscription>, activationHeight: nu
   return { activationHeight, tip, geneses, byId, byKey, byKeyHash, firstClaimants };
 }
 
+/**
+ * The registry of the store at its tip, computed from the stored P2MR Inscriptions. Only rows with the content type
+ * `application/json` and a field 5 are read: a valid genesis has both (a row whose content type is not exactly
+ * `application/json` is refused by `validGenesis`), so the result is the same as reading every row with a field 5.
+ */
 export function registryOf(store: Store): NameRegistry {
   const tip = store.tip();
   const activation = NAME_ACTIVATION_HEIGHT[store.indexer.network];
-  return buildRegistry(store.selectInscriptions({ hasMetadata: true }), activation, tip ? { height: tip.height, hash: tip.hash } : null);
+  const rows = store.selectInscriptions({ hasMetadata: true, contentType: "application/json" });
+  return buildRegistry(rows, activation, tip ? { height: tip.height, hash: tip.hash } : null);
+}
+
+/** The tip that a kept registry belongs to: height, block hash and state hash, so a reorg to the same height is a new tip. */
+export function namesTipKey(store: Store): string {
+  const tip = store.tip();
+  return tip ? `${tip.height}:${tip.hash}:${tip.stateHash}` : "none";
+}
+
+/** A registry kept from one request to the next while the tip stays the same. `builds` counts the computations. */
+export type RegistryKeeper = {
+  registry: () => Promise<NameRegistry>;
+  builds: () => number;
+};
+
+/**
+ * Keep the registry of `store` per tip in a `TipCache`, whose key names the height, the block hash and the state hash.
+ * A new block, or a reorg to a branch of the same height, changes that key and the registry is computed again.
+ */
+export function registryKeeper(store: Store, cache: TipCache = new TipCache(() => namesTipKey(store))): RegistryKeeper {
+  let builds = 0;
+  return {
+    registry: () => cache.get("names-registry", () => {
+      builds += 1;
+      return registryOf(store);
+    }),
+    builds: () => builds,
+  };
 }
 
 export function statusOf(registry: NameRegistry, genesis: NameGenesis): GenesisNameStatus {

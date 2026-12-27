@@ -217,3 +217,34 @@ test("fromCodePoints joins sequences longer than one chunk", () => {
   assert.equal(fromCodePoints([]), "");
   assert.equal(fromCodePoints(Array.from({ length: 1000 }, () => 0x62)).length, 1000);
 });
+
+test("a long run of combining marks in descending class order is ordered canonically, in linear time", () => {
+  // U+0300 has combining class 230, U+0316 has class 220: the worst order for the canonical ordering.
+  const marks = 97000;
+  const input = "a" + "\u0300".repeat(marks) + "\u0316".repeat(marks);
+  const started = performance.now();
+  const key = nameKey(input);
+  const elapsed = performance.now() - started;
+  console.log("# name key of " + input.length + " code points in descending class order: " + elapsed.toFixed(1) + " ms");
+  assert.ok(elapsed < 2000, "nameKey took " + elapsed.toFixed(1) + " ms");
+  // Canonical order puts the class 220 marks first; U+0316 does not compose, U+0300 does not compose with it.
+  // Canonical order puts the class 220 marks first; then the first U+0300 composes with "a" to U+00E0.
+  const expected = "\u00e0" + "\u0316".repeat(marks) + "\u0300".repeat(marks - 1);
+  assert.equal(key, expected);
+  assert.equal(nameKey(expected), expected);
+  // Stability: marks of one class keep their order. U+0301 and U+0300 are both class 230.
+  assert.equal(hex(nfkc(codePoints("x\u0301\u0300\u0316\u0301"))), "78 316 301 300 301");
+});
+
+test("the shipped table hashes and the Unicode license notice are recorded", () => {
+  const tables = readFileSync(new URL("./name-key-tables.ts", import.meta.url), "utf8");
+  assert.match(tables, /Unicode License v3/);
+  const notice = readFileSync(new URL("../../NOTICE", import.meta.url), "utf8");
+  assert.match(notice, /UNICODE LICENSE V3/);
+  const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+  const recorded = Object.fromEntries([...tables.matchAll(/^ {2}(DECOMPOSITIONS|COMBINING_CLASSES|COMPOSITIONS|LOWER_CASE|WHITE_SPACE): "([0-9a-f]{64})",$/gm)].map((m) => [m[1], m[2]]));
+  const value = (name: string) => (tables.match(new RegExp("\\nexport const " + name + " = \"([^\"]*)\"")) as RegExpMatchArray)[1];
+  for (const name of ["DECOMPOSITIONS", "COMBINING_CLASSES", "COMPOSITIONS", "LOWER_CASE"]) assert.equal(recorded[name], sha(value(name)), name);
+  const ws = (tables.match(/WHITE_SPACE: readonly number\[\] = \[([^\]]*)\]/) as RegExpMatchArray)[1];
+  assert.equal(recorded.WHITE_SPACE, sha(ws.split(",").map((x) => parseInt(x.trim(), 16)).join(",")));
+});

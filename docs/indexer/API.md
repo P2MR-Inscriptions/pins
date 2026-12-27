@@ -248,7 +248,7 @@ GET /output/<txid>:0?limit=1000
 
 ## Collection names
 
-`GET /names` answers the first-come, first-served collection names (`pins-name-fcfs/1`). It is a derived view: it changes no P2MR Inscription, no number and no state hash. Among the valid collection geneses of the active chain at or after the activation height (161,948 on mainnet, 0 on testnet4 and regtest), the first one in chain order (block height, transaction position, envelope index) whose name key equals a key is the first claimant of that key. Both collection schemas, `pins-collection/1` and `pins-collection/2`, share one name space. A later valid genesis with the same key stays a valid collection and is addressed by its genesis ID. The mempool is not included. The view is computed from the stored P2MR Inscriptions, so after a reorg it equals the view of the new active chain. It adds no table to the database.
+`GET /names` answers the first-come, first-served collection names (`pins-name-fcfs/1`). It is a derived view: it changes no P2MR Inscription, no number and no state hash. Among the valid collection geneses of the active chain at or after the activation height (161,948 on mainnet, 0 on testnet4 and regtest), the first one in chain order (block height, transaction position, envelope index) whose name key equals a key is the first claimant of that key. Both collection schemas, `pins-collection/1` and `pins-collection/2`, share one name space. A later valid genesis with the same key stays a valid collection and is addressed by its genesis ID. The mempool is not included. The registry is kept per tip, named by the height, the block hash and the state hash, and computed again when the tip changes, including a reorg to another branch of the same height. Every query parameter is checked before the registry is read. The view is computed from the stored P2MR Inscriptions, so after a reorg it equals the view of the new active chain. It adds no table to the database.
 
 The name key is `pins-name-key/1`, computed from tables pinned to Unicode 17.0.0: NFKC, the lower case of each code point with no context rule, NFKC, remove every White_Space code point, NFKC, then replace U+03C2 by U+03C3. Look-alike characters are not folded: a Cyrillic "а" in "Flаtbits" gives a different key from "flatbits", and both names can have a first claimant. Invisible characters stay in the key. Names are untrusted on-chain text: a client shows them as plain text, isolated from the surrounding text direction, with invisible characters shown as codes, and shows the genesis ID next to the name.
 
@@ -260,6 +260,8 @@ The name key is `pins-name-key/1`, computed from tables pinned to Unicode 17.0.0
 | `/names?genesis=<id>` | The name status of one genesis: `first`, `later` or `unkeyed`. For `later`, `firstClaimant` is the first claimant of the same key. The full name and key are returned. |
 | `/names`, `/names?offset=&limit=` | The first claimants, in chain order, paged. |
 
+`GET /names` lists keyed first claimants only: one row per key, the first valid genesis in chain order with that key. It does not list later geneses except as the `later` page of one lookup, and it does not list unkeyed geneses. A published list of every valid genesis, such as the static export of a collection site, is built from `registryOf` directly (`packages/indexer/names.ts`), whose `geneses` holds every valid genesis at or after the activation height, later and unkeyed ones included, in chain order.
+
 Exactly one of `name`, `key`, `keyHash`, `genesis`, or none, is given. `laterOffset` and `laterLimit` page the later geneses of one key and work with `name`, `key` and `keyHash`, so the later geneses of a very long name can be paged by its key hash. `offset` and `limit` are only for the list.
 
 - `name` and `key`: at most 2,048 UTF-8 bytes after decoding, and the whole request target at most 8,192 bytes; otherwise `400`, "name too long for this route; use keyHash".
@@ -269,7 +271,7 @@ Exactly one of `name`, `key`, `keyHash`, `genesis`, or none, is given. `laterOff
 
 Status words: for a name, `claimed`, `unclaimed`, or `unkeyed` (the query has an empty key). For a genesis, `first`, `later`, or `unkeyed`. Each genesis carries `confirmations` and `final`: `final` is `true` from 6 confirmations. A name status is not final before 6 confirmations.
 
-Every answer carries `rule`, `keyVersion`, `unicodeVersion` and `tip` (`height` and `hash`). A client treats an answer with a missing or different `rule` or `keyVersion` as "not checked", never as "unclaimed". Every response carries `Cache-Control: no-store`.
+A lookup by `name`, `key` or `keyHash` returns the input as given in `query`, beside the computed `key`. Every answer carries `rule`, `keyVersion`, `unicodeVersion` and `tip` (`height` and `hash`). A client treats an answer with a missing or different `rule` or `keyVersion` as "not checked", never as "unclaimed". Every response carries `Cache-Control: no-store`.
 
 ## Status
 

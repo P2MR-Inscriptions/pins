@@ -4,6 +4,9 @@
  * Unicode 17.0.0 data for the name key pins-name-key/1, generated once from the Unicode Character Database
  * by scripts/gen-name-key-tables.mjs and committed as plain data. The name key never reads host, Node or ICU data.
  * Each list is separated by ";". Code points are uppercase hex.
+ *
+ * The data comes from the Unicode Character Database, Unicode 17.0.0. Copyright (c) 1991-2025 Unicode, Inc.
+ * Distributed under the Unicode License v3; see NOTICE.
  */
 
 /** SHA-256 of each source file of the Unicode 17.0.0 UCD. */
@@ -12,6 +15,18 @@ export const UNICODE_SOURCE_SHA256 = {
   "SpecialCasing.txt": "efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588",
   "PropList.txt": "130dcddcaadaf071008bdfce1e7743e04fdfbc910886f017d9f9ac931d8c64dd",
   "DerivedNormalizationProps.txt": "71fd6a206a2c0cdd41feb6b7f656aa31091db45e9cedc926985d718397f9e488",
+} as const;
+
+/**
+ * SHA-256 of each shipped table: the UTF-8 bytes of the exported string, or for WHITE_SPACE the decimal code points
+ * joined by commas, in table order.
+ */
+export const NAME_KEY_TABLE_SHA256 = {
+  DECOMPOSITIONS: "5d6f18ddefc399500d371c611a05b5c55fe56176232316b5202160b2303ef71d",
+  COMBINING_CLASSES: "c39751d302f7e7a85ee38805a2101ac3dbf25c75c77bde986bab049e4e991558",
+  COMPOSITIONS: "3e5962bc0a87ffdcd25f6bfc4088d1575869e8b1ba725dfd0957fbd4b99f5735",
+  LOWER_CASE: "ebbd56bb8fcf440846b022f492be962d3d6687dde367440a5f0f2928294f780a",
+  WHITE_SPACE: "221eaeff21a4eaa35eadfcb61bbd422273d82e6d52ff0a31f49f9759ca8edeff",
 } as const;
 
 /** Decomposition mappings, compatibility and canonical: "<code point>:<mapping...>". Hangul syllables use the formulas of UAX #15. */

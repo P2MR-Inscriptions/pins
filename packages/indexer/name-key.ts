@@ -84,18 +84,43 @@ function decomposeOne(cp: number, out: number[]): void {
 
 /** Canonical ordering: a stable sort of each run of non-starters by combining class. */
 function canonicalOrder(seq: number[]): void {
-  for (let i = 1; i < seq.length; i += 1) {
-    const cls = combiningClass(seq[i]);
-    if (cls === 0) continue;
-    let j = i;
-    while (j > 0) {
-      const prev = combiningClass(seq[j - 1]);
-      if (prev === 0 || prev <= cls) break;
-      const swap = seq[j - 1];
-      seq[j - 1] = seq[j];
-      seq[j] = swap;
-      j -= 1;
+  let i = 0;
+  while (i < seq.length) {
+    if (combiningClass(seq[i]) === 0) {
+      i += 1;
+      continue;
     }
+    let end = i + 1;
+    while (end < seq.length && combiningClass(seq[end]) !== 0) end += 1;
+    if (end - i > 1) sortRun(seq, i, end);
+    i = end;
+  }
+}
+
+const MAX_COMBINING_CLASS = Math.max(...combining.values());
+
+/**
+ * Stable counting sort of seq[start, end) by combining class. Combining classes are 0 to 254, so the sort is linear
+ * in the length of the run, whatever the order of the marks. Marks of one class keep their order.
+ */
+function sortRun(seq: number[], start: number, end: number): void {
+  // The table stores each class as its decimal digits read as hex (class 230 is 0x230), so the range is sized from the table.
+  const counts = new Uint32Array(MAX_COMBINING_CLASS + 2);
+  let sorted = true;
+  let previous = 0;
+  for (let k = start; k < end; k += 1) {
+    const cls = combiningClass(seq[k]);
+    if (cls < previous) sorted = false;
+    previous = cls;
+    counts[cls + 1] += 1;
+  }
+  if (sorted) return;
+  for (let cls = 1; cls < counts.length; cls += 1) counts[cls] += counts[cls - 1];
+  const run = seq.slice(start, end);
+  for (const cp of run) {
+    const cls = combiningClass(cp);
+    seq[start + counts[cls]] = cp;
+    counts[cls] += 1;
   }
 }
 

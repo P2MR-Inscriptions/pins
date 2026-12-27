@@ -4,13 +4,14 @@ import test from "node:test";
 import { startApi } from "./api.ts";
 import { answerNames } from "./names-api.ts";
 import { keyHash, nameKey } from "./name-key.ts";
-import { buildRegistry, registryOf, validGenesis } from "./names.ts";
-import { mkdtempSync, rmSync } from "node:fs";
+import { buildRegistry, registryKeeper, registryOf, statusOf, validGenesis, NAME_ACTIVATION_HEIGHT } from "./names.ts";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { KEY, T, block, cbor, genesisTx, multiGenesisTx, type Cbor } from "./names-fixture.ts";
+import { KEY, T, block, cbor, genesisMetadata, genesisTx, multiGenesisTx, type Cbor } from "./names-fixture.ts";
+import { buildEnvelope, contentTypeField, metadataField } from "../inscriber/script.ts";
 import { Store } from "./store.ts";
 import type { ChainBlock } from "./pins.ts";
 
@@ -371,7 +372,6 @@ test("HTTP: finality needs 6 confirmations, and long names are cut in list answe
     await api.close();
     store.close();
   }
-  for (let extra = 0; extra < 4; extra += 1) void extra;
   assert.equal(nameKey("Young"), "young");
 });
 
@@ -537,13 +537,13 @@ test("HTTP: firstClaimant of a genesis is itself when first, the first claimant 
   }
 });
 
-test("a request target with a raw space, DEL or non-ASCII byte is refused with 400 by the names route itself", () => {
+test("a request target with a raw space, DEL or non-ASCII byte is refused with 400 by the names route itself", async () => {
   const store = chain([[genesisTx("raw1", { name: "Raw" })]]);
   try {
-    assert.equal(answerNames(store, "/names?name=!").status, 200);
-    assert.equal(answerNames(store, "/names?name=~").status, 200);
+    assert.equal((await answerNames(store, "/names?name=!")).status, 200);
+    assert.equal((await answerNames(store, "/names?name=~")).status, 200);
     for (const target of ["/names?name=a b", "/names?name=a\x7fb", "/names?name=\xe9", "/names?name=a\tb"]) {
-      const answer = answerNames(store, target);
+      const answer = await answerNames(store, target);
       assert.equal(answer.status, 400, JSON.stringify(target));
     }
   } finally {
@@ -572,4 +572,302 @@ test("HTTP: a query parameter without = is refused with 400 and no-store", async
     await api.close();
     store.close();
   }
+});
+
+// ---- Chain vectors, cache, edge cases ----
+
+type JsonBlock = { height: number; hash: string; subsidy: string; txs: { txid: string; inputs: Record<string, unknown>[]; outputs: { value: string; script_hex: string }[] }[] };
+type VectorCase = {
+  name: string;
+  network: "regtest" | "mainnet";
+  blocks: Record<string, JsonBlock>;
+  mempool?: Record<string, unknown>;
+  steps: ({ connect: string } | { disconnect: true } | { mempool: string })[];
+  expected: { tip: unknown; geneses: { genesisId: string; name: string; status: string; location: string | null }[]; firstClaimants: string[] };
+};
+const fromHexBytes = (value: string): Uint8Array => Uint8Array.from(Buffer.from(value, "hex"));
+function vectorBlock(b: JsonBlock): ChainBlock {
+  return {
+    height: b.height,
+    hash: b.hash,
+    subsidy: BigInt(b.subsidy),
+    txs: b.txs.map((tx) => ({
+      txid: tx.txid,
+      inputs: tx.inputs.map((input) => {
+        if (input.coinbase) return { coinbase: true, value: 0n };
+        const [prevTxid, vout] = String(input.prevout).split(":");
+        return { prevTxid, prevVout: Number(vout), value: BigInt(String(input.value)), ...(input.leaf_script_hex ? { leafScript: fromHexBytes(String(input.leaf_script_hex)) } : {}) };
+      }),
+      outputs: tx.outputs.map((o) => ({ value: BigInt(o.value), script: fromHexBytes(o.script_hex) })),
+    })),
+  };
+}
+
+test("chain vectors: every case of docs/specs/vectors/regtest/name-claims.json gives its expected registry", async () => {
+  const file = JSON.parse(readFileSync(new URL("../../docs/specs/vectors/regtest/name-claims.json", import.meta.url), "utf8")) as { cases: VectorCase[] };
+  assert.ok(file.cases.length >= 16, "cases: " + file.cases.length);
+  const { collectionView } = await import("./collection.ts");
+  for (const c of file.cases) {
+    const store = new Store(":memory:", { network: c.network });
+    try {
+      for (const step of c.steps) {
+        if ("connect" in step) store.commit(vectorBlock(c.blocks[step.connect]));
+        else if ("disconnect" in step) store.disconnect();
+        // A mempool transaction is never committed: the registry reads only the active chain.
+      }
+      const registry = registryOf(store);
+      const places = new Map(store.selectInscriptions({}).map((item) => [item.id, item.location.state as string]));
+      const got = registry.geneses.map((gn) => ({ genesisId: gn.genesisId, name: gn.name, status: statusOf(registry, gn), location: places.get(gn.genesisId) ?? null }));
+      assert.deepEqual(got, c.expected.geneses.map((e) => ({ genesisId: e.genesisId, name: e.name, status: e.status, location: e.location })), c.name);
+      assert.deepEqual(registry.firstClaimants.map((gn) => gn.genesisId), c.expected.firstClaimants, c.name);
+      assert.deepEqual(registry.tip, c.expected.tip, c.name);
+      for (const tx of Object.values(c.mempool ?? {})) {
+        const id = (tx as { txid: string }).txid + "i0";
+        assert.equal(registry.byId.has(id), false, c.name + ": mempool genesis " + id);
+      }
+      if (c.name.startsWith("closed")) {
+        const tip = store.tip()!;
+        const view = await collectionView(store.indexer, { tipHeight: tip.height, blockHash: () => null });
+        const closedId = c.expected.geneses.find((e) => e.name === "Closed")!.genesisId;
+        assert.equal(view.genesisId, closedId);
+        assert.ok(view.closingId, "the closing P2MR Inscription is recognized");
+        const locations = Object.fromEntries(c.expected.geneses.map((e) => [e.name, e.location]));
+        assert.equal(locations.Burned, "burned");
+        assert.equal(locations.Lost, "lost");
+        assert.equal(locations.Unbound, "unbound");
+      }
+    } finally {
+      store.close();
+    }
+  }
+});
+
+test("closed, burned, lost, unbound and transferred geneses stay first claimants", async () => {
+  const file = JSON.parse(readFileSync(new URL("../../docs/specs/vectors/regtest/name-claims.json", import.meta.url), "utf8")) as { cases: VectorCase[] };
+  const c = file.cases.find((x) => x.name.startsWith("closed"))!;
+  const store = new Store(":memory:");
+  try {
+    for (const step of c.steps) if ("connect" in step) store.commit(vectorBlock(c.blocks[step.connect]));
+    const registry = registryOf(store);
+    for (const name of ["Closed", "Burned", "Lost", "Unbound", "Moved2"]) {
+      const list = registry.byKey.get(nameKey(name)) ?? [];
+      assert.equal(list.length, 2, name);
+      assert.equal(list[0].name, name);
+      assert.equal(statusOf(registry, list[0]), "first", name);
+      assert.equal(statusOf(registry, list[1]), "later", name);
+    }
+    const { api, get } = await serve(store);
+    try {
+      for (const name of ["closed", "burned", "lost", "unbound", "moved2"]) {
+        const answer = await get("/names?name=" + name);
+        assert.equal(answer.body.status, "claimed", name);
+        assert.equal(answer.body.laterCount, 1, name);
+      }
+    } finally {
+      await api.close();
+    }
+  } finally {
+    store.close();
+  }
+});
+
+test("a genesis only in the mempool makes no claim", () => {
+  // The store holds only committed blocks. A reveal that is not in a committed block is not stored, so it is not in the registry.
+  const store = chain([[genesisTx("mp1", { name: "Pool" })]]);
+  const unconfirmed = genesisTx("mp2", { name: "pool" });
+  assert.equal(store.selectInscriptions({}).some((item) => item.txid === unconfirmed.txid), false);
+  assert.deepEqual(registryOf(store).geneses.map((gn) => gn.name), ["Pool"]);
+  // Once it is confirmed in the next block, it is a later genesis.
+  store.commit(block(2, "a", [unconfirmed]));
+  const list = registryOf(store).byKey.get("pool") ?? [];
+  assert.deepEqual(list.map((gn) => gn.name), ["Pool", "pool"]);
+  store.close();
+});
+
+test("1,000 geneses with one name: the first is the first claimant, 999 are later, and later geneses are paged", async () => {
+  const store = new Store(":memory:");
+  for (let b = 0; b < 10; b += 1) {
+    store.commit(block(b + 1, "a", Array.from({ length: 100 }, (_, i) => genesisTx("k" + (b * 100 + i), { name: (b * 100 + i) % 2 ? "MANY" : "many" }))));
+  }
+  const registry = registryOf(store);
+  const list = registry.byKey.get("many") ?? [];
+  assert.equal(list.length, 1000);
+  assert.equal(list[0].genesisId, T("k0") + "i0");
+  assert.equal(registry.firstClaimants.length, 1);
+  const { api, get } = await serve(store);
+  try {
+    const first = await get("/names?name=Many");
+    assert.equal(first.body.laterCount, 999);
+    assert.equal(first.body.later.length, 100);
+    // The later geneses start after the first claimant, so laterOffset 998 is the last of the 999.
+    const page = await get("/names?key=many&laterOffset=998&laterLimit=5");
+    assert.deepEqual(page.body.later.map((gn: { genesisId: string }) => gn.genesisId), [T("k999") + "i0"]);
+    const all = await get("/names?keyHash=" + keyHash("many") + "&laterOffset=0&laterLimit=500");
+    assert.equal(all.body.later.length, 500);
+    const names = await get("/names");
+    assert.equal(names.body.total, 1);
+  } finally {
+    await api.close();
+    store.close();
+  }
+});
+
+test("a very long name with a long run of combining marks in descending class order is keyed correctly and quickly", async () => {
+  const long = "a" + "\u0300".repeat(64000) + "\u0316".repeat(64000);
+  const swapped = "a" + "\u0316".repeat(64000) + "\u0300".repeat(64000);
+  const started = performance.now();
+  const key = nameKey(long);
+  const elapsed = performance.now() - started;
+  console.log("# long combining-mark name: " + long.length + " code points, nameKey " + elapsed.toFixed(1) + " ms");
+  assert.ok(elapsed < 2000, "nameKey took " + elapsed.toFixed(1) + " ms");
+  assert.equal(key, nameKey(swapped));
+  assert.equal(nameKey(key), key);
+  const store = chain([[genesisTx("lm1", { name: long })], [genesisTx("lm2", { name: swapped })]]);
+  const { api, get } = await serve(store);
+  try {
+    const t0 = performance.now();
+    const answer = await get("/names?keyHash=" + keyHash(key));
+    const ms = performance.now() - t0;
+    console.log("# GET /names with the long combining-mark genesis: " + ms.toFixed(1) + " ms");
+    assert.equal(answer.status, 200);
+    assert.equal(answer.body.status, "claimed");
+    assert.equal(answer.body.laterCount, 1);
+    assert.ok(ms < 5000, "GET /names took " + ms.toFixed(1) + " ms");
+  } finally {
+    await api.close();
+    store.close();
+  }
+});
+
+test("validity: an empty issuer text with a reveal leaf that binds no key is refused", () => {
+  const entries = base({ issuer: "" });
+  const noKey = genesisTx("nk", { entries });
+  // The leaf is the envelope alone, without the key push and its check.
+  const envelopeOnly = { ...noKey, inputs: noKey.inputs.map((input) => ({ ...input, leafScript: buildEnvelope(
+    [contentTypeField("application/json"), metadataField(genesisMetadata({ entries }))],
+    new TextEncoder().encode("{marker}\n"),
+  ) })) };
+  const good = genesisTx("nk-ok", { entries: base({ issuer: "" }), key: KEY });
+  const store = chain([[envelopeOnly], [good], [genesisTx("nk-ok2", { name: "Other" })]]);
+  const rows = store.selectInscriptions({ order: "created" });
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].leafIssuer, "");
+  assert.equal(validGenesis(rows[0]), null);
+  assert.equal(validGenesis(rows[1]), null, "an empty issuer is refused even when the leaf binds a key");
+  assert.deepEqual(registryOf(store).geneses.map((gn) => gn.name), ["Other"]);
+  store.close();
+});
+
+test("activation heights: 161,948 on mainnet, 0 on testnet4 and regtest; mainnet geneses at 161,947 and 161,948", () => {
+  assert.deepEqual({ ...NAME_ACTIVATION_HEIGHT }, { mainnet: 161948, testnet4: 0, regtest: 0 });
+  const store = new Store(":memory:", { network: "mainnet" });
+  store.commit(block(161947, "a", [genesisTx("mh1", { name: "Before" })]));
+  store.commit(block(161948, "a", [genesisTx("mh2", { name: "before" }), genesisTx("mh3", { name: "At" })]));
+  const registry = registryOf(store);
+  assert.equal(registry.activationHeight, 161948);
+  assert.deepEqual(registry.geneses.map((gn) => gn.name + "@" + gn.height), ["before@161948", "At@161948"]);
+  assert.equal(registry.byKey.get("before")?.[0]?.genesisId, T("mh2") + "i0");
+  store.close();
+  for (const network of ["testnet4", "regtest"] as const) {
+    const other = new Store(":memory:", { network });
+    other.commit(block(1, "a", [genesisTx("th1", { name: "Early" })]));
+    assert.deepEqual(registryOf(other).geneses.map((gn) => gn.name), ["Early"], network);
+    other.close();
+  }
+});
+
+test("GET /names: the registry is kept per tip, a reorg to the same height drops it, and invalid parameters do not build it", async () => {
+  const store = new Store(":memory:");
+  store.commit(block(1, "a", [genesisTx("cc1", { name: "Cache" })]));
+  store.commit(block(2, "a", [genesisTx("cc2", { name: "Second" })]));
+  const keeper = registryKeeper(store);
+  try {
+    // Invalid requests are refused before the registry is built.
+    for (const target of ["/names?limit=0", "/names?foo=1", "/names?name", "/names?key=CACHE", "/names?name=a&key=a", "/names?genesis=bad", "/names?offset=-1", "/names?laterLimit=1"]) {
+      const answer = await answerNames(store, target, keeper);
+      assert.equal(answer.status, 400, target);
+    }
+    assert.equal(keeper.builds(), 0);
+    const a = await answerNames(store, "/names", keeper);
+    assert.equal(a.status, 200);
+    assert.equal(keeper.builds(), 1);
+    for (let i = 0; i < 5; i += 1) await answerNames(store, "/names?name=cache", keeper);
+    await answerNames(store, "/names?genesis=" + T("cc1") + "i0", keeper);
+    assert.equal(keeper.builds(), 1, "repeated requests at the same tip hit the cache");
+    // A new block is a new tip.
+    store.commit(block(3, "a", [genesisTx("cc3", { name: "Third" })]));
+    const b = await answerNames(store, "/names", keeper);
+    assert.equal((b.body as { total: number }).total, 3);
+    assert.equal(keeper.builds(), 2);
+    // A reorg to the same height, with another block hash: branch b has "cache" (v2) first, then "Cache".
+    store.disconnect();
+    store.disconnect();
+    store.disconnect();
+    store.commit(block(1, "b", [genesisTx("cc4", { name: "cache", v2: true })]));
+    store.commit(block(2, "b", [genesisTx("cc5", { name: "Cache" })]));
+    store.commit(block(3, "b", []));
+    assert.equal(store.tip()!.height, 3);
+    const c = await answerNames(store, "/names?name=CACHE", keeper);
+    assert.equal(keeper.builds(), 3, "a reorg to the same height invalidates the cache");
+    const body = c.body as { firstClaimant: { genesisId: string }; laterCount: number; tip: { hash: string } };
+    assert.equal(body.firstClaimant.genesisId, T("cc4") + "i0");
+    assert.equal(body.laterCount, 1);
+    assert.equal(body.tip.hash, store.tip()!.hash);
+    const list = await answerNames(store, "/names", keeper);
+    assert.equal((list.body as { total: number }).total, 1);
+    // The same through HTTP, on the server's own keeper.
+    const { api, get } = await serve(store);
+    try {
+      assert.equal((await get("/names?name=cache")).body.firstClaimant.genesisId, T("cc4") + "i0");
+      store.disconnect();
+      store.disconnect();
+      store.disconnect();
+      store.commit(block(1, "c", [genesisTx("cc6", { name: "CACHE" })]));
+      store.commit(block(2, "c", []));
+      store.commit(block(3, "c", []));
+      const again = await get("/names?name=cache");
+      assert.equal(again.body.firstClaimant.genesisId, T("cc6") + "i0");
+      assert.equal(again.body.laterCount, 0);
+    } finally {
+      await api.close();
+    }
+  } finally {
+    store.close();
+  }
+});
+
+test("GET /names: a lookup returns the input as given in query", async () => {
+  const store = chain([[genesisTx("q1", { name: "Flatbits" })], [genesisTx("q2", { name: "Q".repeat(70) })]]);
+  const { api, get } = await serve(store);
+  try {
+    const byName = await get("/names?name=FLATBITS");
+    assert.equal(byName.body.query, "FLATBITS");
+    assert.equal(byName.body.name, undefined);
+    const byKey = await get("/names?key=" + "q".repeat(70));
+    assert.equal(byKey.body.query, "q".repeat(70), "the echo is not replaced by the cut key");
+    assert.equal(byKey.body.key.length, 64);
+    assert.equal(byKey.body.keyCut, true);
+    const byHash = await get("/names?keyHash=" + keyHash("flatbits"));
+    assert.equal(byHash.body.query, keyHash("flatbits"));
+    const unknown = await get("/names?keyHash=" + "0".repeat(64));
+    assert.equal(unknown.body.query, "0".repeat(64));
+    const list = await get("/names");
+    assert.equal(list.body.query, undefined);
+  } finally {
+    await api.close();
+    store.close();
+  }
+});
+
+test("the registry reads the same geneses from application/json rows as from every row with metadata", () => {
+  const store = chain([
+    [genesisTx("f1", { name: "Filter" }), genesisTx("f2", { name: "Text", contentType: "text/plain" })],
+    [genesisTx("f3", { name: "filter", contentType: "application/json;charset=utf-8" }), genesisTx("f4", { name: "filter", v2: true })],
+  ]);
+  const all = store.selectInscriptions({ hasMetadata: true });
+  const tip = store.tip()!;
+  const reference = buildRegistry(all, 0, { height: tip.height, hash: tip.hash });
+  assert.deepEqual(registryOf(store).geneses, reference.geneses);
+  assert.deepEqual(registryOf(store).geneses.map((gn) => gn.name), ["Filter", "filter"]);
+  store.close();
 });

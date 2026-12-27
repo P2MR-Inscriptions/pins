@@ -66,17 +66,36 @@ for (const [cp, d] of canon) {
   compose.push(hx(d[0]) + " " + hx(d[1]) + ":" + hx(cp));
 }
 const lowerRows = [...lower].sort((a, b) => a[0] - b[0]).map(([cp, m]) => hx(cp) + ":" + m.map(hx).join(" "));
+const tableSha = (value) => createHash("sha256").update(value, "utf8").digest("hex");
+const tableHashes = {
+  DECOMPOSITIONS: tableSha(decomp.join(";")),
+  COMBINING_CLASSES: tableSha(ccc.join(";")),
+  COMPOSITIONS: tableSha(compose.join(";")),
+  LOWER_CASE: tableSha(lowerRows.join(";")),
+  WHITE_SPACE: tableSha(ws.join(",")),
+};
 const result = `// SPDX-License-Identifier: Apache-2.0
 
 /**
  * Unicode 17.0.0 data for the name key pins-name-key/1, generated once from the Unicode Character Database
  * by scripts/gen-name-key-tables.mjs and committed as plain data. The name key never reads host, Node or ICU data.
  * Each list is separated by ";". Code points are uppercase hex.
+ *
+ * The data comes from the Unicode Character Database, Unicode 17.0.0. Copyright (c) 1991-2025 Unicode, Inc.
+ * Distributed under the Unicode License v3; see NOTICE.
  */
 
 /** SHA-256 of each source file of the Unicode 17.0.0 UCD. */
 export const UNICODE_SOURCE_SHA256 = {
 ${files.map((f) => `  "${f}": "${sha[f]}",`).join("\n")}
+} as const;
+
+/**
+ * SHA-256 of each shipped table: the UTF-8 bytes of the exported string, or for WHITE_SPACE the decimal code points
+ * joined by commas, in table order.
+ */
+export const NAME_KEY_TABLE_SHA256 = {
+${Object.entries(tableHashes).map(([k, v]) => `  ${k}: "${v}",`).join("\n")}
 } as const;
 
 /** Decomposition mappings, compatibility and canonical: "<code point>:<mapping...>". Hangul syllables use the formulas of UAX #15. */

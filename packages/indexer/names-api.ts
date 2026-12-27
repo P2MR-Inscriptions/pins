@@ -10,7 +10,8 @@ import { NAME_KEY_VERSION, NAME_RULE, UNICODE_VERSION, keyHash, nameKey } from "
 import {
   confirmationsOf,
   isFinal,
-  registryOf,
+  registryKeeper,
+  type RegistryKeeper,
   statusOf,
   type NameGenesis,
   type NameRegistry,
@@ -128,13 +129,14 @@ function head(registry: NameRegistry) {
   return { rule: NAME_RULE, keyVersion: NAME_KEY_VERSION, unicodeVersion: UNICODE_VERSION, tip: registry.tip };
 }
 
-function lookupAnswer(registry: NameRegistry, query: Record<string, string>, key: string | null, laterOffset: number, laterLimit: number) {
+/** A lookup answer. `query` is the input as given: the name, the key, or the key hash. */
+function lookupAnswer(registry: NameRegistry, query: string, key: string | null, laterOffset: number, laterLimit: number) {
   const list = key === null ? [] : registry.byKey.get(key) ?? [];
   const first = list[0] ?? null;
   const later = list.slice(1);
   return {
     ...head(registry),
-    ...query,
+    query,
     ...keyFields(key, false),
     status: key === null ? "unkeyed" : first ? "claimed" : "unclaimed",
     firstClaimant: first ? claimantJson(registry, first, false) : null,
@@ -145,86 +147,133 @@ function lookupAnswer(registry: NameRegistry, query: Record<string, string>, key
   };
 }
 
-/** Answer GET /names. `target` is the raw request target (path and query). */
-export function answerNames(store: Store, target: string): NamesAnswer {
+type NamesRequest =
+  | { kind: "list"; offset: number; limit: number }
+  | { kind: "genesis"; id: string }
+  | { kind: "lookup"; selector: "name" | "key" | "keyHash"; value: string; key: string | null; laterOffset: number; laterLimit: number };
+
+/**
+ * Read and check every query parameter of GET /names, without touching the store. Throws BadRequest for a request
+ * that is refused with 400, so an invalid request is refused before the registry is read or computed.
+ */
+function parseNamesRequest(target: string): NamesRequest {
+  if (Buffer.byteLength(target, "utf8") > MAX_TARGET_BYTES) bad(TOO_LONG);
+  const q = target.indexOf("?");
+  const params = parseQuery(q < 0 ? "" : target.slice(q + 1));
+  const selectors = ["name", "key", "keyHash", "genesis"].filter((name) => params.has(name));
+  if (selectors.length > 1) bad("give exactly one of name, key, keyHash or genesis");
+  const selector = selectors[0];
+
+  if (selector === undefined) {
+    if (params.has("laterOffset") || params.has("laterLimit")) bad("laterOffset and laterLimit need name, key or keyHash");
+    const offset = offsetValue(params, "offset");
+    const limit = pageValue(params, "limit", DEFAULT_NAMES_LIMIT, 1, MAX_NAMES_LIMIT);
+    return { kind: "list", offset, limit };
+  }
+
+  if (params.has("offset") || params.has("limit")) bad("offset and limit are only for the list of first claimants");
+
+  if (selector === "genesis") {
+    if (params.has("laterOffset") || params.has("laterLimit")) bad("laterOffset and laterLimit need name, key or keyHash");
+    const id = params.get("genesis") as string;
+    if (!ID.test(id)) bad("genesis must be a P2MR Inscription id, <txid>i<n>");
+    return { kind: "genesis", id };
+  }
+
+  const laterOffset = offsetValue(params, "laterOffset");
+  const laterLimit = pageValue(params, "laterLimit", DEFAULT_NAMES_LIMIT, 1, MAX_NAMES_LIMIT);
+  const value = params.get(selector) as string;
+  const which = selector as "name" | "key" | "keyHash";
+
+  if (which === "keyHash") {
+    if (!KEY_HASH.test(value)) bad("keyHash must be 64 lowercase hex digits");
+    return { kind: "lookup", selector: which, value, key: null, laterOffset, laterLimit };
+  }
+
+  if (Buffer.byteLength(value, "utf8") > MAX_NAME_BYTES) bad(TOO_LONG);
+  if (which === "key") {
+    if (nameKey(value) !== value) bad("key must be canonical: applying pins-name-key/1 to it must give the same string");
+    return { kind: "lookup", selector: which, value, key: value.length === 0 ? null : value, laterOffset, laterLimit };
+  }
+  const key = nameKey(value);
+  return { kind: "lookup", selector: which, value, key: key.length === 0 ? null : key, laterOffset, laterLimit };
+}
+
+/** The answer of a checked request, from the registry of the tip. */
+function answerRequest(registry: NameRegistry, request: NamesRequest): NamesAnswer {
+  if (request.kind === "list") {
+    const { offset, limit } = request;
+    const all = registry.firstClaimants;
+    return {
+      status: 200,
+      body: {
+        ...head(registry),
+        total: all.length,
+        offset,
+        limit,
+        names: all.slice(offset, offset + limit).map((genesis) => {
+          const list = registry.byKey.get(genesis.key as string) ?? [];
+          return { ...keyFields(genesis.key, false), firstClaimant: claimantJson(registry, genesis, false), laterCount: list.length - 1 };
+        }),
+      },
+    };
+  }
+
+  if (request.kind === "genesis") {
+    const genesis = registry.byId.get(request.id);
+    if (!genesis) return { status: 404, body: { error: "not a valid collection genesis at or after the activation height" } };
+    const status = statusOf(registry, genesis);
+    const first = genesis.key === null ? null : registry.byKey.get(genesis.key)?.[0] ?? null;
+    return {
+      status: 200,
+      body: {
+        ...head(registry),
+        ...claimantJson(registry, genesis, true),
+        ...keyFields(genesis.key, true),
+        status,
+        firstClaimant: status === "later" && first ? claimantJson(registry, first, true) : status === "first" ? claimantJson(registry, genesis, true) : null,
+      },
+    };
+  }
+
+  const { selector, value, laterOffset, laterLimit } = request;
+  if (selector === "keyHash") {
+    const list = registry.byKeyHash.get(value);
+    if (!list) {
+      // An unknown key hash: no key is known for it, and no genesis claims it.
+      return {
+        status: 200,
+        body: { ...head(registry), query: value, keyHash: value, key: null, keyCut: false, status: "unclaimed", firstClaimant: null, laterCount: 0, laterOffset, laterLimit, later: [] },
+      };
+    }
+    return { status: 200, body: lookupAnswer(registry, value, list[0].key, laterOffset, laterLimit) };
+  }
+  return { status: 200, body: lookupAnswer(registry, value, request.key, laterOffset, laterLimit) };
+}
+
+const keepers = new WeakMap<Store, RegistryKeeper>();
+
+/** The registry keeper of a store, made on first use. */
+export function namesKeeper(store: Store): RegistryKeeper {
+  let keeper = keepers.get(store);
+  if (!keeper) {
+    keeper = registryKeeper(store);
+    keepers.set(store, keeper);
+  }
+  return keeper;
+}
+
+/**
+ * Answer GET /names. `target` is the raw request target (path and query). Every parameter is checked first; only a
+ * valid request reads the registry, which is kept per tip (height, block hash and state hash).
+ */
+export async function answerNames(store: Store, target: string, keeper: RegistryKeeper = namesKeeper(store)): Promise<NamesAnswer> {
+  let request: NamesRequest;
   try {
-    if (Buffer.byteLength(target, "utf8") > MAX_TARGET_BYTES) bad(TOO_LONG);
-    const q = target.indexOf("?");
-    const params = parseQuery(q < 0 ? "" : target.slice(q + 1));
-    const selectors = ["name", "key", "keyHash", "genesis"].filter((name) => params.has(name));
-    if (selectors.length > 1) bad("give exactly one of name, key, keyHash or genesis");
-    const selector = selectors[0];
-    const registry = registryOf(store);
-
-    if (selector === undefined) {
-      if (params.has("laterOffset") || params.has("laterLimit")) bad("laterOffset and laterLimit need name, key or keyHash");
-      const offset = offsetValue(params, "offset");
-      const limit = pageValue(params, "limit", DEFAULT_NAMES_LIMIT, 1, MAX_NAMES_LIMIT);
-      const all = registry.firstClaimants;
-      return {
-        status: 200,
-        body: {
-          ...head(registry),
-          total: all.length,
-          offset,
-          limit,
-          names: all.slice(offset, offset + limit).map((genesis) => {
-            const list = registry.byKey.get(genesis.key as string) ?? [];
-            return { ...keyFields(genesis.key, false), firstClaimant: claimantJson(registry, genesis, false), laterCount: list.length - 1 };
-          }),
-        },
-      };
-    }
-
-    if (params.has("offset") || params.has("limit")) bad("offset and limit are only for the list of first claimants");
-
-    if (selector === "genesis") {
-      if (params.has("laterOffset") || params.has("laterLimit")) bad("laterOffset and laterLimit need name, key or keyHash");
-      const id = params.get("genesis") as string;
-      if (!ID.test(id)) bad("genesis must be a P2MR Inscription id, <txid>i<n>");
-      const genesis = registry.byId.get(id);
-      if (!genesis) return { status: 404, body: { error: "not a valid collection genesis at or after the activation height" } };
-      const status = statusOf(registry, genesis);
-      const first = genesis.key === null ? null : registry.byKey.get(genesis.key)?.[0] ?? null;
-      return {
-        status: 200,
-        body: {
-          ...head(registry),
-          ...claimantJson(registry, genesis, true),
-          ...keyFields(genesis.key, true),
-          status,
-          firstClaimant: status === "later" && first ? claimantJson(registry, first, true) : status === "first" ? claimantJson(registry, genesis, true) : null,
-        },
-      };
-    }
-
-    const laterOffset = offsetValue(params, "laterOffset");
-    const laterLimit = pageValue(params, "laterLimit", DEFAULT_NAMES_LIMIT, 1, MAX_NAMES_LIMIT);
-    const value = params.get(selector) as string;
-
-    if (selector === "keyHash") {
-      if (!KEY_HASH.test(value)) bad("keyHash must be 64 lowercase hex digits");
-      const list = registry.byKeyHash.get(value);
-      const key = list ? list[0].key : null;
-      if (!list) {
-        // An unknown key hash: no key is known for it, and no genesis claims it.
-        return {
-          status: 200,
-          body: { ...head(registry), keyHash: value, key: null, keyCut: false, status: "unclaimed", firstClaimant: null, laterCount: 0, laterOffset, laterLimit, later: [] },
-        };
-      }
-      return { status: 200, body: lookupAnswer(registry, { keyHash: value }, key, laterOffset, laterLimit) };
-    }
-
-    if (Buffer.byteLength(value, "utf8") > MAX_NAME_BYTES) bad(TOO_LONG);
-    if (selector === "key") {
-      if (nameKey(value) !== value) bad("key must be canonical: applying pins-name-key/1 to it must give the same string");
-      return { status: 200, body: lookupAnswer(registry, { key: value }, value.length === 0 ? null : value, laterOffset, laterLimit) };
-    }
-    const key = nameKey(value);
-    return { status: 200, body: lookupAnswer(registry, { name: value }, key.length === 0 ? null : key, laterOffset, laterLimit) };
+    request = parseNamesRequest(target);
   } catch (error) {
     if (error instanceof BadRequest) return { status: 400, body: { error: error.message } };
     throw error;
   }
+  return answerRequest(await keeper.registry(), request);
 }

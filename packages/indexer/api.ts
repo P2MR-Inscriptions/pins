@@ -290,7 +290,7 @@ async function answerFrom(store: Store, kept: Kept, request: ApiRequest, network
     return reply(200, { ...rest, authentic, supply: rest.supply ?? 0 });
   }
   if (url.pathname === "/names") {
-    const answer = answerNames(store, request.url ?? "/names");
+    const answer = await answerNames(store, request.url ?? "/names");
     return reply(answer.status, answer.body);
   }
   if (url.pathname === "/inscriptions") {

@@ -14,6 +14,7 @@ A map of everything in `docs/`, and of the files at the top of the repository th
 | Launch a collection | [Launch a collection](guides/COLLECTION-LAUNCH.md), then [the mainnet checklist](guides/MAINNET-CHECKLIST.md) |
 | Rehearse everything on a private node | [Try it on your own regtest node](guides/REGTEST.md) |
 | Sell or trade a P2MR Inscription | [Sell and trade](guides/SALE-AND-TRADE.md) |
+| Move P2MR Inscriptions to other P2MR recipients | [Transfers of P2MR Inscriptions](transfer.md) |
 | Know what Qbit Wallet can do with a P2MR Inscription | [Qbit Wallet v1.0.12 and P2MR Inscriptions](PINNED_VERSIONS.md#qbit-wallet-v1012-and-p2mr-inscriptions) |
 | Connect a tool to my node | [Log in to your node](guides/NODE-LOGIN.md) |
 | Run the tools as services on a machine | [Deploy the node, the indexer, and the explorer](guides/DEPLOY.md) |
@@ -46,6 +47,8 @@ A map of everything in `docs/`, and of the files at the top of the repository th
 | Inscriber | [docs/inscriber/README.md](inscriber/README.md), [packages/inscriber/README.md](../packages/inscriber/README.md) |
 | Indexer | [packages/indexer/README.md](../packages/indexer/README.md) (every option), [docs/indexer/API.md](indexer/API.md) (every route) |
 | Sale library | [packages/sale/README.md](../packages/sale/README.md) |
+| Sale engine | [packages/sale-engine/README.md](../packages/sale-engine/README.md), [runbook](../packages/sale-engine/docs/RUNBOOK.md) |
+| Transfer engine | [docs/transfer.md](transfer.md) |
 | Protocol core | [packages/protocol/README.md](../packages/protocol/README.md) |
 | Explorer | [explorer/README.md](../explorer/README.md) |
 

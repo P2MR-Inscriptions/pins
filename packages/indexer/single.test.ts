@@ -104,7 +104,7 @@ function singlePlan(k: Keys, utxo: { txid: string }, inscription: SingleInscript
   return signPlan(fresh, k.made.secrets.issuerSecret, new Set(), expected, undefined, undefined, { single: inscription });
 }
 
-const cursor = { tipHeight: 100, blockHash: () => "22".repeat(32) };
+const chainTip = { tipHeight: 100, blockHash: () => "22".repeat(32) };
 
 test("a single inscription is numbered, owned, and moved like any inscription, and is not a collection", async (t) => {
   const k = await keys();
@@ -154,7 +154,7 @@ test("a single inscription is numbered, owned, and moved like any inscription, a
     if (a.location.state === "located") assert.equal(a.location.txid, move.txid);
     assert.equal(a.locationHeight, 3);
     // Nothing here is a collection.
-    assert.equal((await collectionView(store.indexer, cursor)).status, "absent");
+    assert.equal((await collectionView(store.indexer, chainTip)).status, "absent");
     assert.ok(store.tip()?.stateHash);
   } finally {
     store.close();
@@ -187,7 +187,7 @@ test("a one-item collection with no sale is indexed as a collection with one aut
   const store = new Store(join(dir, "index.sqlite"), { network: "regtest" });
   try {
     await follow(store, node(chain, new Map([[fund.txid, fund.hex]])), 0, "regtest");
-    const view = await collectionView(store.indexer, cursor);
+    const view = await collectionView(store.indexer, chainTip);
     assert.equal(view.status, "present");
     assert.equal(view.genesisId, `${genesis.txid}i0`);
     assert.deepEqual(view.pieces?.map((piece) => piece.authentic), [true]);

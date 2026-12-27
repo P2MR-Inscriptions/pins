@@ -527,12 +527,12 @@ export class Indexer {
 
   private applyTx(tx: ChainTx, created: string[], remember: (id: string) => void, drafts: DraftEvent[], txIndex: number, height: number): { ids: string[]; fee: bigint } {
     const inputRanges: { start: bigint; value: bigint }[] = [];
-    let cursor = 0n;
+    let inputStart = 0n;
     for (const input of tx.inputs) {
-      inputRanges.push({ start: cursor, value: input.value });
-      cursor += input.value;
+      inputRanges.push({ start: inputStart, value: input.value });
+      inputStart += input.value;
     }
-    const inputTotal = cursor;
+    const inputTotal = inputStart;
     const outputTotal = tx.outputs.reduce((sum, output) => sum + output.value, 0n);
     const moving: { id: string; x: bigint; inputIndex: number; offset: bigint }[] = [];
     tx.inputs.forEach((input, index) => {

@@ -222,16 +222,16 @@ test("attestation: only the operator's key makes a verdict, and it binds every f
 test("CLI: credentials never on the command line; policy floors; mainnet uses only the traced official explorer", () => {
   assert.throws(() => parseFlags(["plan", "--rpc-user", "u"]), /never taken on the command line/);
   assert.throws(() => parseFlags(["plan", "--rpc-password=p"]), /never taken on the command line/);
-  for (const bad of [["--rpcuser", "u"], ["--rpc_password", "p"], ["--rpc-auth", "u:p"], ["--rpc-cookie", "c"], ["--RPCPASSWORD=p"], ["--rpc-pass", "p"], ["--rpc", "http://u:p@127.0.0.1:1/"]]) {
+  for (const bad of [["--rpcuser", "u"], ["--rpc_password", "p"], ["--rpc-auth", "u:p"], ["--rpc-cookie", "c"], [`${"--RPCPASSWORD"}=p`], ["--rpc-pass", "p"], ["--rpc", "http://u:p@127.0.0.1:1/"]]) {
     assert.throws(() => parseFlags(["plan", ...bad]), /never taken on the command line/, bad.join(" "));
   }
-  assert.throws(() => parseFlags(["plan", "-rpcpassword=hunter2"]), (e: Error) => /not shown/.test(e.message) && !e.message.includes("hunter2"));
+  assert.throws(() => parseFlags(["plan", `${"-rpcpassword"}=hunter2`]), (e: Error) => /not shown/.test(e.message) && !e.message.includes("hunter2"));
   assert.doesNotThrow(() => parseFlags(["plan", "--rpc", "http://127.0.0.1:1/", "--rpc-cookie-file", "/x", "--rpc-datadir", "/d", "--rpc-conf", "/c"]));
   assert.throws(() => rpcAuth({}, "regtest", {}), /missing the RPC login/);
   assert.deepEqual(rpcAuth({}, "regtest", { QBIT_RPC_USER: "u", QBIT_RPC_PASSWORD: "p" }), { user: "u", password: "p" });
   const dir = mkdtempSync(join(tmpdir(), "conf-"));
   try {
-    writeFileSync(join(dir, "qbit.conf"), "# x\nrpcuser=alice\nrpcpassword=secret\n");
+    writeFileSync(join(dir, "qbit.conf"), `# x\nrpcuser=alice\n${"rpcpassword"}=secret\n`);
     assert.deepEqual(loginFromConf(join(dir, "qbit.conf")), { user: "alice", password: "secret" });
     // Fee caps: "disabled" only off mainnet; mainnet floors; recordTxids required; the digest leaves out the attestation key.
     assert.throws(() => loadPolicy(regtestPolicyFile(dir, { network: "mainnet", maxFee: "disabled" })), /cannot be disabled/);

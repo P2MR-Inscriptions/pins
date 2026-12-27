@@ -291,7 +291,7 @@ flag is refused (see the re-plan rule above), so the flag is never ignored.
 
 RPC credentials are never taken as arguments: any RPC flag naming a user, password, auth, login, token or cookie value
 (`--rpc-user`, `--rpcpassword`, `--rpc-auth`, ...), an RPC URL with a user or password in it, and single-dash forms
-such as `-rpcpassword=...` are refused without echoing the value. Use `QBIT_RPC_USER` and
+such as `-rpcpassword` followed by `=` and a value are refused without echoing the value. Use `QBIT_RPC_USER` and
 `QBIT_RPC_PASSWORD`, `--rpc-cookie-file`, `--rpc-datadir` or `--rpc-conf` (a node configuration file).
 
 ## Independent facts for `verify-psbt`

@@ -531,18 +531,18 @@ export function collectItems(indexer: Indexer, profile?: CollectionProfile | nul
   };
 }
 
-export async function collectionView(indexer: Indexer, cursor: ChainCursor, profile?: CollectionProfile | null): Promise<CollectionView> {
-  return viewOfItems(collectItems(indexer, profile), cursor, profile);
+export async function collectionView(indexer: Indexer, chainTip: ChainCursor, profile?: CollectionProfile | null): Promise<CollectionView> {
+  return viewOfItems(collectItems(indexer, profile), chainTip, profile);
 }
 
 /** The view of collected items at a tip. The items are not changed: they can be of an earlier tip and serve a later one. */
-export async function viewOfItems(items: CollectedItems | null, cursor: ChainCursor, profile?: CollectionProfile | null): Promise<CollectionView> {
+export async function viewOfItems(items: CollectedItems | null, chainTip: ChainCursor, profile?: CollectionProfile | null): Promise<CollectionView> {
   const base = { sale: "waiting_for_wallet" as const, saleNote: SALE_NOTE };
   if (!items) return { status: "absent", ...base };
   const { genesis, secret, price, traits } = items;
   const pieces = items.pieces.map((piece): PieceView => {
     const present = piece.inscriptionId !== null;
-    const confirmations = present ? Math.max(0, cursor.tipHeight - piece.locationHeight + 1) : 0;
+    const confirmations = present ? Math.max(0, chainTip.tipHeight - piece.locationHeight + 1) : 0;
     return {
       number: piece.number,
       inscriptionId: piece.inscriptionId,
@@ -566,7 +566,7 @@ export async function viewOfItems(items: CollectedItems | null, cursor: ChainCur
   let orderPendingReason: string | undefined = genesis.saleCommitment ? "sale secret is not revealed" : "genesis declares no sale";
   // PINS-5 §8.2: H_seed is the height of the genesis block plus 6. Finality is separate.
   const orderBlockHeight = genesis.inscription.createdHeight + 6;
-  const orderBlockHash = cursor.blockHash(orderBlockHeight) ?? undefined;
+  const orderBlockHash = chainTip.blockHash(orderBlockHeight) ?? undefined;
   let saleIds: number[] | null;
   if (!genesis.saleCommitment) {
     saleIds = null;
@@ -604,7 +604,7 @@ export async function viewOfItems(items: CollectedItems | null, cursor: ChainCur
   if (genesis.saleCommitment && secret && saleIds) {
     if (!orderBlockHash) {
       orderPendingReason = `block ${orderBlockHeight} (genesis height + 6) is not indexed`;
-    } else if (cursor.tipHeight - orderBlockHeight + 1 < CONFIRMATIONS_FINAL) {
+    } else if (chainTip.tipHeight - orderBlockHeight + 1 < CONFIRMATIONS_FINAL) {
       orderPendingReason = `block ${orderBlockHeight} is indexed but not final`;
     } else {
       const reserve = await reserveModule();

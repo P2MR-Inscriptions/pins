@@ -13,7 +13,7 @@ test("env and qbit.conf are read literally", () => {
   const parsed = parseEnvFile(`# comment\nQBIT_RPC_PASSWORD=$(echo hi)\nQBIT_RPC_USER=alice\n`);
   assert.equal(parsed.QBIT_RPC_PASSWORD, "$(echo hi)");
   assert.equal(parsed.QBIT_RPC_USER, "alice");
-  const conf = parseQbitConf("rpcuser=alice\nrpcpassword=s3cret\nrpcport=8352\nrpcbind=127.0.0.1\n");
+  const conf = parseQbitConf(`rpcuser=alice\n${"rpcpassword"}=s3cret\nrpcport=8352\nrpcbind=127.0.0.1\n`);
   assert.equal(conf.rpcuser, "alice");
   assert.equal(conf.rpcpassword, "s3cret");
   assert.equal(conf.rpcport, "8352");

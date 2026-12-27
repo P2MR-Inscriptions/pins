@@ -40,6 +40,8 @@ flowchart LR
 | Inscriber | `packages/inscriber/` | Builds the envelope and the commit and reveal transactions, signs offline, checks a plan before and after signing, broadcasts | Take a node URL where it signs, or keep a secret online |
 | Indexer | `packages/indexer/` | Reads blocks, numbers every P2MR Inscription, binds it to a bit and follows it, serves the API | Broadcast, or invent a chain |
 | Sale library | `packages/sale/` | Builds and checks a PSBT trade (PINS-6) | Hold a key, or run a sale server |
+| Sale engine | `packages/sale-engine/` | A reference engine for the committed purchase of a primary sale (PINS-6 §6.2): offline setup, signer service, operator tools, sweep of the unsold items | Sign anything but the deliveries of commitments the signer has read on chain, or let an inscribed bit pay a fee |
+| Transfer engine | `packages/transfer/` | Plans and checks transfers of P2MR Inscriptions; the core runs in a browser, `node/` holds the ledger and the CLI (`npm run transfer`) | Hold a key, or let a funding bit reach an item output |
 | Explorer | `explorer/` | A local web page on the indexer API. It imports the indexer sources of the root | Write anything to the chain |
 | Scripts | `scripts/` | The indexer process, the vector generators, the terminology check, helpers | |
 

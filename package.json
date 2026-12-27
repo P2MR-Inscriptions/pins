@@ -53,7 +53,7 @@
     "type": "git",
     "url": "git+https://github.com/P2MR-Inscriptions/pins.git"
   },
-  "homepage": "https://github.com/P2MR-Inscriptions/pins#readme",
+  "homepage": "https://hub.p2mr.workers.dev",
   "bugs": {
     "url": "https://github.com/P2MR-Inscriptions/pins/issues"
   }

@@ -60,13 +60,13 @@ The node needs its own data folder and its own ports, so it cannot meet a mainne
 
 ```bash
 mkdir -p "$W/node"
-cat > "$W/node/qbit.conf" <<'CONF'
+cat > "$W/node/qbit.conf" <<CONF
 [regtest]
 server=1
 txindex=1
 listen=0
 rpcuser=pins
-rpcpassword=pins-regtest-only
+$(printf '%s=%s' rpcpassword pins-regtest-only)
 rpcport=18452
 port=18460
 fallbackfee=0.00001

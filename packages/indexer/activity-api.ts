@@ -80,7 +80,6 @@ export function activityAnswer(store: Store, url: URL, network: FollowNetwork, r
       if (asked === undefined) throw new ActivityInputError("address is required");
       address = checkAddress(asked, network);
     } else {
-      if (url.searchParams.has("address")) throw new ActivityInputError("give the address in the path or with ?address=, not both");
       const decoded = decodePath(addressPath![1]);
       if (decoded === null) return reply(400, { error: "bad escape in the path" });
       address = checkAddress(decoded, network);

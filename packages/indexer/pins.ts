@@ -678,6 +678,9 @@ export class Indexer {
     for (const output of coinbase.outputs) claimed += output.value;
     const available = fees.reduce((sum, group) => sum + group.fee, block.subsidy);
     let feeStart = block.subsidy;
+    // The pending event of each item paid as a fee, so that each placement finds its event without a search.
+    const pending = new Map<string, DraftEvent>();
+    for (const draft of drafts) if (draft.pending && !pending.has(draft.inscriptionId)) pending.set(draft.inscriptionId, draft);
     for (const group of fees) {
       for (const id of group.ids) {
         const item = this.get(id);
@@ -689,7 +692,7 @@ export class Indexer {
         item.flags = item.flags.filter((flag) => !flag.startsWith("fee:"));
         if (x >= claimed || x >= available) item.location = { state: "lost" };
         else this.place(item, x, coinbase, available, claimed, false);
-        const draft = drafts.find((entry) => entry.pending && entry.inscriptionId === id);
+        const draft = pending.get(id);
         if (draft) {
           draft.pending = false;
           draft.viaFee = true;

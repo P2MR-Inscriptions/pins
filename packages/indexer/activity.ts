@@ -227,8 +227,9 @@ function named(row: Row, tipHeight: number): Record<string, unknown> {
   return { ...eventJson(row, tipHeight), id: row.inscription_id, number: row.number };
 }
 
-const OLDER = "(a.height < ? OR (a.height = ? AND a.event_index < ?))";
-const NEWER = "(a.height > ? OR (a.height = ? AND a.event_index > ?))";
+// Row values, so that a later page seeks in the index instead of scanning it from the first event.
+const OLDER = "(a.height, a.event_index) < (?, ?)";
+const NEWER = "(a.height, a.event_index) > (?, ?)";
 const START: Token = { height: Number.MAX_SAFE_INTEGER, eventIndex: Number.MAX_SAFE_INTEGER };
 const BEGIN: Token = { height: -1, eventIndex: -1 };
 
@@ -245,7 +246,7 @@ export type ActivityQuery = { limit: number; before: Token | null; after: Token 
 export function inscriptionEvents(sql: Sql, id: string, query: ActivityQuery, tipHeight: number): { events: Record<string, unknown>[]; next: string | null; total: number } {
   const bound = query.before ?? START;
   const rows = sql(`${SELECT} WHERE a.inscription_id = ? AND ${OLDER} ORDER BY a.height DESC, a.event_index DESC LIMIT ?`)
-    .all(id, bound.height, bound.height, bound.eventIndex, query.limit + 1) as Row[];
+    .all(id, bound.height, bound.eventIndex, query.limit + 1) as Row[];
   const { rows: shown, more } = page(rows, query.limit);
   const total = (sql("SELECT COUNT(*) AS n FROM activity WHERE inscription_id = ?").get(id) as { n: number }).n;
   return { events: shown.map((row) => eventJson(row, tipHeight)), next: more ? tokenOf(shown[shown.length - 1]) : null, total };
@@ -264,7 +265,7 @@ export function addressEvents(sql: Sql, address: string, direction: Direction, q
   const filter = sideFilter(direction);
   const read = (column: "to_address" | "from_address", extra: string) =>
     sql(`${SELECT} WHERE a.${column} = ? ${extra} AND ${OLDER} ORDER BY a.height DESC, a.event_index DESC LIMIT ?`)
-      .all(address, bound.height, bound.height, bound.eventIndex, query.limit + 1) as Row[];
+      .all(address, bound.height, bound.eventIndex, query.limit + 1) as Row[];
   const incoming = filter.to === null ? [] : read("to_address", filter.to);
   const outgoing = filter.from === null ? [] : read("from_address", filter.from);
   const merged: Row[] = [];
@@ -311,7 +312,7 @@ export function addressEvents(sql: Sql, address: string, direction: Direction, q
 export function bulkEvents(sql: Sql, query: ActivityQuery, tipHeight: number): { events: Record<string, unknown>[]; next: string | null; total: number } {
   const bound = query.after ?? BEGIN;
   const rows = sql(`${SELECT} WHERE ${NEWER} ORDER BY a.height ASC, a.event_index ASC LIMIT ?`)
-    .all(bound.height, bound.height, bound.eventIndex, query.limit + 1) as Row[];
+    .all(bound.height, bound.eventIndex, query.limit + 1) as Row[];
   const { rows: shown, more } = page(rows, query.limit);
   const total = (sql("SELECT COUNT(*) AS n FROM activity").get() as { n: number }).n;
   return { events: shown.map((row) => named(row, tipHeight)), next: more ? tokenOf(shown[shown.length - 1]) : null, total };

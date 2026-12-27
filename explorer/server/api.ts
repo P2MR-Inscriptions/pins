@@ -339,9 +339,46 @@ async function ownerAll(address: string, total: number): Promise<Inscription[]> 
   return chunks.flat();
 }
 
+/**
+ * The activity history routes that the explorer relays to the indexer: the item route and both address forms.
+ * The bulk route `GET /activity` is for a local static export only, so the explorer does not relay it.
+ */
+export function isActivityRelay(path: string): boolean {
+  return /^\/inscription\/[^/]+\/activity$/.test(path) || path === "/address/activity" || /^\/address\/[^/]+\/activity$/.test(path);
+}
+
+/** Headers of an indexer answer that the relay keeps. */
+const RELAYED_HEADERS = ["content-type", "cache-control", "x-indexed-tip", "x-content-type-options", "content-security-policy", "retry-after"];
+
+/**
+ * Relay one activity request to the indexer, with its query string, and answer with the indexer's status, body and
+ * headers, `cache-control: no-store` included. The indexer checks the input, so its 400, 404 and 503 answers pass as they are.
+ */
+async function relayActivity(req: IncomingMessage, res: ServerResponse, path: string, search: string): Promise<void> {
+  let upstream: Response;
+  let body: Buffer;
+  try {
+    upstream = await fetch(`${config.indexerUrl}${path}${search}`, { redirect: "error", signal: AbortSignal.timeout(config.contentTimeoutMs) });
+    body = Buffer.from(await upstream.arrayBuffer());
+  } catch {
+    throw new HttpError(503, "Indexer unavailable. Try again shortly.", INDEXER_RETRY_AFTER);
+  }
+  const headers: Record<string, string> = {};
+  for (const name of RELAYED_HEADERS) {
+    const value = upstream.headers.get(name);
+    if (value !== null) headers[name] = value;
+  }
+  res.writeHead(upstream.status, headers);
+  res.end(req.method === "HEAD" ? undefined : body);
+}
+
 export async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   try {
     const path = url.pathname.replace(/^\/api/, "") || "/";
+    if (isActivityRelay(path)) {
+      await relayActivity(req, res, path, url.search);
+      return;
+    }
     if (path === "/status") {
       send(res, 200, {
         explorer: { version: config.version },

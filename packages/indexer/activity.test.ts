@@ -4,8 +4,8 @@
  * Activity history: what is recorded, how it is ordered, undone, migrated and served.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -16,7 +16,6 @@ import { addressOf } from "./address.ts";
 import type { ChainBlock, ChainTx } from "./pins.ts";
 import { Store } from "./store.ts";
 
-const ROOT = join(import.meta.dirname, "..", "..");
 const PUBKEY = new Uint8Array(32).fill(7);
 const script = (fill: number) => new Uint8Array([0x52, 0x20, ...new Uint8Array(32).fill(fill)]);
 const A = script(1);
@@ -50,7 +49,7 @@ function block(height: number, txs: ChainTx[], coinbaseOutputs = [{ value: 50n, 
 }
 
 function tempDir(): string {
-  return mkdtempSync("/tmp/pdp-act-test-");
+  return mkdtempSync(join(tmpdir(), "pins-activity-"));
 }
 
 type Row = Record<string, unknown>;
@@ -651,43 +650,31 @@ test("a reorg below the first covered block of a partial history keeps coveredFr
   }
 });
 
-/** Run an older indexer version's store on a file: open, apply the steps, close. */
-function olderVersion(commit: string, path: string, steps: string): { status: number | null; stderr: string } {
-  const dir = mkdtempSync("/tmp/pdp-act-old-");
+/**
+ * The file as an older version (1.4.0, 1.5.0 or 1.6.0) left it after it added a block, or replaced the tip, in a
+ * database that this indexer wrote with its activity history. The three versions left the same file, byte for byte.
+ */
+function olderVersion(mode: string, path: string): void {
+  const fixture = readFileSync(join(import.meta.dirname, "fixtures", "activity-downgrade-" + mode + ".sql"), "utf8");
+  const db = new DatabaseSync(path);
   try {
-    const tar = spawnSync("git", ["-C", ROOT, "archive", commit], { maxBuffer: 1 << 28 });
-    assert.equal(tar.status, 0, String(tar.stderr));
-    assert.equal(spawnSync("tar", ["-x", "-C", dir], { input: tar.stdout }).status, 0);
-    symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
-    const code = "const { Store } = await import(" + JSON.stringify(join(dir, "packages/indexer/store.ts")) + ");\n" +
-      "const store = new Store(" + JSON.stringify(path) + ", { network: 'regtest' });\n" + steps + "\nstore.close();\n";
-    const run = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", code], { encoding: "utf8" });
-    return { status: run.status, stderr: run.stderr };
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec(fixture);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    db.close();
   }
 }
 
-const OLD_BLOCK = (height: number, txs: string) => "{ hash: '" + hex(height).padStart(64, "0") + "', height: " + height + ", subsidy: 50n, txs: [{ txid: 'cc" + hex(height) + "', inputs: [{ coinbase: true, value: 50n }], outputs: [{ value: 50n, script: new Uint8Array([0x52, 0x20, ...new Uint8Array(32).fill(1)]) }] }" + txs + "] }";
-
-for (const [version, commit] of [["1.4.0", "7d549f2"], ["1.5.0", "fcbce40"], ["1.6.0", "27092ac"]]) {
+for (const version of ["1.4.0", "1.5.0", "1.6.0"]) {
   test("a downgrade to " + version + " that adds a block or replaces the tip is detected, and stale rows are cleared", async () => {
     const dir = tempDir();
     try {
       for (const mode of ["add", "reorg"]) {
         const path = join(dir, mode + ".sqlite");
-        simple(path);
-        const before = history(path).length;
-        assert.equal(before, 2);
-        const steps = mode === "add"
-          ? "store.commit(" + OLD_BLOCK(3, "") + ");"
-          : "store.disconnect(); store.commit(" + OLD_BLOCK(2, "") + ");";
-        const run = olderVersion(commit, path, steps);
-        if (run.status !== 0) {
-          // 1.4.0 may refuse a file marked by a later rule; then it cannot write it, and there is nothing to detect.
-          assert.equal(version, "1.4.0", run.stderr);
-          continue;
-        }
+        // The fixture is the whole file, as the older version left it.
+        olderVersion(mode, path);
+        // The older version left the activity rows and activity_tip as they were.
+        assert.equal(history(path).length, 2, version + " " + mode);
         // A read-only reader sees the mismatch and serves no history.
         await serve(path, async (get) => {
           const item = await get("/inscription/" + ID0 + "/activity");
@@ -908,6 +895,121 @@ test("moves of items held by one output are ordered by offset, then number, what
     again.close();
     const moved = history(path).filter((row) => row.height === 3);
     assert.deepEqual(moved.map((row) => [row.event_index, row.number, row.from_address]), [[0, 1, addr(B)], [1, 0, addr(B)]]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fee events of two paying transactions follow the order of those transactions, not their input indexes", () => {
+  const dir = tempDir();
+  try {
+    const path = join(dir, "i.sqlite");
+    const store = new Store(path, { network: "regtest" });
+    store.bindActivation(1);
+    const R2 = txid("9");
+    store.commit(block(1, [reveal(R1, [{ body: 1 }], [{ value: 10_000n, script: A }]), reveal(R2, [{ body: 2 }], [{ value: 10_000n, script: A }])]));
+    // The first paying transaction spends the item as its input 1; the second spends its item as its input 0.
+    const first: ChainTx = { txid: txid("d"), inputs: [{ prevTxid: txid("0"), prevVout: 5, value: 1_000n }, { prevTxid: R1, prevVout: 0, value: 10_000n }], outputs: [] };
+    const second: ChainTx = { txid: txid("e"), inputs: [{ prevTxid: R2, prevVout: 0, value: 10_000n }], outputs: [] };
+    store.commit(block(2, [first, second], [{ value: 80n, script: C }]));
+    store.close();
+    const at2 = history(path).filter((row) => row.height === 2);
+    assert.deepEqual(at2.map((row) => [row.event_index, row.number, row.tx_index, row.vin, row.via_fee]), [[0, 0, 1, 1, 1], [1, 1, 2, 0, 1]]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a burn at a non-zero offset keeps that offset", () => {
+  const dir = tempDir();
+  try {
+    const path = join(dir, "i.sqlite");
+    const store = new Store(path, { network: "regtest" });
+    store.bindActivation(1);
+    // The item sits at offset 5,000 of its output.
+    store.commit(block(1, [reveal(R1, [{ body: 1, pointer: 5_000n }], [{ value: 20_000n, script: A }])]));
+    // It lands 2,000 bits into the OP_RETURN output.
+    store.commit(block(2, [spend(T1, R1, 0, 20_000n, [{ value: 3_000n, script: B }, { value: 17_000n, script: BURN }])]));
+    store.close();
+    const burn = history(path)[1];
+    assert.equal(burn.to_state, "burned");
+    assert.equal(burn.to_txid, T1);
+    assert.equal(burn.to_vout, 1);
+    assert.equal(burn.to_offset, "2000");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a fee bit that the coinbase places in an OP_RETURN output ends burned, with that output", async () => {
+  const dir = tempDir();
+  try {
+    const path = join(dir, "i.sqlite");
+    const store = new Store(path, { network: "regtest" });
+    store.bindActivation(1);
+    const F = txid("f");
+    store.commit(block(1, [reveal(F, [{ body: 9 }], [], 10n)], [{ value: 60n, script: BURN }]));
+    store.close();
+    const all = history(path);
+    assert.equal(all.length, 1);
+    assert.equal(all[0].via_fee, 1);
+    assert.equal(all[0].to_state, "burned");
+    assert.equal(all[0].to_vout, 0);
+    assert.equal(all[0].to_offset, "50");
+    await serve(path, async (get) => {
+      const event = (await get("/inscription/" + F + "i0/activity")).body.events[0];
+      assert.equal(event.event, "inscribed");
+      assert.equal(event.endState, "burned");
+      assert.equal(event.viaFee, true);
+      assert.deepEqual(event.to, { state: "burned", txid: all[0].coinbase_txid, vout: 0, offset: "50", address: null, script: "6a0100" });
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a script:5220 address that is not 32 bytes long is accepted, in the path and with ?address=", async () => {
+  const dir = tempDir();
+  try {
+    const path = join(dir, "i.sqlite");
+    simple(path);
+    await serve(path, async (get) => {
+      for (const hexText of ["5220", "5220" + "01".repeat(31), "5220" + "01".repeat(33), "5220" + "01".repeat(32) + "00"]) {
+        const holder = "script:" + hexText;
+        for (const p of ["/address/" + encodeURIComponent(holder) + "/activity", "/address/activity?address=" + encodeURIComponent(holder)]) {
+          const answer = await get(p);
+          assert.equal(answer.status, 200, p);
+          assert.equal(answer.body.address, holder);
+          assert.deepEqual(answer.body.events, []);
+        }
+      }
+      // The 32-byte P2MR script itself is still refused.
+      assert.equal((await get("/address/activity?address=script:5220" + "01".repeat(32))).status, 400);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("direction=received of an address with a self-move lists the received rows only", async () => {
+  const dir = tempDir();
+  try {
+    const path = join(dir, "i.sqlite");
+    const store = new Store(path, { network: "regtest" });
+    store.bindActivation(1);
+    store.commit(block(1, [reveal(R1, [{ body: 1 }], [{ value: 10_000n, script: A }])]));
+    store.commit(block(2, [spend(T1, R1, 0, 10_000n, [{ value: 10_000n, script: A }])]));
+    store.close();
+    await serve(path, async (get) => {
+      const received = await get("/address/" + addr(A) + "/activity?direction=received");
+      assert.equal(received.status, 200);
+      assert.equal(received.body.total, 1);
+      assert.deepEqual(received.body.events.map((e: any) => [e.height, e.direction, e.event]), [[1, "inscribed", "inscribed"]]);
+      const query = await get("/address/activity?address=" + addr(A) + "&direction=received");
+      assert.deepEqual(query.body.events.map((e: any) => [e.height, e.direction]), [[1, "inscribed"]]);
+      const sent = await get("/address/" + addr(A) + "/activity?direction=sent");
+      assert.deepEqual(sent.body.events, []);
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

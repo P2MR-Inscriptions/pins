@@ -127,7 +127,8 @@ export class IndexerService {
         if (message.type === "ready") return resolve(true);
         const asked = this.pending.get(message.id);
         this.pending.delete(message.id);
-        asked?.resolve({ status: message.status, headers: message.headers, body: message.body });
+        // The collection thread answers only JSON routes (/collection, /pieces and /pieces/{n}).
+        asked?.resolve({ kind: "json", status: message.status, headers: message.headers, body: message.body });
       });
     }));
   }

@@ -68,19 +68,52 @@ function decodePath(text: string): string | null {
 }
 
 export type ApiRequest = { method?: string; url?: string };
-export type ApiAnswer = { status: number; headers: Record<string, string>; body: string | Uint8Array };
+/**
+ * An answer is either JSON or the bytes of one P2MR Inscription. The two are written by two separate functions, so a
+ * JSON answer always leaves with the fixed JSON content type, whatever headers the answer carries.
+ */
+export type JsonAnswer = {
+  kind: "json";
+  status: number;
+  headers: Record<string, string>;
+  /** The JSON text, or its UTF-8 bytes when the answer came back from the collection thread. */
+  body: string | Uint8Array;
+};
+export type ContentAnswer = { kind: "content"; status: number; headers: Record<string, string>; body: Uint8Array };
+export type ApiAnswer = JsonAnswer | ContentAnswer;
 
 function jsonText(value: unknown): string {
   return JSON.stringify(value, (_key, part) => typeof part === "bigint" ? part.toString() : part);
 }
 
-export function jsonAnswer(status: number, body: unknown, headers: Record<string, string> = HEADERS): ApiAnswer {
-  return { status, headers, body: jsonText(body) };
+export function jsonAnswer(status: number, body: unknown, headers: Record<string, string> = HEADERS): JsonAnswer {
+  return { kind: "json", status, headers, body: jsonText(body) };
+}
+
+/**
+ * Write a JSON answer. The content type and the security headers are written here as fixed values, after the headers
+ * of the answer (such as the indexed tip), so no answer can change them.
+ */
+function sendJson(response: ServerResponse, answer: JsonAnswer): void {
+  response.writeHead(answer.status, {
+    ...answer.headers,
+    "content-type": "application/json; charset=utf-8",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+    "cache-control": "no-store",
+  });
+  response.end(answer.body);
+}
+
+/** Write the stored bytes of one P2MR Inscription, with the content type and the security headers of the answer. */
+function sendContent(response: ServerResponse, answer: ContentAnswer): void {
+  response.writeHead(answer.status, answer.headers);
+  response.end(answer.body);
 }
 
 function send(response: ServerResponse, answer: ApiAnswer): void {
-  response.writeHead(answer.status, answer.headers);
-  response.end(answer.body);
+  if (answer.kind === "content") sendContent(response, answer);
+  else sendJson(response, answer);
 }
 
 /** What a malformed outpoint in `/output/{outpoint}` is refused with. */
@@ -315,7 +348,7 @@ async function answerFrom(store: Store, kept: Kept, request: ApiRequest, network
       const shown = jsonRows(store.selectInscriptions({ ...filter, order, offset: page.offset, limit: page.limit }));
       return jsonText({ ...pageMeta({ total, offset: page.offset, limit: page.limit }), inscriptions: shown });
     }, (text) => text.length);
-    return { status: 200, headers, body };
+    return { kind: "json", status: 200, headers, body };
   }
   const activityRoute = activityAnswer(store, url, network, reply);
   if (activityRoute) return activityRoute;
@@ -333,7 +366,7 @@ async function answerFrom(store: Store, kept: Kept, request: ApiRequest, network
     if (!item) return reply(404, { error: "not found" });
     const body = store.indexer.bodyOf(item.id);
     if (!body) throw new Error(`the body of ${item.id} is not stored`);
-    return { status: 200, headers: { ...headers, "content-type": servedContentType(item.contentType) }, body };
+    return { kind: "content", status: 200, headers: { ...headers, "content-type": servedContentType(item.contentType) }, body };
   }
   if (url.pathname.startsWith("/output/")) {
     const outpoint = decodePath(url.pathname.slice("/output/".length));

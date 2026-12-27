@@ -68,8 +68,9 @@ function parseQuery(raw: string): Map<string, string> {
     if (eq < 0) bad("query parameter without =");
     const name = decodeComponent(part.slice(0, eq));
     const value = decodeComponent(part.slice(eq + 1));
-    if (!KNOWN.includes(name)) bad(`unknown query parameter ${JSON.stringify(name)}`);
-    if (out.has(name)) bad(`repeated query parameter ${name}`);
+    // The error names no part of the request: a refused parameter is not repeated in the answer.
+    if (!KNOWN.includes(name)) bad("unknown query parameter");
+    if (out.has(name)) bad("repeated query parameter");
     out.set(name, value);
   }
   return out;

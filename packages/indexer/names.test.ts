@@ -163,7 +163,8 @@ test("downgrade and upgrade: the view adds no table, keeps schema 1, and an olde
     const schema = (db.prepare("SELECT value FROM meta WHERE key = 'schema'").get() as { value: string }).value;
     db.close();
     assert.equal(schema, "1");
-    assert.deepEqual(tables.filter((name) => !name.startsWith("sqlite_")), ["blocks", "inscriptions", "meta", "outputs", "undo"]);
+    // The activity history adds its own table; the names view adds none.
+    assert.deepEqual(tables.filter((name) => !name.startsWith("sqlite_")), ["activity", "blocks", "inscriptions", "meta", "outputs", "undo"]);
     // Upgrade: opening the file again, for writing and read-only, gives the same view.
     const again = new Store(path);
     assert.equal(registryOf(again).byKey.get("flatbits")?.[0]?.genesisId, `${T("d1")}i0`);

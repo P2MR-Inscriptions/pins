@@ -20,6 +20,7 @@ import { buildEnvelope, concatBytes, contentTypeField, leafSigningKey, metadataF
 import { encodeGenesisField } from "../packages/inscriber/preflight.ts";
 import { leafHash, leafListRoot, merkleLevels, merkleProof, merkleRoot, verifyMerkleProof } from "../packages/protocol/merkle.mjs";
 import { chainVectorFiles } from "./vectors-chain.ts";
+import { nameKeyVectors } from "./vectors-name-key.ts";
 import { authenticityVectors, pngVectors } from "./vectors-collection.ts";
 import { collectionV2VectorFiles } from "./vectors-collection-v2.ts";
 import { RESERVE_TEST_SEED, reserveRank, saleOrder, saleSeed, selectReserve } from "../packages/protocol/reserve.mjs";
@@ -507,6 +508,7 @@ export async function buildVectors(): Promise<Record<string, string>> {
     "png.json": pngVectors(),
     ...chainVectorFiles(),
     ...(await collectionV2VectorFiles()),
+    "name-key.json": nameKeyVectors(),
   };
   return Object.fromEntries(Object.entries(files).map(([name, value]) => [name, `${JSON.stringify(value, null, 2)}\n`]));
 }

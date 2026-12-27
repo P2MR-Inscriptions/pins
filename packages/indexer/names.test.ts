@@ -492,7 +492,7 @@ test("HTTP: boundaries of finality, cutting, limits, target size, and the accept
     }
 
     // The request target may be exactly 8,192 bytes, and not one more.
-    // A target of exactly 8,192 bytes is not refused for its size: an unknown parameter of that length is named as unknown.
+    // A target of exactly 8,192 bytes is not refused for its size: an unknown parameter of that length is refused as unknown.
     const unknownAt = (bytes: number) => `/names?${"z".repeat(bytes - "/names?=".length)}=`;
     const atLimit = await get(unknownAt(8192));
     assert.equal(atLimit.status, 400);

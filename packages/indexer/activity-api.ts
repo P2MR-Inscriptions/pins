@@ -25,7 +25,7 @@ import {
   checkToken,
 } from "./activity.ts";
 
-export type ActivityReply = (status: number, body: unknown) => { status: number; headers: Record<string, string>; body: string | Uint8Array };
+export type ActivityReply = (status: number, body: unknown) => { kind: "json"; status: number; headers: Record<string, string>; body: string | Uint8Array };
 
 function decodePath(text: string): string | null {
   try {

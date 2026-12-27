@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { codePoints, fromCodePoints, isWhiteSpace, keyHash, lowerPoints, nameKey, nameKeyPoints, nfkc } from "./name-key.ts";
+import { WHITE_SPACE } from "./name-key-tables.ts";
+
+const vectors = JSON.parse(readFileSync(new URL("../../docs/specs/vectors/name-key.json", import.meta.url), "utf8")) as {
+  vectors: { input: string[]; key: string[] }[];
+  differentFromFlatbits: string[][];
+  scalarDigest: { sha256: string; count: number };
+  keyHash: { sha256: string };
+};
+const fromHex = (list: string[]) => fromCodePoints(list.map((x) => parseInt(x, 16)));
+const hex = (list: readonly number[]) => list.map((x) => x.toString(16).toUpperCase()).join(" ");
+
+test("every name key vector of docs/specs/vectors/name-key.json holds", () => {
+  assert.equal(vectors.vectors.length, 82);
+  for (const row of vectors.vectors) {
+    assert.equal(hex(nameKeyPoints(fromHex(row.input))), hex(row.key.map((x) => parseInt(x, 16))), row.input.join(" "));
+  }
+  for (const other of vectors.differentFromFlatbits) assert.notEqual(nameKey(fromHex(other)), "flatbits");
+  assert.equal(keyHash("flatbits"), "4f2a5faf0bf7fdfa79ea88923ba9330011e69918af8c97cb7644227fd7ecd5d8");
+  assert.equal(vectors.keyHash.sha256, keyHash("flatbits"));
+});
+
+test("the key is idempotent, ignores spaces, and keeps invisible characters", () => {
+  for (const row of vectors.vectors) {
+    const key = nameKey(fromHex(row.input));
+    assert.equal(nameKey(key), key);
+    const noSpaces = fromCodePoints(codePoints(fromHex(row.input)).filter((cp) => !isWhiteSpace(cp)));
+    assert.equal(nameKey(noSpaces), key);
+  }
+  assert.equal(WHITE_SPACE.length, 25);
+  assert.equal(isWhiteSpace(0xfeff), false);
+});
+
+test("NFKC from the pinned tables passes the official NormalizationTest-17.0.0.txt", () => {
+  const lines = readFileSync(new URL("./fixtures/NormalizationTest-17.0.0.txt", import.meta.url), "utf8").split("\n");
+  const cps = (text: string) => (text.trim() ? text.trim().split(/\s+/).map((x) => parseInt(x, 16)) : []);
+  const listed = new Set<number>();
+  let rows = 0;
+  for (const line of lines) {
+    if (line.startsWith("@")) continue;
+    const body = line.split("#")[0];
+    if (!body.includes(";")) continue;
+    const cols = body.split(";").map(cps);
+    listed.add(cols[0][0]);
+    const want = fromCodePoints(cols[3]);
+    for (const source of [cols[0], cols[1], cols[2], cols[3], cols[4]]) assert.equal(fromCodePoints(nfkc(source)), want, body);
+    rows += 1;
+  }
+  assert.ok(rows > 19000);
+  for (let cp = 0; cp <= 0x10ffff; cp += 1) {
+    if ((cp >= 0xd800 && cp <= 0xdfff) || listed.has(cp)) continue;
+    const result = nfkc([cp]);
+    assert.ok(result.length === 1 && result[0] === cp, cp.toString(16));
+  }
+});
+
+function scalarDigest(): { count: number; sha256: string } {
+  const hash = createHash("sha256");
+  let count = 0;
+  for (let cp = 0; cp <= 0x10ffff; cp += 1) {
+    if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    const bytes = Buffer.from(fromCodePoints(nameKeyPoints(String.fromCodePoint(cp))), "utf8");
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(bytes.length);
+    hash.update(length);
+    hash.update(bytes);
+    count += 1;
+  }
+  return { count, sha256: hash.digest("hex") };
+}
+
+test("the SHA-256 over the keys of every Unicode scalar value matches the vector file", () => {
+  const digest = scalarDigest();
+  assert.equal(digest.count, 1112064);
+  assert.equal(digest.sha256, "f157ed34ed4cb2e88c76ae798e87c9e5e93405beec99edaf99ca47ba41af7d26");
+  assert.equal(vectors.scalarDigest.sha256, digest.sha256);
+});
+
+test("the name key does not use host normalization or case functions", () => {
+  const normalize = String.prototype.normalize;
+  const lower = String.prototype.toLowerCase;
+  const upper = String.prototype.toUpperCase;
+  const locale = String.prototype.toLocaleLowerCase;
+  const boom = () => { throw new Error("host data used"); };
+  try {
+    String.prototype.normalize = boom;
+    String.prototype.toLowerCase = boom;
+    String.prototype.toUpperCase = boom;
+    String.prototype.toLocaleLowerCase = boom;
+    for (const row of vectors.vectors) nameKey(fromHex(row.input));
+    assert.equal(nameKeyPoints("\u0130").length, 2);
+  } finally {
+    String.prototype.normalize = normalize;
+    String.prototype.toLowerCase = lower;
+    String.prototype.toUpperCase = upper;
+    String.prototype.toLocaleLowerCase = locale;
+  }
+});
+
+// Broken implementations of the pipeline. Each must fail at least one vector.
+type Pipeline = (name: string) => number[];
+const sigma = (s: number[]) => s.map((cp) => (cp === 0x03c2 ? 0x03c3 : cp));
+const noSpace = (s: number[]) => s.filter((cp) => !isWhiteSpace(cp));
+const fewSpaces = (s: number[]) => s.filter((cp) => cp !== 0x20 && cp !== 0xa0 && cp !== 0x3000);
+
+function nfc(seq: readonly number[]): number[] {
+  // Canonical composition only: compatibility characters stay. Built from the host NFC, used only to model a broken implementation.
+  return codePoints(fromCodePoints(seq).normalize("NFC"));
+}
+
+const broken: Record<string, Pipeline> = {
+  "first NFKC skipped": (name) => {
+    let s = lowerPoints(codePoints(name));
+    s = nfkc(s);
+    s = noSpace(s);
+    return sigma(nfkc(s));
+  },
+  "NFC instead of NFKC": (name) => {
+    let s = nfc(codePoints(name));
+    s = lowerPoints(s);
+    s = nfc(s);
+    s = noSpace(s);
+    return sigma(nfc(s));
+  },
+  "NFKC steps after lower case skipped": (name) => sigma(noSpace(lowerPoints(nfkc(codePoints(name))))),
+  "only three spaces removed": (name) => {
+    let s = nfkc(codePoints(name));
+    s = lowerPoints(s);
+    s = nfkc(s);
+    s = fewSpaces(s);
+    return sigma(nfkc(s));
+  },
+  "supplementary letters not lowercased": (name) => {
+    const partial: number[] = [];
+    for (const cp of nfkc(codePoints(name))) {
+      if (cp > 0xffff) partial.push(cp);
+      else partial.push(...lowerPoints([cp]));
+    }
+    let s = nfkc(partial);
+    s = noSpace(s);
+    return sigma(nfkc(s));
+  },
+  "spaces removed before the first NFKC": (name) => {
+    // The removal of White_Space moved before the first NFKC, and not done at step 4.
+    let s = nfkc(noSpace(codePoints(name)));
+    s = lowerPoints(s);
+    s = nfkc(s);
+    return sigma(nfkc(s));
+  },
+  "final NFKC skipped": (name) => {
+    let s = nfkc(codePoints(name));
+    s = lowerPoints(s);
+    s = nfkc(s);
+    return sigma(noSpace(s));
+  },
+  "sigma mapped only at the end": (name) => {
+    const s = nameKeyPoints(name).map((cp) => cp);
+    // undo step 6 then map only the last code point
+    const before = (() => {
+      let t = nfkc(codePoints(name));
+      t = lowerPoints(t);
+      t = nfkc(t);
+      t = noSpace(t);
+      return nfkc(t);
+    })();
+    if (before.length > 0 && before[before.length - 1] === 0x03c2) before[before.length - 1] = 0x03c3;
+    void s;
+    return before;
+  },
+  "sigma map skipped": (name) => {
+    let s = nfkc(codePoints(name));
+    s = lowerPoints(s);
+    s = nfkc(s);
+    s = noSpace(s);
+    return nfkc(s);
+  },
+};
+
+test("each of the nine broken implementations fails at least one vector", () => {
+  assert.equal(Object.keys(broken).length, 9);
+  for (const [label, pipeline] of Object.entries(broken)) {
+    const failed = vectors.vectors.some((row) => hex(pipeline(fromHex(row.input))) !== hex(row.key.map((x) => parseInt(x, 16))));
+    assert.equal(failed, true, label);
+  }
+});

@@ -18,6 +18,7 @@ import { CLOSE_SCHEMA, LEAFLIST_SCHEMA, SALE_REVEAL_SCHEMA, collectItems, pieceP
 import { rpcChainName } from "./chains.ts";
 import { contentTypeBytes } from "./pins.ts";
 import { DEFAULT_PIECES_LIMIT, PAGE_ERROR, pageRequest, slicePage } from "./paging.ts";
+import { answerNames } from "./names-api.ts";
 import type { Store, Tip } from "./store.ts";
 import { TipCache } from "./tip-cache.ts";
 import { STANDARDS } from "../protocol/index.mjs";
@@ -287,6 +288,10 @@ async function answerFrom(store: Store, kept: Kept, request: ApiRequest, network
   if (url.pathname === "/collection") {
     const { collection: { pieces: _pieces, ...rest }, authentic } = await view();
     return reply(200, { ...rest, authentic, supply: rest.supply ?? 0 });
+  }
+  if (url.pathname === "/names") {
+    const answer = answerNames(store, request.url ?? "/names");
+    return reply(answer.status, answer.body);
   }
   if (url.pathname === "/inscriptions") {
     const page = pageRequest(url.searchParams, null);

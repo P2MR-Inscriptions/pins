@@ -1,0 +1,21 @@
+{
+  "rule": "pins-name-fcfs/1",
+  "keyVersion": "pins-name-key/1",
+  "note": "Chain vectors for first-come, first-served collection names. Each case names the geneses in chain order and the expected first claimant of the key. The tests in packages/indexer/names.test.ts build these chains.",
+  "cases": [
+    { "name": "first claimant wins; a later genesis stays valid", "geneses": ["Flatbits", "FLAT BITS"], "firstClaimant": "Flatbits", "later": ["FLAT BITS"] },
+    { "name": "same block, lower transaction position wins, even when the txid order is the opposite", "geneses": ["Same (txIndex 1)", "same (txIndex 2)"], "firstClaimant": "Same (txIndex 1)" },
+    { "name": "same transaction, lower envelope index wins", "geneses": ["Twin (inscriptionIndex 0)", "twin (inscriptionIndex 1)"], "firstClaimant": "Twin (inscriptionIndex 0)" },
+    { "name": "same block, one claimant in each schema", "geneses": ["pins-collection/1", "pins-collection/2"], "sharedNameSpace": true },
+    { "name": "three claimants, the first removed by a reorg: the second becomes the first claimant", "before": ["a1", "a2", "a3"], "after": ["a2", "a3"], "firstClaimant": "a2" },
+    { "name": "first claimant removed by a reorg, then restored", "firstClaimant": "the restored genesis" },
+    { "name": "a reorg that changes the order inside a block", "firstClaimant": "the genesis now at the lower transaction position" },
+    { "name": "a reorg that adds an earlier claimant", "firstClaimant": "the added earlier genesis" },
+    { "name": "a genesis created and moved in one block, that block dropped by a reorg", "firstClaimant": "the next claimant" },
+    { "name": "after every reorg, the registry equals a fresh index of the final chain" },
+    { "name": "a genesis only in the mempool: no claim" },
+    { "name": "a name of only White_Space is unkeyed and claims nothing" },
+    { "name": "a genesis below a non-zero activation height is not a claimant" },
+    { "name": "reinscription and opaque geneses are not geneses" }
+  ]
+}

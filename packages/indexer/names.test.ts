@@ -401,11 +401,11 @@ test("chain order compares the height first, then the transaction position, then
   });
   // Height decides even when the earlier block has the higher transaction position.
   const store = new Store(":memory:");
-  store.commit(block(1, "a", [plain(1), genesisTx("o1", { name: "Ord" })]));
-  store.commit(block(2, "a", [genesisTx("o2", { name: "ord" })]));
-  store.commit(block(3, "a", [plain(3), genesisTx("o3", { name: "ORD" })]));
+  store.commit(block(1, "a", [plain(1), genesisTx("o1", { name: "Seq" })]));
+  store.commit(block(2, "a", [genesisTx("o2", { name: "seq" })]));
+  store.commit(block(3, "a", [plain(3), genesisTx("o3", { name: "SEQ" })]));
   assert.deepEqual(registryOf(store).geneses.map((g) => `${g.height}/${g.txIndex}`), ["1/2", "2/1", "3/2"]);
-  assert.equal(registryOf(store).byKey.get("ord")?.[0]?.genesisId, `${T("o1")}i0`);
+  assert.equal(registryOf(store).byKey.get("seq")?.[0]?.genesisId, `${T("o1")}i0`);
   store.close();
 
   // In one block, the transaction position decides even when the earlier transaction has the higher envelope index.

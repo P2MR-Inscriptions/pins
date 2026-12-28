@@ -8,8 +8,9 @@ says what each must do and which helpers to use. Every helper is pure TypeScript
 ## Server side
 
 - **Talk to the signer only through its socket.** `site/signer-client.ts` gives `signerClient(socketPath)`, a
-  function for the four methods the signer answers: `status`, `feed` (`{ from }`), `template` (`{ q, R_r, R_b }`)
-  and `commitment` (`{ txid }` or `{ template_id }`). A `SignerRefusal` carries a code and a calm sentence for the
+  function for the five methods the signer answers: `status`, `feed` (`{ from }`), `template` (`{ q, R_r, R_b }`)
+  and `commitment` (`{ txid }` or `{ template_id }`), and it also accepts the read-only `commitments` method
+  (see [Signer commitments](#signer-commitments-read-only)). A `SignerRefusal` carries a code and a calm sentence for the
   buyer (`sold-out`, `busy`, `halted`, `stopped`, `q`, `script`, ...); show its message as it is. A
   `SignerUnavailable` means the signer could not be reached: say the sale is paused, never show the error.
 - **Cache.** Read `status` at most every few seconds and keep the feed, asking only for entries after the last one
@@ -61,6 +62,59 @@ before every template request:
 
 When `operator.remaining` is 0 but items are still free, the sale is open but every item is reserved by open
 purchases: show it as reserved, not sold out.
+
+### Signer commitments (read-only)
+
+The signer answers a fifth method, `commitments`, with schema `pins-sale-commitments/1`. It is for an operator
+view of the sale: lists of commitments, of outcomes and of items. It is strictly read-only. It reads the signer's
+memory only: it writes no file and no journal record, changes no state, does not wake the scan (unlike
+`commitment`), and reads no key, signature or secret. Its answers hold no signed transaction, no input script, no
+sent height, no journal text and no file path. `site/signer-client.ts` accepts `"commitments"` as a method; the
+other methods are unchanged.
+
+`params` is optional (no parameters means the first page of the `commitments` view). It must be a plain JSON
+object, and every value must have the exact type: nothing is converted. Unknown keys, and an own `__proto__`,
+`constructor` or `prototype` key, are refused with code `params`. A request line in which any object repeats a
+key is refused with code `params` and id null.
+
+| Parameter | Views | Meaning |
+| --- | --- | --- |
+| `view` | all | `"commitments"` (default), `"outcomes"` or `"items"`. |
+| `limit` | all | Whole number from 1 to 200; default 50. |
+| `pageToken` | all | The `nextPageToken` of the previous answer, a string of 1 to 256 characters. |
+| `states` | all | Non-empty array of distinct states of the view: `waiting`, `assigned`, `delivered`, `refund-now`, `refunded`, `dead` for `commitments`; `delivered`, `refunded`, `dead` for `outcomes`; `in-sale`, `delivered`, `withdrawn` for `items`. |
+| `sinceHeight`, `untilHeight` | `commitments` | Whole numbers from 0 to 2,147,483,647, on the confirmation height `hC`; `sinceHeight` must not be above `untilHeight`. |
+| `txid` or `templateId` | `commitments` | 64 lowercase hex characters; not both. |
+| `numbers` | `items` | Array of 1 to 50 distinct whole item numbers. |
+
+A `pageToken` that is malformed, or that was made for another view or other filters, is refused with code
+`page-token`. The token is unsigned base64url text that names a position in data the caller may already read. It
+holds no file offset and is never derived from a secret, so treat it as opaque and send it back unchanged.
+
+Every answer is `{ schema, view, network, version, scanned, total, nextPageToken, rows }`, plus `byState` for
+the `commitments` view and `counts` for the `items` view. `version` counts the journal records applied, so it
+changes when the sale changes. `scanned` is `{ height, hash }` or null. `total` is the number of rows that match
+the filters. `nextPageToken` is null on the last page. An answer is at most 256 KiB of JSON: when a page would be
+larger, rows are dropped from its end and `nextPageToken` continues after the last row kept, so ask for the next
+page as usual.
+
+- **`commitments`**: newest first by `(hC, index, txid)`. This is a live view: a commitment that changes state
+  between two pages can move. Each row is `{ txid, templateId, state, reasonCode, q, count, hC, index,
+  receiveScript, items, deliveryTxid, refundTxid, outcomeHeight, sent, deliveryDeadline, refundLaterFrom }`.
+  `items` holds the item numbers only once the commitment is delivered, and is empty otherwise. `deliveryTxid`
+  is set only when delivered, `refundTxid` only when refunded or dead. `sent` is true or false. `reasonCode` is
+  null or one of `stopped`, `template-used`, `late-confirm`, `too-late`, `cap`, `sold-out`, `no-delivery`,
+  `other`. `byState` counts every commitment by state, without the filters.
+- **`outcomes`**: every delivered, refunded or dead commitment, oldest outcome first, by an append-only `seq`
+  given when the outcome is applied. New outcomes always land after the page token, so a sum over pages never
+  misses or counts an outcome twice. Each row is `{ seq, txid, outcome, q, count, outcomeTxid, outcomeHeight }`,
+  with `outcome` one of `delivered`, `refunded`, `dead`.
+- **`items`**: by item number ascending. Each row is `{ n, status, deliveryTxid, outcomeHeight }`, with
+  `status` one of `in-sale`, `delivered`, `withdrawn`. An item still in the sale is `in-sale` whether it is
+  free or held: no answer tells a held item from a free one by its number. `counts` is
+  `{ total, free, held, delivered, withdrawn }` over all items, as in `status`.
+
+Like `status`, these answers are for the operator. Do not send them to the browser as they are.
 
 ## Sale page
 

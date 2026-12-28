@@ -477,7 +477,7 @@ Any other value, an unknown parameter, a repeated parameter, and an address give
 ### Empty, partial and unavailable
 
 - `200` with no events and `history.complete: true`: no activity, up to the index tip.
-- `history.complete: false`: some older activity is missing. This happens for a database written before the history existed, or written later by an older version (1.4.0, 1.5.0 or 1.6.0). Such a file records new blocks from a known height, and the history stays partial until the index is built again into a new database file.
+- `history.complete: false`: some older activity is missing. This happens for a database written before the history existed, or written later by an older version. Such a file records new blocks from a known height, and the history stays partial until the index is built again into a new database file.
 - `503` `history not available`: the file has no history, has an unknown history rule, or was written by another version and not opened for writing since.
 
 Every answer of these routes, errors included, has `Cache-Control: no-store`.

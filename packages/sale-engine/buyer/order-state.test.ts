@@ -119,4 +119,3 @@ test("self refund: both refunds later built from the feed equal the library's, a
   assert.equal((selfRefund(feed, "00".repeat(32), TX) as { code: string }).code, "no-template");
   assert.match(String((selfRefund({ entries: [] }, toHex(template.template_id), TX) as { problem: string }).problem), /no terms/);
 });
-

@@ -10,6 +10,7 @@ import { request } from "node:http";
 import test from "node:test";
 import { itemsLeaf } from "../inscriber/reveal.ts";
 import { startApi } from "./api.ts";
+import { addressOf } from "./address.ts";
 import type { ChainBlock, ChainTx } from "./pins.ts";
 import { Store } from "./store.ts";
 
@@ -114,6 +115,59 @@ test("JSON answers keep the fixed JSON headers, refused parameters are not repea
     assert.equal(content.headers["x-content-type-options"], "nosniff");
     assert.equal(content.headers["content-security-policy"], "default-src 'none'; sandbox");
     assert.equal(content.headers["cache-control"], "no-store");
+  } finally {
+    await api.close();
+    store.close();
+  }
+});
+
+test("activity address answers name the canonical address and a fixed direction, and refused input is not repeated", async () => {
+  const store = new Store(":memory:", { network: "regtest" });
+  store.bindActivation(1);
+  store.commit(block({
+    hash: "a",
+    height: 1,
+    txs: [coinbase("c1"), {
+      txid: "t1",
+      inputs: [{ prevTxid: "00", prevVout: 0, value: 20_000n, leafScript: itemsLeaf(PUBKEY, [{ body: BODY, contentType: "image/svg+xml" }]) }],
+      outputs: [{ value: 10_000n, script: SCRIPT }],
+    }],
+  }));
+  const api = await startApi(store, 0, "regtest");
+  try {
+    const address = addressOf(SCRIPT, "regtest");
+    const upper = address.toUpperCase();
+    const script = "script:51" + "ab".repeat(3);
+    const cases: [string, string, string][] = [
+      ["/address/" + address + "/activity", address, "all"],
+      ["/address/" + upper + "/activity?direction=sent", address, "sent"],
+      ["/address/activity?address=" + encodeURIComponent(upper) + "&direction=received", address, "received"],
+      ["/address/" + script + "/activity?direction=all", script, "all"],
+      ["/address/activity?address=" + encodeURIComponent(script), script, "all"],
+    ];
+    for (const [path, expectedAddress, expectedDirection] of cases) {
+      const answer = await get(api.url + path);
+      assert.equal(answer.status, 200, path + " -> " + answer.body.toString("utf8"));
+      assertJsonHeaders(answer, path);
+      const body = JSON.parse(answer.body.toString("utf8")) as { address: string; direction: string };
+      assert.equal(body.address, expectedAddress, path);
+      assert.equal(body.direction, expectedDirection, path);
+    }
+
+    const markup = "%3Cscript%3Ealert(1)%3C%2Fscript%3E";
+    const refused = [
+      "/address/" + markup + "/activity",
+      "/address/activity?address=" + markup,
+      "/address/" + address + "/activity?direction=" + markup,
+      "/address/activity?address=" + encodeURIComponent(address) + "&direction=%3Cimg%20src=x%3E",
+    ];
+    for (const path of refused) {
+      const answer = await get(api.url + path);
+      assert.equal(answer.status, 400, path);
+      assertJsonHeaders(answer, path);
+      const text = answer.body.toString("utf8");
+      assert.ok(!/script|img|alert/i.test(text), path + " -> " + text);
+    }
   } finally {
     await api.close();
     store.close();

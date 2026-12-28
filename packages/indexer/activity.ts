@@ -7,7 +7,7 @@
  * Rows are written by the store that writes blocks, in the transaction of the block, and deleted by height when
  * the block is disconnected. Nothing here is read by the state hash.
  */
-import { decodeP2mrAddress } from "@qbit-oss/protocol";
+import { decodeP2mrAddress, p2mrAddressFromRoot } from "@qbit-oss/protocol";
 import type { ActivityEvent } from "./pins.ts";
 
 export const ACTIVITY_RULE = "pins-activity/1";
@@ -339,6 +339,15 @@ export function checkInscriptionId(id: string): string {
   return id;
 }
 
+const HEX_PAIRS: readonly string[] = Array.from({ length: 256 }, (_unused, byte) => byte.toString(16).padStart(2, "0"));
+
+/** Lowercase hex of bytes, each byte looked up in a table of fixed strings. */
+function lowerHex(bytes: Uint8Array): string {
+  let text = "";
+  for (const byte of bytes) text += HEX_PAIRS[byte];
+  return text;
+}
+
 export function checkAddress(address: string, network: "regtest" | "testnet4" | "mainnet"): string {
   if (address.length === 0) bad("not an address");
   if (address.startsWith("script:")) {
@@ -346,17 +355,20 @@ export function checkAddress(address: string, network: "regtest" | "testnet4" | 
     if (hex === undefined || hex.length < 2 || hex.length % 2 !== 0 || hex.length > 20_000) bad("not a script address");
     if (P2MR_SCRIPT.test(hex)) bad("this script has a P2MR address: use that address");
     if (hex.startsWith("6a")) bad("this script can never be spent, so it never holds a P2MR Inscription");
-    return address;
+    // The canonical text, built again from the decoded bytes, so the answer does not repeat the request text.
+    return `script:${lowerHex(Buffer.from(hex, "hex"))}`;
   }
   if (address.length > 90) bad("not an address");
   if (address !== address.toLowerCase() && address !== address.toUpperCase()) bad("not an address (mixed case)");
   const lower = address.toLowerCase();
+  let program: Uint8Array;
   try {
-    decodeP2mrAddress(lower, network);
+    program = decodeP2mrAddress(lower, network).program;
   } catch {
     bad("not a P2MR address of this network");
   }
-  return lower;
+  // The canonical address, encoded again from the decoded program, so the answer does not repeat the request text.
+  return p2mrAddressFromRoot(program, network);
 }
 
 export function checkLimit(text: string | undefined, max: number, fallback: number): number {
@@ -382,8 +394,11 @@ export function checkToken(text: string | undefined): Token | null {
 
 export function checkDirection(text: string | undefined): Direction {
   if (text === undefined) return "all";
-  if (text !== "all" && text !== "received" && text !== "sent") bad("direction must be all, received or sent");
-  return text;
+  // One of the three fixed words, so the answer does not repeat the request text.
+  if (text === "all") return "all";
+  if (text === "received") return "received";
+  if (text === "sent") return "sent";
+  return bad("direction must be all, received or sent");
 }
 
 /** Read the query parameters: only the allowed names, each at most once. */

@@ -245,4 +245,3 @@ export function preflight(request: TransferRequest, facts: TransferFacts, policy
 export function blocking(problems: readonly Problem[]): Problem[] {
   return problems.filter((p) => !p.warning);
 }
-

@@ -3,10 +3,6 @@
 <h1 align="center">PINS: P2MR Inscriptions on Qbit</h1>
 
 <p align="center">
-  <b>P2MR Inscriptions on Qbit.</b>
-</p>
-
-<p align="center">
   <img src="docs/assets/pins-social-preview.png" alt="PINS: P2MR Inscriptions on Qbit" width="800">
 </p>
 
@@ -155,7 +151,7 @@ npm run inscribe -- broadcast --plan plan.signed.json --rpc http://127.0.0.1:184
 
 ### Explorer
 
-A local read-only explorer is in [`explorer/`](explorer/README.md), version 1.1.1. It does not change this protocol. Run its commands from `explorer/`, not from the repository root. It indexes with the indexer of this repository (`npm run indexer` there starts `scripts/indexer-run.ts` from the repository root), so run `npm ci --ignore-scripts` in the repository root first. Root `npm run lint` covers `explorer/`. Check the explorer with its own `npm run typecheck` and `npm test`, which continuous integration runs in a separate job on Node 22 and 24. It features one collection only when a manifest names it (`config/examples/flatbits.json` is an example).
+A local read-only explorer is in [`explorer/`](explorer/README.md), version 1.0.0. It does not change this protocol. Run its commands from `explorer/`, not from the repository root. It indexes with the indexer of this repository (`npm run indexer` there starts `scripts/indexer-run.ts` from the repository root), so run `npm ci --ignore-scripts` in the repository root first. Root `npm run lint` covers `explorer/`. Check the explorer with its own `npm run typecheck` and `npm test`, which continuous integration runs in a separate job on Node 22 and 24. It features one collection only when a manifest names it (`config/examples/flatbits.json` is an example).
 
 ### Trade a P2MR Inscription
 
@@ -200,7 +196,7 @@ Qbit's witness version 2 output is Pay-to-Merkle-Root (P2MR): a 32-byte program,
 
 - There is no rollback command. `broadcast` does not withdraw a transaction. Running it again skips a transaction the node already considers confirmed.
 - The indexer undoes a block only when the node disconnects that block. The undo log covers the last 1,000 blocks unless you change the store (PINS-2 §4.3). A deeper reorg throws and names `store.resync()`. The indexer does not invent a chain.
-- `keygen`, `address`, `assign`, `sign`, `price`, `unsold-address`, `sale-reveal`, `unsold-transfer` and `close` refuse an RPC URL. Sign on a machine that does not have the node's credentials.
+- `keygen`, `address`, `root`, `assign`, `sign`, `price`, `unsold-address`, `sale-reveal`, `unsold-transfer` and `close` refuse an RPC URL. Sign on a machine that does not have the node's credentials.
 - The indexer listens on `127.0.0.1` only. It does not broadcast.
 - Do not commit a keyfile, a passphrase, an RPC password or a sale secret. `PINS_KEY_PASSPHRASE` is for tests. Do not set it for a real key.
 - **Qbit Wallet is not PINS-aware.** It has no code for PINS: it does not know which output holds a P2MR Inscription, and it can spend that output as plain value, as change or as a payment. Do not keep a P2MR Inscription in a Qbit Wallet account that you spend from. To move one, use the PINS tools (`npm run inscribe`, and the sale library for a trade) and broadcast the signed transaction with `qbit-cli sendrawtransaction`. Qbit Wallet can pay the funding address. It does not sign a reveal leaf, it has no coin control, and it signs `0x83` from v1.0.10 on ([what Qbit Wallet v1.0.12 can do](docs/PINNED_VERSIONS.md#qbit-wallet-v1012-and-p2mr-inscriptions)). The reference indexer leaves the sale at `waiting_for_wallet` and does not keep a sale key online.

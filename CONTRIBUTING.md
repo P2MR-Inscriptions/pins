@@ -48,7 +48,7 @@ Everything below lives in `.github/` and is plain configuration. You can read it
 
 | Check | File | What it runs | Run it locally |
 |---|---|---|---|
-| `Typecheck and test` | `.github/workflows/ci.yml` | `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` in the repository root | the four commands in Setup |
+| `Typecheck and test` | `.github/workflows/ci.yml` | `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` in the repository root | the five commands in Setup |
 | `Explorer typecheck and test` | `.github/workflows/ci.yml` | `npm ci` in the root and in `explorer/`, then `npm run typecheck` and `npm run test` in `explorer/` | the same, from `explorer/` |
 | `Dependency audit` | `.github/workflows/ci.yml` | `npm audit --audit-level=high` for the root and for `explorer/`. It reads the lock files and installs nothing | `npm audit --audit-level=high` in each folder |
 | `Analyze (javascript-typescript)` | `.github/workflows/codeql.yml` | CodeQL code scanning on pull requests to `main`, on pushes to `main`, and weekly | no local command. Results are in the Security tab |

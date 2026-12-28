@@ -429,7 +429,7 @@ details.manifest[open] summary { margin-bottom: .75rem; }
   .home-links { justify-content: flex-start; }
   .insc-nav { gap: .65rem; }
 }
-/* Phones only. Each intro sentence is already separated by a break; nowrap keeps each one on its own line. */
+/* Phones only. The intro heading stays on one line. Each intro sentence is separated by a break and wraps when it is wider than the screen. */
 @media (max-width: 47.999rem) {
   .home-intro h2 {
     white-space: nowrap;
@@ -438,8 +438,7 @@ details.manifest[open] summary { margin-bottom: .75rem; }
     line-height: 1.15;
   }
   .home-intro p {
-    white-space: nowrap;
-    overflow-wrap: normal;
+    white-space: normal;
     font-size: clamp(.5rem, 2.8vw, 1rem);
     line-height: 1.35;
     margin-top: .65rem;

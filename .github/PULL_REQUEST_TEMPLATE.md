@@ -12,7 +12,7 @@
 
 ## Checks
 
-- [ ] `npm ci`, `npm run build`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run check:terminology` pass, on Node.js 22 and on Node.js 24
+- [ ] `npm ci --ignore-scripts`, `npm run build`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run check:terminology` pass, on Node.js 22 and on Node.js 24
 - [ ] In `explorer/`: `npm ci --ignore-scripts`, `npm run typecheck` and `npm test` pass (when the change touches the explorer or the indexer API)
 - [ ] `CHANGELOG.md` (or `explorer/CHANGELOG.md`, `docs/specs/CHANGELOG.md`) says what changed
 - [ ] Test vectors: regenerated with `node --experimental-strip-types scripts/vectors.ts --write` only for an edit that changes no rule, and the diff of `docs/specs/vectors/` is explained below

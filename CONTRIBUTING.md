@@ -2,7 +2,7 @@
 
 # Contributing
 
-PINS is the P2MR Inscription protocol in `docs/specs/` and the reference indexer and inscriber next to it. Anyone can contribute and anyone can take over the maintenance: this page, [GOVERNANCE.md](GOVERNANCE.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/STANDARDS-PROCESS.md](docs/STANDARDS-PROCESS.md) are written so that nothing depends on a particular person. [docs/README.md](docs/README.md) maps every document.
+PINS is the P2MR Inscription protocol in `docs/specs/` and the reference tools next to it. Anyone can contribute and anyone can take over the maintenance: this page, [GOVERNANCE.md](GOVERNANCE.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/STANDARDS-PROCESS.md](docs/STANDARDS-PROCESS.md) are written so that nothing depends on a particular person. [docs/README.md](docs/README.md) maps every document.
 
 ## Setup
 

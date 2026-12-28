@@ -6,7 +6,7 @@ Builds, signs, and broadcasts the P2MR Inscriptions of a collection, or a single
 
 `assign`, `plan`, and `preflight` require `--collection` and `--zip`. Those files name the collection. This package does not.
 
-`keygen`, `address`, `assign`, and `sign` refuse an RPC URL. `broadcast` and `preflight` on testnet4 or mainnet require `--confirm-network` to repeat `--network`.
+`keygen`, `address`, `root`, `assign`, and `sign` refuse an RPC URL. `broadcast` and `preflight` on testnet4 or mainnet require `--confirm-network` to repeat `--network`.
 
 The air gap and the command list are in `docs/inscriber/README.md`.
 
